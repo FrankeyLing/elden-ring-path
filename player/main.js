@@ -228,7 +228,7 @@ async function showEntry({location, view}, task) {
     } else {
       const results = await request('search', {text: view.query, offset: view.step ?? 0});
       if (task !== revision) return;
-      ui.results(page, results);
+      ui.results(page, results, graces.hint);
     }
   } else if (!detail?.item) {
     page.replaceChildren(ui.node('p', '此目标已撤回，请重新搜索。'), ui.button('回到地图', 'home'));
@@ -237,7 +237,7 @@ async function showEntry({location, view}, task) {
     map.setPins(gracePins());
     if (position && !restore) map.focus(position.point, 1.8);
     map.highlight(g.id);
-    page.replaceChildren(...ui.title(g.name, g.area + '  /  赐福', g.en),
+    page.replaceChildren(...ui.title(g.name, graces.hint(g) + '  /  赐福', g.en),
       ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'),
       ...(position ? [ui.actions(ui.button('设为起点', 'origin', g.id, 'primary'), ui.button('步行到其他赐福', 'depart', g.id))] : []),
       ui.button(progress.value('grace', g.id) ? '取消点亮' : '登记为已点亮', 'toggle-grace', g.id, 'link'));
@@ -284,7 +284,7 @@ async function showEntry({location, view}, task) {
     const after = map.camera();
     const moved = after.manual && (after.zoom !== before.zoom ||
       after.center.some((x, i) => x !== before.center[i]));
-    drawWalk(detail, lastWalk, reading, restore || moved);
+    drawWalk(detail, lastWalk, reading, moved || (restore && view.camera.manual));
   }
 }
 
@@ -474,7 +474,7 @@ async function act(action, id, element) {
       if (target.page !== 'cycle') return;
       if (['switch', 'new-character', 'new-cycle', 'legacy-open'].includes(action)) travelAvailable = false;
       return cycles.perform(action, id);
-    case 'expand': return sheet.change('reading');
+    case 'expand': return sheet.toggle();
     case 'collapse': return sheet.change('closed');
     case 'back': return session.canGoBack ? session.back() : visit(home, {}, true);
     case 'retry': return render(map.camera()?.manual ? session.remember({camera: map.camera()}) : session.current);
@@ -571,14 +571,26 @@ document.addEventListener('click', event => {
   });
 });
 
-input.addEventListener('input', event => {
+let composing = false;
+function queueSearch() {
   clearTimeout(searchTimer);
-  if (event.isComposing) return;
   const term = input.value;
   searchTimer = setTimeout(() => search(term, 0, !!session.current.view.query), 135);
+}
+input.addEventListener('compositionstart', () => {
+  composing = true;
+  clearTimeout(searchTimer);
+});
+input.addEventListener('compositionend', () => {
+  composing = false;
+  queueSearch();
+});
+input.addEventListener('input', event => {
+  if (!composing && !event.isComposing) queueSearch();
 });
 input.form.addEventListener('submit', async event => {
   event.preventDefault();
+  if (composing || event.isComposing) return;
   clearTimeout(searchTimer);
   await search(input.value, 0, !!session.current.view.query);
   page.querySelector('button')?.focus();

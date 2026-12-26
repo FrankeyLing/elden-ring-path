@@ -21,11 +21,11 @@ export function explore(page, routes, origin) {
   page.append(featured, button('比较开局装备', 'classes', null, 'link'));
 }
 
-export function results(page, response) {
+export function results(page, response, hint) {
   const {text, total, rows, offset} = response;
   page.replaceChildren(...title(text, '搜索结果', total ? '共 ' + total + ' 项' : '没有找到匹配项，可以试试物品名或英文别名。'));
   for (const {entry, field, label} of rows) {
-    const info = entry.kind === 'grace' ? [entry.area, planes[entry.position?.layer] ?? '仅有地点记录'] :
+    const info = entry.kind === 'grace' ? [hint(entry)] :
       [entry.en, field === 'alias' ? '别名 · ' + label : ''];
     page.append(row(entry.name, kinds[entry.kind], info.filter(Boolean).join(' · '), 'item', entry.id));
   }
@@ -80,6 +80,7 @@ export function locations(page, result, context) {
       site.area, method, title].filter(Boolean).join(' · ');
     const line = row(site.name, distance, subtitle, 'preview', site.siteId);
     line.setAttribute('aria-current', String(site.siteId === preview));
+    line.setAttribute('aria-keyshortcuts', 'ArrowRight');
     page.append(line);
     if (site.siteId === preview) page.append(actions(button('查看这里的攻略', 'choose', preview, 'primary')));
   }
