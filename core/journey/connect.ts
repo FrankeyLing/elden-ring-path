@@ -1,0 +1,93 @@
+import {check, label} from './contract.js';
+import type {OpenEdition} from '../release/index.js';
+
+type Point = readonly [number, number, number];
+type Trace = {id: string; parts: readonly {points: readonly Point[]}[]};
+type Link = {forward: boolean; reverse: boolean; kind: string; meters: number; rise: number};
+type Proof = {
+  routeId: string;
+  canDepart: boolean;
+  parts: readonly {floor: string; anchors: readonly (string | null)[]; reverse: boolean}[];
+  links: readonly Link[];
+};
+type Index = {part: number; point: number};
+type Stop = Index & {distance: number; position: Point; key: string | null};
+type Track = {trace: Trace; evidence: Proof; stops: Stop[]; length: number};
+
+function distance(a: Point, b: Point) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+// A transfer has its own measured cost. Never count the vertical gap as walkable ground.
+// 转场单独计量，不能把两层之间的垂直空隙当成可行走的地面。
+function track(trace: Trace, evidence: Proof): Track {
+  check(trace.id === evidence.routeId && trace.parts.length && trace.parts.length === evidence.parts.length &&
+    evidence.links.length + 1 === trace.parts.length && typeof evidence.canDepart === 'boolean', 'connection route');
+  const stops: Stop[] = [];
+  let length = 0;
+  for (const [part, {points}] of trace.parts.entries()) {
+    const {floor, anchors, reverse} = evidence.parts[part]!;
+    check(label(floor) && typeof reverse === 'boolean' && points.length && points.length === anchors.length, 'connection part');
+    if (part) {
+      const link = evidence.links[part - 1]!;
+      check(label(link.kind) && typeof link.forward === 'boolean' && typeof link.reverse === 'boolean' &&
+        Number.isFinite(link.meters) && link.meters >= 0 && Number.isFinite(link.rise) &&
+        Math.abs(points[0]![1] - stops.at(-1)!.position[1] - link.rise) < .001, 'connection level');
+      length += link.meters;
+    }
+    for (const [point, position] of points.entries()) {
+      check(position.length === 3 && position.every(Number.isFinite), 'connection point');
+      if (point) length += distance(points[point - 1]!, position);
+      const anchor = anchors[point];
+      check(anchor === null || label(anchor), 'connection anchor');
+      stops.push({part, point, distance: length, position, key: anchor && JSON.stringify([floor, anchor])});
+    }
+  }
+  check(Number.isFinite(length), 'connection length');
+  return {trace, evidence, stops, length};
+}
+
+export async function readTrack(edition: Pick<OpenEdition, 'route' | 'connection'>,
+                                id: string, origin: string, signal?: AbortSignal) {
+  const route = await edition.route(id, origin, signal);
+  const proof = await edition.connection(id, origin, signal);
+  return track(route as Trace, proof as Proof);
+}
+
+export function connectFrom(start: Track, fromGrace = false) {
+  const junctions = new Map<string, Stop>();
+  const {evidence, stops} = start;
+  if (fromGrace || evidence.canDepart) {
+    for (let i = fromGrace ? 0 : stops.length - 1; i >= 0; i--) {
+      const p = stops[i]!;
+      if (p.key && !junctions.has(p.key)) junctions.set(p.key, p);
+      if (!i) break;
+      if (p.point ? !evidence.parts[p.part]!.reverse : !evidence.links[p.part - 1]!.reverse) break;
+    }
+  }
+  function match(next: Track) {
+    let best;
+    let distanceViaStart: number | undefined;
+    for (let i = next.stops.length - 1; i >= 0; i--) {
+      const q = next.stops[i]!;
+      const p = q.key ? junctions.get(q.key) : undefined;
+      if (p && distance(p.position, q.position) < .001) {
+        const backtrack = fromGrace ? 0 : start.length - p.distance;
+        const meters = backtrack + next.length - q.distance;
+        if (!best || meters < best.meters) best = {meters, backtrack, from: p, to: q};
+        if (p === stops[0] && q === next.stops[0]) distanceViaStart = meters;
+      }
+      if (q.part && !q.point && !next.evidence.links[q.part - 1]!.forward) break;
+    }
+    if (!best) return;
+    const saved = distanceViaStart === undefined ? undefined : Math.max(0, distanceViaStart - best.meters);
+    return {...best, saved};
+  }
+  return match;
+}
+
+export function rankConnections<T extends {todo: boolean; meters: number; siteId: string}>(values: readonly T[]): T[] {
+  for (const row of values) check(label(row.siteId) && Number.isFinite(row.meters) && row.meters >= 0, 'candidate');
+  return [...values].sort((a, b) => Number(b.todo) - Number(a.todo) || a.meters - b.meters ||
+    (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0));
+}

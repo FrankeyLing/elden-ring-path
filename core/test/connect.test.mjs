@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {connectFrom, rankConnections, readTrack} from '../dist/journey/index.js';
+
+function sample({id = 'cross', floor = 'surface', anchors = ['grace', 'fork', null],
+    points = [[0, 0, 0], [3, 0, 4], [8, 0, 4]], reverse = true, canDepart = true, stairs} = {}) {
+  const trace = {id, parts: [{points}]};
+  const proof = {routeId: id, canDepart, parts: [{anchors, floor, reverse}], links: []};
+  if (stairs) {
+    trace.parts.push({points: [[8, -5, 4], [9, -5, 4]]});
+    proof.parts.push({floor: 'cellar', reverse: true, anchors: ['stair', null]});
+    proof.links.push({kind: 'stairs', meters: 0, rise: -5, forward: true, reverse: true, ...stairs});
+  }
+  return readTrack({route: async () => trace, connection: async () => proof}, id, 'grace');
+}
+
+test('branch at verified landing, not at an overlapping location on another floor', async () => {
+  const start = await sample();
+  const match = connectFrom(start);
+  const next = await sample({id: 'chest', points: [[0, 0, 0], [3, 0, 4], [3, 0, 9]]});
+  const plan = match(next);
+  assert.equal(plan.backtrack, 5);
+  assert.equal(plan.meters, 10);
+  assert.equal(plan.saved, 10);
+  assert.equal(plan.to.point, 1);
+  assert.equal(connectFrom(start, true)(next).backtrack, 0);
+  assert.equal(match(await sample({floor: 'cellar'})), undefined);
+  assert.equal(match(await sample({points: [[0, 5, 0], [3, 5, 4], [3, 5, 9]]})), undefined);
+  assert.equal(connectFrom(await sample({canDepart: false}))(next), undefined);
+  assert.equal(connectFrom(await sample({reverse: false}))(next), undefined);
+});
+
+test('forward reach and reverse permission are independent and level changes add no straight jump', async () => {
+  const start = await sample({stairs: {reverse: false}});
+  const next = await sample();
+  assert.equal(connectFrom(start)(next), undefined);
+  assert.equal(connectFrom(next)(start).meters, 11);
+  assert.equal(connectFrom(next)(await sample({stairs: {forward: false}})), undefined);
+  await assert.rejects(sample({stairs: {rise: 5}}), /level/);
+  await assert.rejects(sample({anchors: []}), /part/);
+});
+
+test('a reachable todo takes precedence and equal walks use stable location keys', () => {
+  const rows = [{todo: false, meters: 12, siteId: 'b'}, {todo: true, meters: 211, siteId: 'c'},
+    {todo: false, meters: 12, siteId: 'a'}];
+  assert.deepEqual(rankConnections(rows).map(row => row.siteId), ['c', 'a', 'b']);
+  assert.equal(rows[0].siteId, 'b');
+});

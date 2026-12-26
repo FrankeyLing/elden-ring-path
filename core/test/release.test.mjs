@@ -9,7 +9,7 @@ const id = 'walk-fog';
 const origin = 'grace-ruins';
 const sample = { version: snapshotId, id, origin, parts: [{ gate: 'seal' }] };
 
-async function fixture({ changeIndex, changeManifest, changePack, changeRoute, compressed } = {}) {
+async function fixture({ changeIndex, changeManifest, changePack, changeRoute, compressed, proofDigest } = {}) {
   const files = new Map();
   const calls = [];
   const make = async bytes => ({ size: bytes.length, sha256: await digest(bytes) });
@@ -28,9 +28,10 @@ async function fixture({ changeIndex, changeManifest, changePack, changeRoute, c
   const guide = compressed
     ? {...await store(gzipSync(json(flags))), codec: 'gzip', unpacked: json(flags).length, ...compressed}
     : await store(json(flags));
+  const connections = await store(json({[id]: {routeId: id, digest: proofDigest ?? entry.sha256}}));
   const manifest = json({
     ...flags, formatVersion: 1, minReaderVersion: 1, audience: 'internal',
-    resources: { ['routes/' + prefix]: index, guide },
+    resources: { ['routes/' + prefix]: index, ['connections/' + prefix]: connections, guide },
     ...changeManifest,
   });
   files.set('manifest.json', manifest);
@@ -50,6 +51,16 @@ test('registries share the bounded decompressor and reject ambiguous metadata', 
     if (!Object.keys(compressed).length) assert.equal((await read()).snapshotId, snapshotId);
     else await assert.rejects(read, {code: 'damaged'});
   }
+});
+
+test('connection evidence must describe the requested original route', async () => {
+  const f = await fixture();
+  const edition = await openEdition(f.source, f.reference);
+  assert.equal((await edition.connection(id, origin)).routeId, id);
+  await assert.rejects(edition.connection(id, 'other'), {code: 'damaged'});
+  const mismatch = await fixture({proofDigest: '0'.repeat(64)});
+  const stale = await openEdition(mismatch.source, mismatch.reference);
+  await assert.rejects(stale.connection(id, origin), {code: 'damaged'});
 });
 
 test('a fresh query fetches the manifest, its index shard and one intact pack', async () => {

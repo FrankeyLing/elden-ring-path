@@ -92,7 +92,7 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
   const locations = new Map<string, Record<string, unknown>>();
   let lastPack: { ref: FileRef; content: Bytes } | undefined;
 
-  async function route(id: string, origin: string, signal?: AbortSignal) {
+  async function routeEntry(id: string, origin: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
     check(/^[a-z][a-z0-9_-]{0,127}$/.test(id) && !!origin, 'Invalid route request');
     const prefix = (await digest(encoder.encode(id))).slice(0, 2);
@@ -105,10 +105,26 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     }
     if (!Object.hasOwn(bucket, id)) throw new ResourceError('missing', id);
     const entry = object(bucket[id], id);
+    check(entry.origin === origin, id);
+    return {entry, prefix};
+  }
+
+  async function connection(id: string, origin: string, signal?: AbortSignal) {
+    const {entry, prefix} = await routeEntry(id, origin, signal);
+    const name = 'connections/' + prefix;
+    const table = parse(await resource(name, signal), name);
+    if (!Object.hasOwn(table, id)) throw new ResourceError('missing', id);
+    const proof = object(table[id], id);
+    check(proof.routeId === id && isDigest(proof.digest) && proof.digest === entry.sha256, id);
+    return proof;
+  }
+
+  async function route(id: string, origin: string, signal?: AbortSignal) {
+    const {entry} = await routeEntry(id, origin, signal);
     const { offset, unpacked } = entry;
     const pack = file(entry.pack, id);
     const part = file(entry, id);
-    check(entry.origin === origin && positive(unpacked, packLimit) && pack.size <= packLimit
+    check(positive(unpacked, packLimit) && pack.size <= packLimit
       && typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0
       && offset + part.size <= unpacked, id);
     if (lastPack?.ref.sha256 !== pack.sha256) {
@@ -127,7 +143,7 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     return value;
   }
 
-  return Object.freeze({ version, audience: expected.audience, resource, registry, route });
+  return Object.freeze({ version, audience: expected.audience, resource, registry, route, connection });
 }
 
 export type OpenEdition = Awaited<ReturnType<typeof openEdition>>;
