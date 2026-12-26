@@ -103,10 +103,27 @@ export function previewImport(local: Progress, incoming: Progress) {
   return {expectedRevision: local.revision, ...summary(differences)};
 }
 
+// A decision applies only to the two revisions that the player reviewed.
+// 只有两边的修订都与预览一致时，才能沿用玩家的选择。
+export function planMerge(local: Progress, incoming: Progress, operationId: string,
+                          review?: {expectedRevision: string | null; incomingRevision: string | null}, choice?: Choice) {
+  const compared = compare(local, incoming);
+  const expectedRevision = local.revision, incomingRevision = incoming.revision;
+  const overview = {expectedRevision, incomingRevision, ...summary(compared.differences)};
+  if (overview.conflicts && (!choice || review?.expectedRevision !== expectedRevision ||
+      review.incomingRevision !== incomingRevision)) return {summary: overview, transaction: null};
+  const transaction = mergeCompared(local, incoming, {operationId, expectedRevision, ...(choice && {choice})}, compared);
+  return {summary: overview, transaction};
+}
+
 export function mergeProgress(local: Progress, incoming: Progress, edit: Stamp & {choice?: Choice}): Transaction {
+  return mergeCompared(local, incoming, edit, compare(local, incoming));
+}
+
+function mergeCompared(local: Progress, incoming: Progress, edit: Stamp & {choice?: Choice},
+                       {conflicts, updates}: ReturnType<typeof compare>): Transaction {
   verifyStamp(local, edit);
   verifyStamp(incoming, {...edit, expectedRevision: incoming.revision});
-  const {conflicts, updates} = compare(local, incoming);
   if (conflicts.size && edit.choice !== 'local' && edit.choice !== 'incoming')
     throw new ProgressError('choice', 'Resolve all conflicts with a single choice');
   const rows: Row[] = [];

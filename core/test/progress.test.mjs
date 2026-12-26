@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   commitProgress, createProgress, decodeProgress, editGraces, editProgress, encodeProgress,
-  maxProgressBytes, mergeProgress, migrateLegacy, previewImport, previewUndo, readProgress, undoProgress,
+  maxProgressBytes, mergeProgress, migrateLegacy, planMerge, previewImport, previewUndo, readProgress, undoProgress,
 } from '../dist/progress/index.js';
 
 const profile = {characterId: 'Millicent', cycleId: 'first', dataVersion: 'edition-2'};
@@ -19,6 +19,25 @@ const seed = mark('claim', 'south-of-shack', true);
 const gate = mark('mechanism', 'gate', true);
 const sword = id => mark('journey', 'st-trina', id);
 const needle = id => mark('journey', 'frozen-needle', id);
+test('A batch choice expires on a new revision of either side', () => {
+  const disk = edit(initial, 'saved', lit).after;
+  const dropped = edit(edit(initial, 'draft', lit).after, 'off', {...lit, value: false}).after;
+  const draft = edit(dropped, 'also', seed).after;
+  const pending = planMerge(disk, draft, 'preview');
+  assert.equal(pending.summary.conflicts, 1);
+  assert.equal(pending.transaction, null);
+  assert.equal(planMerge(edit(disk, 'add', gate).after, draft, 'save', pending.summary, 'local').transaction, null);
+  assert.equal(planMerge(disk, edit(draft, 'edit', gate).after, 'save', pending.summary, 'incoming').transaction, null);
+  for (const choice of ['incoming', 'local']) {
+    const {after} = planMerge(disk, draft, 'save', pending.summary, choice).transaction;
+    const stored = copy(after);
+    assert.equal(readProgress(stored, lit.kind, lit.id), choice === 'local');
+    assert.equal(readProgress(stored, seed.kind, seed.id), true);
+    assert.equal(planMerge(stored, draft, 'retry').transaction.changes.length, 0);
+  }
+  assert.equal(planMerge(disk, edit(initial, 'new', seed).after, 'auto').transaction.changes.length, 1);
+});
+
 const base = edit(edit(initial, 'lit', lit).after, 'started', sword('entry'), needle('entry')).after;
 const phone = edit(edit(base, 'cancel', {...lit, value: false}).after, 'phone',
   gate, sword('imp-statue'), needle('royal-revenant')).after;
