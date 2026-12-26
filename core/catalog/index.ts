@@ -1,10 +1,13 @@
 import {indexNames, type Named} from './names.js';
+import {recordId, startingKit} from './methods.js';
 import {checkCatalog, type Document, type Grace, type Layer, type Site, type Source} from './schema.js';
 import type {Target} from '../journey/index.js';
 import type {OpenEdition} from '../release/index.js';
 
 export {nameKey, indexNames, type Named, type Hit} from './names.js';
 export {checkCatalog, type Document, type Grace, type Site, type Source, type Layer, type Spot} from './schema.js';
+export type {Details, EquipmentSet, InitialSlot, Need, Reward} from './schema.js';
+export {craftPlan, recordId, type Material} from './methods.js';
 
 export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string}>;
 export type Availability = Readonly<{
@@ -14,7 +17,7 @@ export type Availability = Readonly<{
   approaches?: ReadonlyMap<string, {meters: number; transfers: number}>;
 }>;
 export type Reference = Readonly<{itemId: string; sourceId?: string; siteId?: string; claimId?: string}>;
-export type Choice = Readonly<{target: Target; site: Site; source: Source}>;
+export type Choice = Readonly<{target: Target; site: Site; source: Source; recordId: string | null}>;
 
 function matches(site: Site, filters: Filters) {
   return (!filters.layer || filters.layer === site.position.layer) && (!filters.area || filters.area === site.area);
@@ -30,9 +33,13 @@ function byDistance({site: a}: Location, {site: b}: Location) {
   return a.access.meters - b.access.meters || (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0);
 }
 
+function order(method: string) {
+  return method === '初始装备' ? 2 : method === '复制追忆' ? 1 : 0;
+}
+
 function choice(itemId: string, {site, source}: Location): Choice {
   const target = {itemId, sourceId: source.sourceId, siteId: site.siteId, claimId: site.claimId};
-  return {target, site, source};
+  return {target, site, source, recordId: recordId(source, itemId, site)};
 }
 
 function checkPage(offset: number, limit: number) {
@@ -48,14 +55,24 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   const sites = new Map<string, Location>();
   const ordered = new Map<string, Location[]>();
   const claims = new Set<string>();
+  const mausoleums = new Map<string, Set<string>>();
+  const sets = new Map(data.equipmentSets?.flatMap(group =>
+    group.items.map(item => [item, group] as const)));
+  function register(source: Source, item: string, site?: Site) {
+    const id = recordId(source, item, site);
+    if (!id) return;
+    if (site?.mausoleumId) {
+      const allowed = mausoleums.get(id) ?? new Set<string>();
+      allowed.add(item);
+      mausoleums.set(id, allowed);
+    } else claims.add(id);
+  }
   for (const source of data.sources) {
-    if (source.taskClaimId) claims.add(source.taskClaimId);
     // All rewards at a site share one location. Only the requested page needs target objects.
     // 同一地点的奖励共用位置记录，只为本页结果生成领取目标。
     const bindings = source.sites.map(site => {
       const location = {site, source};
       sites.set(site.siteId, location);
-      claims.add(site.claimId);
       return location;
     });
     for (const item of source.items) {
@@ -63,13 +80,19 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       bucket.push(source);
       sources.set(item, bucket);
       const rows = ordered.get(item) ?? [];
+      if (source.taskClaimId) register(source, item);
       for (const location of bindings) {
-        if (offers(location).includes(item)) rows.push(location);
+        if (offers(location).includes(item)) {
+          rows.push(location);
+          register(source, item, location.site);
+        }
       }
       ordered.set(item, rows);
     }
   }
-  for (const rows of ordered.values()) rows.sort(byDistance);
+  for (const rows of ordered.values())
+    rows.sort((a, b) => order(a.source.method) - order(b.source.method) || byDistance(a, b));
+  for (const rows of sources.values()) rows.sort((a, b) => order(a.method) - order(b.method));
   const named = new Map<string, Named | Grace>(graces);
   for (const id of sources.keys()) named.set(id, items.get(id)!);
   const find = indexNames(named.values());
@@ -121,8 +144,9 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     const {excludeClaims, origins, guided, approaches} = availability;
     const recovered = {unclaimed: 0, origins: 0, guided: 0};
     const filtered = !!(excludeClaims || origins || guided);
-    const rows = !filtered ? all : all.filter(({site}) => {
-      const claimed = excludeClaims?.has(site.claimId);
+    const rows = !filtered ? all : all.filter(({site, source}) => {
+      const id = excludeClaims && recordId(source, itemId, site);
+      const claimed = id && excludeClaims?.has(id);
       const outside = origins && !origins.has(site.access.origin);
       const incomplete = guided && !guided(site);
       if (!claimed && !outside && !incomplete) return true;
@@ -135,7 +159,8 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       const approach = approaches?.get(site.access.origin);
       return approach ? approach.meters + site.access.meters : Infinity;
     }
-    const ranked = approaches ? [...rows].sort((a, b) => totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
+    const ranked = approaches ? [...rows].sort((a, b) => order(a.source.method) - order(b.source.method)
+      || totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
     return {offset, total: ranked.length, ...(filtered && {recovered}),
       rows: ranked.slice(offset, offset + limit).map(row => choice(itemId, row))};
   }
@@ -181,6 +206,10 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   return Object.freeze({search, graceList, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
     sources: (itemId: string): readonly Source[] => sources.get(itemId) ?? [],
     grace: (id: string) => graces.get(id), itemsAt,
+    claimIds: () => [...claims],
+    mausoleums: () => [...mausoleums].map(([id, allowed]) => ({id, items: [...allowed]})),
+    setFor: (itemId: string) => sets.get(itemId),
+    startingKit: () => startingKit(data),
     hasClaim: (id: string) => claims.has(id)});
 }
 

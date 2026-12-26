@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createCatalog, craftPlan, recordId} from '../dist/catalog/index.js';
+import {createProgress, editProgress, readProgress, undoProgress} from '../dist/progress/index.js';
+
+const snapshot = '7'.repeat(64);
+const entry = id => ({id, kind: 'armor', name: id, aliases: [], en: ''});
+const reward = itemId => ({itemId, name: itemId, quantity: 1});
+const position = {layer: 'M00', point: [1, 2]};
+const location = siteId => ({siteId, name: siteId, area: 'field', claimId: 'claim-' + siteId, position,
+  access: {routeId: 'guide', origin: 'home', level: 'walk', meters: 10}});
+const source = (method, sourceId, items, mode = 'group') => ({
+  sourceId, items, method, title: method, action: '前往', finish: '核对', requirements: [],
+  sites: [location(sourceId)], taskClaimId: null,
+  details: {mode, rewards: items.map(reward), needs: [], flags: [], alternatives: [], repeat: ''},
+});
+function open(sources, extra = {}) {
+  const data = {format: 1, snapshotId: snapshot, rulesVersion: 'test', audience: 'internal',
+    graces: [{...entry('home'), kind: 'grace', position, area: 'field'}], withdrawn: {},
+    sources, items: ['helm', 'coat', 'ore', 'tool'].map(entry), ...extra};
+  return createCatalog(data, snapshot, 'internal');
+}
+
+test('independent drops, shared treasure and a reversible group use the same record key everywhere', () => {
+  const items = ['helm', 'coat'];
+  const enemy = source('敌人掉落', 'soldier', items, 'item');
+  const box = source('固定拾取', 'box', items);
+  const catalog = open([enemy, box], {equipmentSets: [{name: '套装', items}]});
+  const a = catalog.getBySite('helm', 'soldier'), b = catalog.getBySite('coat', 'soldier');
+  assert.notEqual(a.recordId, b.recordId);
+  assert.equal(a.target.claimId, b.target.claimId);
+  assert.equal(catalog.setFor('helm'), catalog.setFor('coat'));
+  const excludeClaims = new Set([a.recordId]);
+  assert.equal(catalog.choicePage('coat', {}, 0, 10, {excludeClaims}).total, 2);
+  assert.equal(catalog.choicePage('helm', {}, 0, 10, {excludeClaims}).total, 1);
+  const shared = catalog.getBySite('helm', 'box').recordId;
+  assert.equal(catalog.getBySite('coat', 'box').recordId, shared);
+  const blank = createProgress({characterId: 'a', cycleId: 'first', dataVersion: snapshot});
+  const accepts = mark => mark.kind === 'claim' && catalog.hasClaim(mark.id);
+  const {after} = editProgress(blank, {operationId: 'get', expectedRevision: null,
+    changes: [{kind: 'claim', id: shared, value: true}]}, accepts);
+  assert.equal(readProgress(after, 'claim', shared), true);
+  const undone = undoProgress(after, {operationId: 'undo', expectedRevision: 'get', slot: 'edit'});
+  assert.equal(readProgress(undone.after, 'claim', shared), null);
+});
+
+test('one opportunity per physical mausoleum even with different destinations, renewable gathering is untracked', () => {
+  const tombs = ['helm', 'coat'].map(item => {
+    const row = source('复制追忆', item, [item], 'mausoleum');
+    row.sites[0].mausoleumId = 'tomb';
+    return row;
+  });
+  const herb = source('采集', 'field', ['ore'], 'renewable');
+  herb.details.repeat = '休息后再来';
+  const catalog = open([...tombs, herb]);
+  assert.deepEqual(catalog.mausoleums(), [{id: 'tomb', items: ['helm', 'coat']}]);
+  assert.equal(catalog.choices('ore')[0].recordId, null);
+  assert.deepEqual(catalog.claimIds(), []);
+  for (const name of ['helm', 'coat'])
+    assert.equal(catalog.choicePage(name, {}, 0, 1, {excludeClaims: new Set(['tomb'])}).total, 0);
+  delete tombs[0].sites[0].mausoleumId;
+  assert.throws(() => open(tombs), /mausoleum/);
+});
+
+test('two forms of the same shared pickup retain an independent extra reward', () => {
+  const forms = [source('固定拾取', 'city', ['helm']), source('固定拾取', 'ash', ['helm', 'coat'])];
+  for (const row of forms) row.details.rewards[0].sharedId = 'shared:10';
+  const catalog = open(forms);
+  assert.deepEqual(catalog.choices('helm').map(row => row.recordId), ['shared:10', 'shared:10']);
+  assert.notEqual(catalog.choices('coat')[0].recordId, 'shared:10');
+});
+
+test('round up craft batches and count only materials and required containers', () => {
+  const recipe = source('制作', 'pot', ['helm']);
+  recipe.details.rewards[0].quantity = 5;
+  recipe.details.needs = [{...reward('ore'), quantity: 2, role: 'material'},
+    {...reward('tool'), role: 'tool'}, {...reward('coat'), role: 'container'}];
+  const owned = Object.freeze({ore: 2, coat: 2});
+  const plan = craftPlan(recipe, 6, owned);
+  assert.equal(plan.produced, 10);
+  assert.equal(plan.batches, 2);
+  assert.deepEqual(plan.materials.map(r => r.missing), [2, 0]);
+  assert.equal(craftPlan(recipe, 6).materials[0].missing, 4);
+  for (const n of [0, -1, 1.5, NaN, Number.MAX_SAFE_INTEGER]) assert.throws(() => craftPlan(recipe, n));
+  assert.throws(() => craftPlan(recipe, 1, {ore: -1}));
+});
+
+test('starting arrows share an item identifier but occupy separate slots', () => {
+  const starter = source('初始装备', 'bow', ['ore']);
+  starter.sites = [];
+  starter.taskClaimId = 'bow';
+  const slots = ['普通箭', '火箭'].map((name, i) => ({name, itemId: 'ore', quantity: i ? 10 : 20,
+    className: '武士', slot: i ? '备用箭袋' : '箭袋'}));
+  starter.details.rewards = slots;
+  starter.details.initialSlots = slots;
+  const catalog = open([starter, source('商店购买', 'shop', ['ore'])], {startingClasses: ['武士']});
+  assert.equal(catalog.sources('ore')[0].sourceId, 'shop');
+  assert.deepEqual(catalog.startingKit().classes[0].rows.map(r => r.quantity), [20, 10]);
+  assert.equal(recordId(starter, 'ore'), 'bow');
+  assert.throws(() => open([starter]), /initialSlots/);
+});
+
+test('reject missing conversion warnings and a mismatched ingredient source', () => {
+  const swap = source('对话奖励', 'tower', ['helm']);
+  swap.details.conversion = {inputItemId: 'coat', outputItemId: 'helm', rank: 5};
+  swap.details.needs.push({...reward('coat'), role: 'quest', sourceIds: ['church']});
+  const church = source('任务奖励', 'church', ['coat']);
+  assert.throws(() => open([swap, church]), /conversion/);
+  swap.details.warning = '转换会消耗原骨灰。';
+  assert.throws(() => open([swap]), /details/);
+  assert.equal(open([swap, church]).sources('helm')[0].details.conversion.rank, 5);
+});

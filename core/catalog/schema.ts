@@ -12,6 +12,8 @@ export type Access = Readonly<{
 }>;
 export type Site = Readonly<{
   siteId: string;
+  actor?: string;
+  mausoleumId?: string;
   eligibleItems?: readonly string[];
   claimId: string;
   name: string;
@@ -19,8 +21,51 @@ export type Site = Readonly<{
   position: Spot;
   access: Access;
 }>;
+export type Need = Readonly<{
+  itemId: string;
+  name: string;
+  quantity: number;
+  role: string;
+  sourceIds?: readonly string[];
+}>;
+export type Reward = Readonly<{
+  itemId: string;
+  name: string;
+  quantity: number;
+  needs?: readonly Need[];
+  price?: string;
+  stock?: number;
+  action?: string;
+  finish?: string;
+  rate?: string;
+  rollSummary?: string;
+  discovery?: boolean;
+  draws?: number;
+  attachedTo?: string;
+  sharedId?: string;
+}>;
+export type InitialSlot = Readonly<{
+  className: string | null;
+  slot: string;
+  itemId: string;
+  name: string;
+  quantity: number;
+}>;
+export type EquipmentSet = Readonly<{name: string; items: readonly string[]}>;
+export type Details = Readonly<{
+  mode: 'group' | 'item' | 'renewable' | 'mausoleum';
+  needs: readonly Need[];
+  rewards: readonly Reward[];
+  flags: readonly string[];
+  repeat: string;
+  alternatives: readonly string[];
+  warning?: string;
+  initialSlots?: readonly InitialSlot[];
+  conversion?: Readonly<{inputItemId: string; outputItemId: string; rank: number}>;
+}>;
 export type Source = Readonly<{
   sourceId: string;
+  details?: Details;
   items: readonly string[];
   method: string;
   title: string;
@@ -38,6 +83,8 @@ export type Document = Readonly<{
   items: readonly Named[];
   graces: readonly Grace[];
   sources: readonly Source[];
+  startingClasses?: readonly string[];
+  equipmentSets?: readonly EquipmentSet[];
   withdrawn: Readonly<Record<string, string>>;
 }>;
 
@@ -71,6 +118,47 @@ function spot(s: Spot) {
     array(s.point, n => Number.isFinite(n) && n >= 0);
 }
 
+function natural(n: unknown): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+}
+
+function checkDetails(source: Source, items: Set<string>, registry: Map<string, Source>, classes: Set<string>) {
+  const {details, sourceId: key} = source;
+  if (details === undefined) return;
+  valid(details && typeof details === 'object', key + '.details');
+  const need = (n: Need) => n && items.has(n.itemId) && text(n.name) && text(n.role) && natural(n.quantity) &&
+    (n.sourceIds === undefined || n.sourceIds.length > 0 &&
+      array(n.sourceIds, s => registry.get(s)?.items.includes(n.itemId) === true));
+  valid(['group', 'item', 'renewable', 'mausoleum'].includes(details.mode) &&
+    array(details.needs, need) && array(details.flags, text) && typeof details.repeat === 'string' &&
+    array(details.alternatives, s => registry.has(s) && s !== key), key + '.details');
+  valid((source.method === '复制追忆') === (details.mode === 'mausoleum') &&
+    source.sites.every(site => (details.mode === 'mausoleum') === !!site.mausoleumId) &&
+    (details.mode !== 'mausoleum' || source.sites.length > 0), key + '.mausoleum');
+  valid(details.mode !== 'renewable' || (['采集', '野外采集'].includes(source.method) && text(details.repeat)),
+    key + '.repeat');
+  valid(array(details.rewards, r => !!r && source.items.includes(r.itemId) && text(r.name) && natural(r.quantity)
+    && [r.price, r.action, r.finish, r.rate, r.rollSummary].every(v => v === undefined || text(v))
+    && [r.stock, r.draws].every(v => v === undefined || natural(v))
+    && (r.discovery === undefined || typeof r.discovery === 'boolean')
+    && (r.needs === undefined || array(r.needs, need))
+    && (r.attachedTo === undefined || source.items.includes(r.attachedTo))
+    && (r.sharedId === undefined || id(r.sharedId))) &&
+    source.items.every(item => details.rewards.some(r => r.itemId === item)), key + '.rewards');
+  if (details.warning !== undefined) valid(text(details.warning), key + '.warning');
+  if (source.method === '制作') valid(details.rewards.length === 1 &&
+    details.needs.some(n => n.role === 'material'), key + '.recipe');
+  const swap = details.conversion;
+  if (swap !== undefined) valid(swap && text(details.warning) && Number.isSafeInteger(swap.rank) && swap.rank >= 0 &&
+    swap.inputItemId !== swap.outputItemId && details.needs.some(n => n.itemId === swap.inputItemId) &&
+    source.items.includes(swap.outputItemId), key + '.conversion');
+  if (details.initialSlots !== undefined) valid(source.method === '初始装备' && details.initialSlots.length &&
+    array(details.initialSlots, slot =>
+    !!slot && (slot.className === null || classes.has(slot.className)) && text(slot.slot) &&
+    text(slot.name) && natural(slot.quantity) && details.rewards.some(r => r.itemId === slot.itemId &&
+      r.name === slot.name)), key + '.initialSlots');
+}
+
 // Validate the whole join before making even the first search result visible.
 // 先核对全部关联，再向搜索页提供第一条结果。
 export function checkCatalog(data: Document, snapshot: string, audience: Document['audience']) {
@@ -98,6 +186,8 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
     const offered = new Set<string>();
     for (const site of source.sites) {
       valid(site && id(site.siteId) && !sites.has(site.siteId) && id(site.claimId)
+        && (site.actor === undefined || text(site.actor))
+        && (site.mausoleumId === undefined || (id(site.mausoleumId) && source.details?.mode === 'mausoleum'))
         && text(site.name) && text(site.area) && spot(site.position), key + '.site');
       const offers = site.eligibleItems ?? source.items;
       valid(array(offers, item => source.items.includes(item)) && offers.length > 0
@@ -110,6 +200,19 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
           ['walk', 'recorded'].includes(a.level) && id(a.routeId)), site.siteId + '.access');
     }
     valid(!source.sites.length || offered.size === source.items.length, key + '.availability');
+  }
+  const registry = new Map(data.sources.map(s => [s.sourceId, s]));
+  const classes = data.startingClasses ?? [];
+  valid(array(classes, text) && new Set(classes).size === classes.length, 'startingClasses');
+  const classNames = new Set(classes);
+  for (const source of data.sources) checkDetails(source, items, registry, classNames);
+  const parts = new Set<string>();
+  for (const group of data.equipmentSets ?? []) {
+    valid(text(group.name) && array(group.items, k => items.has(k)) && group.items.length > 1, 'equipmentSet');
+    for (const item of group.items) {
+      valid(!parts.has(item), 'duplicate equipment member');
+      parts.add(item);
+    }
   }
   valid(data.withdrawn && !Array.isArray(data.withdrawn) && typeof data.withdrawn === 'object', 'withdrawn');
   for (const [site, key] of Object.entries(data.withdrawn)) {
