@@ -12,6 +12,10 @@ The approach index contains no gate crossings. For the pickup, `walkView` alread
 
 赐福之间的路段索引中没有机关衔接。到了领取点所在的末段，`walkView` 会按衔接步骤查找对应凭据，并调用 `gateFor` 识别机关。两条路共同经过的地点会按顺序列出。玩家确认机关已打开后，页面会淡化该项，并更新所需的石剑钥匙数量。只有已知两端的图层时，页面才会标出换层方向。
 
+When the pickup has more than four crossings, ordinary landings and steps move into an expandable list. Gates, portals and changes of map stay visible. The detailed guide retains every warning in walking order.
+
+末段超过四处衔接时，玩家可以展开查看沿途的普通落脚点和台阶。机关、传送门和地图切换会一直显示。详细攻略会按行走顺序保留每处警告。
+
 Search results use the matched category label for category hits. Names and aliases keep their regular item type.
 
 按类别搜到的结果会标出命中的类别。按名称或别名搜到的结果会沿用物品类型。

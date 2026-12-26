@@ -39,27 +39,36 @@ function differences(answers, planes) {
 function preparation(plan, common, {steps, opened, planes, keys}) {
   const {trace, section} = plan.parts.at(-1);
   const list = node('ol', '', 'passages');
-  const add = (text, done) => list.append(node('li', text, done ? 'confirmed' : ''));
-  for (const item of common) add(item.text);
+  const extra = node('ol', '', 'passages');
+  for (const item of common) list.append(node('li', item.text));
 
   // walkView already matched each crossing to its receipt and resolved permanent gates with gateFor.
   // walkView 已按路段把衔接步骤对应到凭据，并用 gateFor 识别可记录的机关。
+  const gaps = trace?.receipt.gaps ?? [];
   for (const step of steps) {
-    if (!step.crossing || !trace || step.routeId !== trace.id || !trace.receipt.gaps?.[step.part]) continue;
+    const gap = gaps[step.part];
+    if (!step.crossing || step.routeId !== trace?.id || !gap) continue;
     const done = opened(step.gate);
     const location = trace.receipt.crossMap ? step.title : step.label || step.title;
-    add(step.gate ? step.gate.label + (done ? '已打开' : '') : location, done);
+    const text = step.gate ? step.gate.label + (done ? '已打开' : '') : location;
+    const compact = gaps.length > 4 && !gap.mechanism && ['native_transfer', 'stone_steps'].includes(gap.reason);
+    (compact ? extra : list).append(node('li', text, done ? 'confirmed' : ''));
   }
   const from = planes[section.from.layer], to = planes[section.to.layer];
   const shift = from && to && from !== to;
-  if (!list.childElementCount && !shift && !keys) return;
+  if (!list.childElementCount && !extra.childElementCount && !shift && !keys) return;
   const both = plan.answers.walk.path && plan.answers.travel.path;
   const block = node('div', '', 'preparation');
   const heading = node('div', both ? '两条路都经过' : '沿途必经', 'line');
   if (keys) heading.append(keys);
   block.append(heading);
   if (shift) block.append(node('span', '末段换层 · ' + from + ' → ' + to));
-  block.append(list);
+  if (list.childElementCount) block.append(list);
+  if (extra.childElementCount) {
+    const details = node('details');
+    details.append(node('summary', '查看 ' + extra.childElementCount + ' 处落脚点和台阶'), extra);
+    block.append(details);
+  }
   return block;
 }
 
