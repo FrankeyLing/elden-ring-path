@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
+
+import {createCatalog} from '../../core/dist/catalog/index.js';
+import {readTrack} from '../../core/dist/journey/index.js';
+import {digest, openEdition} from '../../core/dist/release/index.js';
+import {createConnections} from '../../player/platform/connections.js';
+
+assert.equal(process.argv.length, 3, 'Pass the assembled edition directory');
+const folder = resolve(process.argv[2]);
+const read = path => readFile(join(folder, path));
+const manifest = await read('manifest.json');
+const {programVersion, audience, resources} = JSON.parse(manifest);
+const edition = await openEdition(read, {programVersion, audience,
+  manifest: {size: manifest.length, sha256: await digest(manifest)}});
+const data = await edition.registry('catalog');
+const catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
+const pickups = new Map(data.sources.flatMap(source => source.sites.map(site => [site.siteId, site.access])));
+const shield = 'site-21193476b30879473988';
+const fire = {itemId: 'spell_the_flame_of_frenzy', siteId: 'site-062f670605a773c622e9'};
+const input = {siteId: shield, todo: [fire.itemId], budget: 10, limit: 8};
+const only = {...input, only: fire};
+
+async function inventory() {
+  const walks = await edition.registry('walk-index');
+  const graces = await edition.registry('grace-walks');
+  const remaining = new Set([walks.routes, walks.partialRoutes, graces.routes].flatMap(Object.keys));
+  const expected = remaining.size;
+  const buckets = Object.keys(resources).filter(key => key.startsWith('connections/'));
+  const table = async name => JSON.parse(new TextDecoder().decode(await edition.resource(name)));
+  for (const name of buckets) {
+    const proofs = await table(name);
+    const locations = await table(name.replace('connections/', 'routes/'));
+    for (const [id, proof] of Object.entries(proofs)) {
+      assert(remaining.delete(id), id);
+      assert.equal(proof.routeId, id);
+      assert.equal(proof.digest, locations[id].sha256);
+    }
+  }
+  assert.equal(remaining.size, 0);
+  assert.equal(expected, 47_075);
+  for (const [id, meters] of [['grace-12f78e6290782e', 202], ['grace-ac55197f4085b2', 203]]) {
+    const track = await readTrack(edition, id, graces.routes[id][0]);
+    assert.equal(Math.round(track.length), meters);
+  }
+  const largest = Math.max(...buckets.map(name => resources[name].unpacked));
+  console.log({expected, buckets: buckets.length, largest});
+}
+
+async function village() {
+  const query = createConnections(edition, catalog, pickups);
+  const start = performance.now();
+  const first = await query(input);
+  const firstMs = Math.round(performance.now() - start);
+  assert.equal(first.state, 'more');
+  assert.equal(first.checked, input.budget);
+  const [flame, mushroom] = first.rows;
+  assert.equal(flame.siteId, fire.siteId);
+  assert.equal(flame.junction.marker, 3);
+  assert.deepEqual([flame.meters, flame.backtrack, flame.saved, mushroom.meters].map(Math.round), [211, 64, 54, 23]);
+  assert.equal(mushroom.siteId, 'site-a339c970d05b293c4f04');
+  const glass = first.rows.filter(row => row.target.itemId === 'item_glass_shard');
+  assert(new Set(glass.map(row => row.place)).size >= 2);
+  let page = first, rounds = 1;
+  while (page.state === 'more') {
+    const before = page.checked;
+    page = await query({...input, cursor: page.cursor});
+    assert(page.checked > before, 'The cursor did not advance');
+    rounds++;
+  }
+  assert.equal(page.state, 'ready');
+  assert.equal(page.checked, page.total);
+  assert.equal(page.rows[0].siteId, fire.siteId);
+  assert.equal(page.rows[1].siteId, mushroom.siteId);
+  assert.equal(rounds, Math.ceil(page.total / input.budget));
+  console.log({firstMs, total: page.total, rounds, fullMs: Math.round(performance.now() - start)});
+
+  const claims = [flame.recordId];
+  const reviewed = await query({...only, claims});
+  assert.equal(reviewed.total, 1);
+  const [row] = reviewed.rows;
+  assert.deepEqual(row.projectionAnchor, [11324.586, 84.2913, 8650.498]);
+  assert.deepEqual(row.parts.map(p => [p.point, p.endPoint]), [[16, 7], [6, 21]]);
+  assert.deepEqual(row.parts[0].points.at(-1), row.parts[1].points[0]);
+  assert.deepEqual(row.parts[0].cues.map(cue => cue.point), [16, 10]);
+  assert(row.parts[1].cues.length && row.parts[1].cues.every(cue => cue.point >= 6));
+  const filtered = await query({...input, claims});
+  assert(!filtered.rows.some(candidate => candidate.siteId === fire.siteId));
+  const fresh = await query({...input, fromGrace: true, budget: 1, cursor: filtered.cursor});
+  assert.equal(fresh.checked, 1);
+  assert.equal(fresh.rows[0].backtrack, 0);
+  assert.equal(Math.round(fresh.rows[0].meters), 173);
+  assert.equal(fresh.rows[0].saved, undefined);
+}
+
+async function constraints() {
+  const query = createConnections(edition, catalog, pickups);
+  const trina = {itemId: 'weapon_sword_of_st_trina', siteId: 'site-24b1ad210cc0d6442499'};
+  const ruins = {...input, fromGrace: true, origin: pickups.get(trina.siteId).origin, only: trina};
+  const pending = await query(ruins);
+  assert.equal(pending.state, 'empty');
+  assert.equal(pending.fallback[0].siteId, trina.siteId);
+  const unlocked = await query({...ruins, mechanisms: ['flag:1047400570', 'flag:1047408540']});
+  assert.equal(unlocked.state, 'ready');
+  assert(unlocked.rows[0].parts.some(p => p.action));
+  const cross = {itemId: 'item_melted_mushroom', siteId: 'site-6683d7138ce1740864b9'};
+  const underground = await query({...input, fromGrace: true, origin: pickups.get(cross.siteId).origin, only: cross});
+  assert.equal(underground.rows[0].projectionAnchor, null);
+
+  // A changed direction or a shifted floor must invalidate this turn immediately.
+  // 一旦方向或楼层变化，原先可用的岔口必须立即失效。
+  for (const change of [p => { p.reverse = false; }, p => { p.floor = 'other'; }]) {
+    const block = createConnections({...edition, async connection(...args) {
+      const proof = structuredClone(await edition.connection(...args));
+      if (proof.routeId === pickups.get(shield).routeId) change(proof.parts[0]);
+      return proof;
+    }}, catalog, pickups);
+    const result = await block(only);
+    assert.equal(result.state, 'empty');
+    assert.equal(result.fallback[0].siteId, fire.siteId);
+  }
+}
+
+async function interruption() {
+  let miss = true;
+  const reads = [];
+  const query = createConnections({...edition, async route(id, ...args) {
+    reads.push(id);
+    if (id === pickups.get(fire.siteId).routeId && miss) {
+      miss = false;
+      throw new Error('Route download interrupted');
+    }
+    return edition.route(id, ...args);
+  }}, catalog, pickups);
+  const pending = await query(only);
+  assert.equal(pending.state, 'retry');
+  assert.equal(pending.checked, 0);
+  assert.deepEqual(pending.fallback, []);
+  const completed = await query({...only, cursor: pending.cursor});
+  assert.equal(completed.state, 'ready');
+  assert.deepEqual(reads, [shield, fire.siteId, fire.siteId].map(id => pickups.get(id).routeId));
+
+  const controller = new AbortController();
+  const stale = query(only, controller.signal);
+  controller.abort();
+  await assert.rejects(stale, {name: 'AbortError'});
+  const previous = query(only);
+  const replacement = query({...only, fromGrace: true});
+  await assert.rejects(previous, {name: 'AbortError'});
+  assert.equal((await replacement).rows[0].backtrack, 0);
+}
+
+await inventory();
+await village();
+await constraints();
+await interruption();
+console.log('Verified pickup continuations');
