@@ -17,11 +17,19 @@ export function indexFeatured(book, catalog) {
   return {entries, featured, bySite};
 }
 
-export function localAccess(source, selection, graph) {
+const defaultLimit = 300000;
+
+export function searchLimit(value = defaultLimit) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > defaultLimit)
+    throw Object.assign(new RangeError('Invalid search limit'), {code: 'configuration'});
+  return value;
+}
+
+export function localAccess(source, selection, graph, budget) {
   const {origin, revision, lit, available, world} = selection;
   const facts = {version: source.rulesVersion, lit: new Set(lit), keys: 0,
     fulfilled: new Set(available && graph.rules ? [graph.rules.rule] : [])};
-  return {origin, revision, facts, world, preference: 'balanced', budget: 300000};
+  return {origin, revision, facts, world, preference: 'balanced', budget};
 }
 
 function disambiguate(rows) {
@@ -46,7 +54,8 @@ export function listPlaces(catalog, item, offset, selection, access, graph) {
   const {unclaimed, guided, origins, claims} = selection;
   const {origin, facts, world, preference, budget} = access;
   const reach = origin && graph.approaches({from: origin, facts, preference, budget}, world);
-  if (reach && !reach.complete) throw new Error('Incomplete origin sweep');
+  if (reach && !reach.complete)
+    throw Object.assign(new Error('Incomplete origin sweep'), {code: 'budget', examined: reach.examined});
   const costs = reach?.costs;
   const batch = catalog.choicePage(item.id, {}, offset, 30, {
     usedMausoleums: new Set(selection.used),
@@ -61,5 +70,5 @@ export function listPlaces(catalog, item, offset, selection, access, graph) {
     target, site, recordId, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
     hint: hints.get(site.siteId), approach: costs?.get(site.access.origin),
   }));
-  return {choices, total: batch.total, recovered: batch.recovered, offset, from: origin && catalog.grace(origin)};
+  return {choices, examined: reach?.examined, total: batch.total, recovered: batch.recovered, offset, from: origin && catalog.grace(origin)};
 }

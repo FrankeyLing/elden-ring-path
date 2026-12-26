@@ -7,13 +7,14 @@ import {directoryFor} from './directory.js';
 import {createConnections} from './connections.js';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {prepareLegacy} from './legacy.js';
-import {indexFeatured, listPlaces, localAccess} from './places.js';
+import {indexFeatured, listPlaces, localAccess, searchLimit} from './places.js';
 
-let edition, guide, catalog, network, book, directory, connections;
+let edition, searchBudget, guide, catalog, network, book, directory, connections;
 const requests = new Map();
 const readings = new WeakMap();
 
-async function open({root, pin}, signal) {
+async function open({root, pin, budget}, signal) {
+  searchBudget = searchLimit(budget);
   const read = webSource(new URL(root));
   // Match each completed read to its request, including concurrent map and search work.
   // 按请求区分每次完整读取，底图和搜索可以并发。
@@ -29,7 +30,7 @@ async function open({root, pin}, signal) {
     }
   }, pin, signal);
   guide = await edition.registry('player-guide', signal);
-  return {assets: guide.assets, version: edition.version};
+  return {assets: guide.assets, version: edition.version, searchBudget};
 }
 
 async function loadIndex(signal) {
@@ -66,7 +67,7 @@ async function detail({itemId, offset, selection, ...requested}, signal) {
   const set = collection(itemId, result?.value?.site.siteId);
   if (result?.state !== 'resolved') {
     const graph = await networkForEdition(signal);
-    const access = localAccess(edition.version, selection, graph);
+    const access = localAccess(edition.version, selection, graph, searchBudget);
     return {state: result?.state ?? 'choose', item, tasks, count, set,
       ...listPlaces(catalog, item, offset, selection, access, graph)};
   }
@@ -131,7 +132,7 @@ async function plan(data, signal) {
   const graph = await networkForEdition(signal);
   const {version} = edition;
   const {target, sequence, mode, available} = data;
-  const options = localAccess(version, data, graph);
+  const options = localAccess(version, data, graph, searchBudget);
   const {origin, revision, preference} = options;
   const query = {origin, revision, target, sequence, preference, version};
   const result = planPickup(query, edition, catalog, graph, options);
@@ -156,7 +157,7 @@ async function project(path, signal) {
 async function shared({text, selection, opened}, signal) {
   if (edition.audience !== 'public') return {state: 'restricted'};
   const graph = await networkForEdition(signal);
-  const {facts} = localAccess(edition.version, selection, graph);
+  const {facts} = localAccess(edition.version, selection, graph, searchBudget);
   let result;
   try {
     result = openShare(text, journeyCatalog(edition, catalog, graph), graph, facts);
@@ -257,7 +258,8 @@ self.onmessage = async ({data: {action, id, data}}) => {
     const result = await query(action, data, controller.signal);
     if (!controller.signal.aborted) self.postMessage({id, result, meter}, result instanceof Uint8Array ? [result.buffer] : []);
   } catch (error) {
-    self.postMessage({id, meter, error: {code: error.code, message: error.message}});
+    if (Number.isSafeInteger(error.examined)) meter.examined = error.examined;
+    if (!controller.signal.aborted) self.postMessage({id, meter, error: {code: error.code, message: error.message}});
   } finally {
     requests.delete(id);
   }

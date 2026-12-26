@@ -2,7 +2,7 @@ export function startClient() {
   const worker = new Worker(new URL('./worker.js', import.meta.url), {type: 'module'});
   const tasks = new Map(), journal = [];
   const failures = new Map();
-  let version = null;
+  let version = null, searchBudget = null;
 
   // Never retain the query, player or site identifiers, response bodies or exception text.
   // 记录中不保存查询内容、玩家与地点编号、响应正文或异常原文。
@@ -12,8 +12,11 @@ export function startClient() {
       bytes: meter?.bytes ?? null, readMs: meter?.readMs ?? null};
     if (action === 'open' && result) {
       const {manifest, programVersion, toolVersion, snapshotId, rulesVersion} = result.version;
+      searchBudget = result.searchBudget;
       version = {manifest, programVersion, toolVersion, snapshotId, rulesVersion};
     }
+    const examined = meter?.examined ?? result?.examined;
+    if (Number.isSafeInteger(examined)) entry.examined = examined;
     if (Number.isSafeInteger(result?.total)) entry.candidates = result.total;
     const refusal = result?.answers?.travel?.reason;
     if (refusal) entry.travel = refusal;
@@ -26,7 +29,7 @@ export function startClient() {
   }
 
   function report() {
-    return JSON.stringify({format: 'player-requests@1', version, requests: journal}, null, 2);
+    return JSON.stringify({format: 'player-requests@1', version, searchBudget, requests: journal}, null, 2);
   }
 
   let next = 0;

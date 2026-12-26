@@ -325,6 +325,18 @@ async function showEntry({location, view}, task) {
   }
 }
 
+function recovery(error, opening = false) {
+  switch (error.code) {
+    case 'incompatible': return '网页和地图版本不匹配，请重新打开配套的版本。';
+    case 'damaged': return opening ? '地图文件与版本清单不符，请重新打开配套的版本。' :
+      '文件校验失败，请重新下载这段路线。';
+    case 'restricted': return '地图的使用范围与当前版本不符，请打开配套的版本。';
+    case 'configuration': return '查路次数设置无效，请检查启动配置。';
+    case 'budget': return '本次查路达到计算上限。取消起点后可以先看当地路线。';
+    default: return opening ? '请检查地图资源和浏览器存储是否可用。' : '无法打开资料，请检查连接后重试。';
+  }
+}
+
 async function render(entry) {
   const task = ++revision;
   const {location, view} = entry;
@@ -352,8 +364,9 @@ async function render(entry) {
     console.error(error);
     sheet.layout('reading');
     page.replaceChildren(...ui.title(current?.item?.name || '地图', '读取中断', '已保留当前位置。'),
-      ui.node('p', error.code === 'damaged' ? '文件校验失败，请重新下载这段路线。' : '无法打开资料，请检查连接后重试。'),
-      ui.actions(ui.button('原地重试', 'retry', null, 'primary'), ui.button('导出诊断记录', 'diagnostics')));
+      ui.node('p', recovery(error)),
+      ui.actions(error.code === 'budget' ? ui.button('取消起点', 'drop-origin', null, 'primary') :
+        ui.button('原地重试', 'retry', null, 'primary'), ui.button('导出诊断记录', 'diagnostics')));
     announce();
   }
 }
@@ -496,6 +509,7 @@ async function act(action, id, element) {
         {...target, page: 'guide', origin: id, depart: undefined} : {...home, origin: id};
       return visit(next, next.itemId ? {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins} : {camera: map.camera()}, target.page === 'graces');
     }
+    case 'drop-origin': return visit({...target, origin: undefined}, {...view, guided: false, origins: false}, true);
     case 'reset-origin': return visit(home, {camera: map.camera()}, true);
     case 'toggle-grace':
       reportSave((await progress.change('grace', id)).status);
@@ -647,7 +661,7 @@ async function start() {
   if (!response.ok) throw new Error('Missing launch configuration');
   const config = await response.json();
   const root = new URL(config.root, document.baseURI).href;
-  const metadata = await request('open', {root, pin: config.pin});
+  const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
   const index = await request('catalog');
   directory = {...index, ...metadata, publicUrl: publicAddress(config.publicUrl, location)};
   progress = await cycle(index, metadata.version.snapshotId, incoming => {
@@ -694,5 +708,6 @@ async function start() {
 start().catch(error => {
   console.error(error);
   page.replaceChildren(...ui.title('地图暂时无法打开', '交界地行路图',
-    '请检查地图资源和浏览器存储是否可用。'), ui.actions(ui.button('重新打开', 'restart'), ui.button('导出诊断记录', 'diagnostics')));
+    recovery(error, true)), ui.actions(ui.button('重新打开', 'restart'), ui.button('导出诊断记录', 'diagnostics')));
+  announce();
 });
