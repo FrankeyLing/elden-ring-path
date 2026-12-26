@@ -16,6 +16,10 @@ const operation = program.editProgress(current, {
 const result = await store.save(operation);
 ```
 
+## 当前周目
+
+页面会先核对浏览器保存的角色与周目标识。若浏览器拒绝写入新标识，玩家可以继续查看攻略。此时存储模块会在提交进度之前调用 `beforeWrite` 再次核对标识。如果另一页已切换角色，写入就会停止，当前修改可以导出备份。
+
 ## 页面状态
 
 `store.state.saved` 是最后读到的持久记录。设备拒绝首次读取时，该字段为 `null`，页面可读取 `state.error` 向玩家说明原因。页面使用 `state.view` 展示当前记录。存在未保存操作时，这个视图包含玩家刚才的修改。

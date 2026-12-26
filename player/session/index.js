@@ -71,7 +71,7 @@ export function createSession({
   initial = {location: {page: 'explore'}}, validateTarget = () => true, onRestore,
 } = {}) {
   const previousScroll = history.scrollRestoration;
-  let current, closed = false, rejected = null;
+  let depth = 0, current, closed = false, rejected = null;
   let controller = new AbortController();
   const resources = new Map();
 
@@ -85,7 +85,10 @@ export function createSession({
   function write(method, target, view, cancel) {
     if (closed) throw new Error('Session closed');
     const entry = Object.freeze({location: target.location, view: reading(view)});
-    history[method]({format, search: target.search, view: entry.view}, '', window.location.pathname + target.search);
+    const nextDepth = method === 'pushState' ? depth + 1 : depth;
+    history[method]({format, search: target.search, depth: nextDepth, view: entry.view}, '',
+      window.location.pathname + target.search);
+    depth = nextDepth;
     current = entry;
     if (cancel) invalidate();
     return current;
@@ -101,6 +104,7 @@ export function createSession({
 
   function restore(reason) {
     let target, view = {};
+    depth = 0;
     rejected = null;
     try {
       target = parseRoute(initial.location);
@@ -115,6 +119,7 @@ export function createSession({
       if (saved?.format === format && saved.search === target.search) {
         try {
           view = reading(saved.view);
+          if (index(saved.depth)) depth = saved.depth;
         } catch {
           rejected = {reason: 'invalid-view'};
         }
@@ -163,6 +168,7 @@ export function createSession({
 
   return Object.freeze({
     get current() { return current; },
+    get canGoBack() { return depth > 0; },
     get rejected() { return rejected; },
     load, invalidate,
     push: (location, view) => navigate('pushState', location, view),

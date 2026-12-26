@@ -1,0 +1,354 @@
+import {createSession} from './session/index.js';
+import {createMap} from './map/index.js';
+import {startClient} from './platform/client.js';
+import {cycle} from './platform/cycle.js';
+import {walkView} from './views/geometry.js';
+import {bindPanel} from './views/layout.js';
+import * as ui from './views/panel.js';
+
+const $ = id => document.getElementById(id);
+const page = $('page'), input = $('search');
+const request = startClient();
+const home = {page: 'explore'};
+let session, sheet, progress, directory, current, lastWalk;
+let revision = 0, scrollTimer, noticeTimer, searchTimer;
+let plane, loadingPlane = 0;
+const map = createMap($('map'), {
+  onHover(id) {
+    page.querySelector('[data-hover]')?.removeAttribute('data-hover');
+    if (!id?.startsWith('site:')) return;
+    page.querySelector('[data-id="' + CSS.escape(id.slice(5)) + '"]')?.setAttribute('data-hover', '');
+  },
+  onSelect(id) {
+    if (id.startsWith('step:')) return step(Number(id.slice(5)));
+    if (id.startsWith('site:')) return preview(id.slice(5));
+    if (id.startsWith('grace_')) visit({page: 'explore', itemId: id});
+  },
+});
+
+function toast(message) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = message;
+  $('notice').hidden = false;
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 4200);
+}
+
+function saveReading() {
+  if (!session) return;
+  const camera = map.camera();
+  session.remember({camera, scrollTop: page.scrollTop});
+}
+
+function visit(location, view = {}, replace = false) {
+  if (!session) return;
+  clearTimeout(searchTimer);
+  clearTimeout(scrollTimer);
+  if (!replace) saveReading();
+  const entry = session[replace ? 'replace' : 'push'](location, view);
+  return render(entry);
+}
+
+async function setPlane(id, task) {
+  if (plane === id) return;
+  const [, width, height] = directory.assets[id];
+  const key = ++loadingPlane;
+  const bytes = await session.load('map/' + id, signal => request('plane', id, signal));
+  if (task !== revision || key !== loadingPlane) return;
+  if (!await map.setPlane({id, width, height, bytes})) return;
+  plane = id;
+  $('layerSelect').value = id;
+  for (const node of $('layers').children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
+}
+
+function gracePins() {
+  return directory.graces.filter(g => g.position?.layer === plane)
+    .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point}));
+}
+
+function drawWalk(selection, walk, active, restore) {
+  const {site, origin, item} = selection;
+  const pins = [{id: 'end', kind: 'end', label: item.name, point: site.position.point}];
+  if (origin.position?.layer === plane) {
+    pins.push({id: origin.id, kind: 'start', label: origin.name, point: origin.position.point});
+  }
+  walk.steps.forEach((s, i) => {
+    if (s.point && (s.crossing || i === active)) pins.push({id: 'step:' + i, kind: s.crossing ? 'level' : 'landmark',
+      label: s.label || s.title, point: s.point});
+  });
+  map.setPins(pins);
+  map.setLines(walk.lines);
+  if (restore) return;
+  const here = walk.steps[active]?.point;
+  if (here) map.focus(here, 6);
+  else map.fit([...pins.map(p => p.point), ...walk.lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
+}
+
+function showGuide(section) {
+  const {site} = current;
+  ui.guide(page, current, lastWalk, section, progress.value('claim', site.claimId), !!progress.store.state.pending);
+}
+
+function step(index) {
+  if (!current?.target || !lastWalk) return;
+  if (index != null && !lastWalk.steps[index]) return;
+  const target = {page: 'guide', ...current.target, section: index};
+  session.replace(target, {panel: 'reading'});
+  sheet.layout('reading');
+  showGuide(index);
+  drawWalk(current, lastWalk, index);
+  page.scrollTop = 0;
+  page.focus({preventScroll: true});
+}
+
+function showLocations(view) {
+  ui.locations(page, current, view.previewId);
+  const pins = current.choices.filter(c => c.site.position.layer === plane).map(({site}) => ({
+    id: 'site:' + site.siteId, point: site.position.point, label: site.name, kind: 'item',
+  }));
+  map.setPins(pins);
+  if (view.previewId) map.highlight('site:' + view.previewId);
+}
+
+function preview(id) {
+  const choice = current?.choices?.find(c => c.site.siteId === id);
+  if (!choice) return;
+  const entry = session.remember({previewId: id, scrollTop: 0, camera: undefined, panel: 'reading'});
+  return render(entry);
+}
+
+function showCycle() {
+  const records = Object.values(progress.store.state.view.records);
+  const collected = records.filter(r => r.kind === 'claim' && r.history.at(-1).value === true);
+  page.replaceChildren(...ui.title('本周目', '我的记录', '已领取 ' + collected.length + ' 组奖励'),
+    ui.actions(ui.button('导出进度', 'export'), ui.button('回到地图', 'home')));
+}
+
+async function showEntry({location, view}, task) {
+  const {itemId, siteId, sourceId, claimId, section} = location;
+  const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
+  const detail = itemId && await session.load('item/' + JSON.stringify(ref), signal => request('detail', ref, signal));
+  if (task !== revision) return;
+  current = detail;
+  const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
+  const position = preview?.site.position ?? detail?.site?.position ?? detail?.item?.position;
+  const layer = position?.layer ?? view.camera?.plane ?? detail?.choices?.[0]?.site.position.layer ?? plane ?? 'M00';
+  await setPlane(layer, task);
+  if (task !== revision) return;
+  map.setLines([]);
+  map.setPins([]);
+  const restore = view.camera?.plane === plane;
+  if (restore) map.restore(view.camera);
+  if (location.page === 'cycle') {
+    showCycle();
+  } else if (!itemId) {
+    map.setPins(gracePins());
+    if (!view.query) ui.explore(page, directory.featured);
+    else {
+      const results = await request('search', {text: view.query, offset: view.step ?? 0});
+      if (task !== revision) return;
+      ui.results(page, results);
+    }
+  } else if (!detail?.item) {
+    page.replaceChildren(ui.node('p', '此目标已撤回，请重新搜索。'), ui.button('回到地图', 'home'));
+  } else if (detail.state === 'grace') {
+    const g = detail.item;
+    map.setPins(gracePins());
+    if (position && !restore) map.focus(position.point, 1.8);
+    map.highlight(g.id);
+    page.replaceChildren(...ui.title(g.name, g.area + '  /  赐福', g.en),
+      ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'));
+  } else if (detail.state !== 'resolved') {
+    showLocations(view);
+    if (preview && !restore) map.focus(position.point, 2);
+    else if (!restore && detail.choices.length) {
+      const points = detail.choices.filter(c => c.site.position.layer === plane).map(c => c.site.position.point);
+      if (points.length) map.fit(points, {maxZoom: 1.6});
+    }
+  } else {
+    $('caption').textContent = detail.item.name;
+    page.replaceChildren(...ui.title(detail.item.name, detail.site.area, '正在读取当地路线…'));
+    const before = map.camera();
+    const route = await session.load('route/' + detail.site.access.routeId,
+      signal => request('walk', detail.target, signal));
+    if (task !== revision) return;
+    lastWalk = walkView(route, detail);
+    showGuide(section);
+    const after = map.camera();
+    const moved = after.manual && (after.zoom !== before.zoom ||
+      after.center.some((x, i) => x !== before.center[i]));
+    drawWalk(detail, lastWalk, section, restore || moved);
+  }
+}
+
+async function render(entry) {
+  const task = ++revision;
+  const {location, view} = entry;
+  current = null;
+  lastWalk = null;
+  clearTimeout(scrollTimer);
+  input.value = view.query ?? '';
+  $('caption').textContent = location.page === 'cycle' ? '本周目' : location.itemId ? '领取地点' :
+    view.query ? '查询' : '探索';
+  $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
+  $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
+  sheet.layout(view.panel ?? 'reading');
+  try {
+    await showEntry(entry, task);
+    if (task !== revision) return;
+    page.scrollTop = view.scrollTop ?? 0;
+    if (view.previewId && !view.scrollTop)
+      page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
+  } catch (error) {
+    if (error.name === 'AbortError' || task !== revision) return;
+    console.error(error);
+    sheet.layout('reading');
+    page.replaceChildren(...ui.title(current?.item?.name || '地图', '读取中断', '已保留当前位置。'),
+      ui.node('p', error.code === 'damaged' ? '文件校验失败，请重新下载这段路线。' : '无法打开资料，请检查连接后重试。'),
+      ui.actions(ui.button('原地重试', 'retry', null, 'primary')));
+  }
+}
+
+function search(text, offset = 0, replace = false) {
+  const view = {query: text.trim(), step: offset, panel: 'reading', camera: map.camera()};
+  return visit(home, view, replace);
+}
+
+function reportSave(status) {
+  $('pending').hidden = !progress.store.state.pending;
+  if (current?.target && lastWalk) {
+    const y = page.scrollTop;
+    showGuide(session.current.location.section);
+    page.scrollTop = y;
+  }
+  if (status === 'saved' || status === 'duplicate') toast('本周目已保存');
+  else if (status === 'stale') toast('其他页面已修改进度，请核对后重试。');
+  else if (status !== 'unsaved') toast('进度暂时无法写入。');
+}
+
+async function act(action, id) {
+  if (action === 'restart') return location.reload();
+  if (!session) return;
+  const {location: target, view} = session.current;
+  switch (action) {
+    case 'home': return visit(home, {camera: map.camera(), panel: 'reading'});
+    case 'cycle': return visit({page: 'cycle'}, {camera: map.camera()});
+    case 'expand': return sheet.change('reading');
+    case 'collapse': return sheet.change('closed');
+    case 'back': return session.canGoBack ? session.back() : visit(home, {}, true);
+    case 'retry': return render(map.camera()?.manual ? session.remember({camera: map.camera()}) : session.current);
+    case 'query': return search(id);
+    case 'offset': return search(view.query, Number(id), true);
+    case 'sites': return render(session.remember({step: Number(id), previewId: undefined, scrollTop: 0}));
+    case 'preview': return preview(id);
+    case 'choose': {
+      const selected = current?.choices?.find(c => c.site.siteId === id);
+      if (selected) return visit({page: 'guide', ...selected.target});
+      break;
+    }
+    case 'plane': {
+      const entry = session.remember({camera: undefined});
+      const task = ++revision;
+      await setPlane(id, task);
+      if (task !== revision) return;
+      map.setLines([]);
+      if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, target.section);
+      else if (current?.choices) showLocations(entry.view);
+      else map.setPins(gracePins());
+      break;
+    }
+    case 'item': return visit({page: 'guide', itemId: id});
+    case 'step': return step(Number(id));
+    case 'all': return step();
+    case 'claim':
+      if (id === current?.site?.claimId) reportSave((await progress.change('claim', id)).status);
+      break;
+    case 'retry-save': return reportSave((await progress.store.retry()).status);
+    case 'export': return progress.download();
+  }
+}
+
+for (const layer of $('layers').children) {
+  $('layerSelect').add(new Option(layer.textContent, layer.dataset.id));
+}
+$('layerSelect').addEventListener('change', async event => {
+  try {
+    await act('plane', event.target.value);
+  } catch (error) {
+    event.target.value = plane;
+    if (error.name !== 'AbortError') toast('图层读取失败，请重试。');
+  }
+});
+
+function indicateLocation(event) {
+  if (!current?.choices) return;
+  const row = event.target.closest('[data-action="preview"]');
+  const id = row?.dataset.id ?? session.current.view.previewId;
+  map.highlight(id ? 'site:' + id : null);
+}
+page.addEventListener('focusin', indicateLocation);
+page.addEventListener('pointerover', indicateLocation);
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (!button || button.disabled) return;
+  act(button.dataset.action, button.dataset.id).catch(error => {
+    if (error.name !== 'AbortError') {
+      console.error(error);
+      toast('操作未完成，请重试。');
+    }
+  });
+});
+
+input.addEventListener('input', event => {
+  clearTimeout(searchTimer);
+  if (event.isComposing) return;
+  const term = input.value;
+  searchTimer = setTimeout(() => search(term, 0, !!session.current.view.query), 135);
+});
+input.form.addEventListener('submit', async event => {
+  event.preventDefault();
+  clearTimeout(searchTimer);
+  await search(input.value, 0, !!session.current.view.query);
+  page.querySelector('button')?.focus();
+});
+page.addEventListener('scroll', () => {
+  if (!session) return;
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(saveReading, 100);
+});
+window.addEventListener('pagehide', saveReading);
+
+async function start() {
+  const response = await fetch('./launch.json', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Missing launch configuration');
+  const config = await response.json();
+  const root = new URL(config.root, document.baseURI).href;
+  const metadata = await request('open', {root, pin: config.pin});
+  const index = await request('catalog');
+  directory = {...index, ...metadata};
+  progress = await cycle(index, metadata.version.snapshotId);
+  const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
+  session = createSession({
+    initial: {location: home, view: {panel: innerWidth < innerHeight ? 'summary' : 'reading'}},
+    validateTarget: target => !target.itemId || known.has(target.itemId),
+    onRestore: render,
+  });
+  sheet = bindPanel(map, session);
+  progress.store.events.addEventListener('invalidate', async () => {
+    if (progress.store.state.pending || progress.store.state.busy) return;
+    await progress.store.refresh();
+    if (current?.target && lastWalk) showGuide(session.current.location.section);
+    else if (session.current.location.page === 'cycle') showCycle();
+  });
+  if (session.rejected) toast('链接中的目标无法还原，请重新选择。');
+  if (progress.temporary || progress.store.state.status === 'unavailable')
+    toast('无法读取本周目。可以继续浏览，修改后请导出备份。');
+  input.disabled = false;
+  await render(session.current);
+}
+
+start().catch(error => {
+  console.error(error);
+  page.replaceChildren(...ui.title('地图暂时无法打开', '交界地行路图',
+    '请检查地图资源和浏览器存储是否可用。'), ui.actions(ui.button('重新打开', 'restart')));
+});

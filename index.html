@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#112220">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Ccircle fill='%23112220' stroke='%23e4ca89' cx='22' cy='22' r='21'/%3E%3Cpath fill='%23e4ca89' d='M10 36l8-18L34 8l-8 18z'/%3E%3C/svg%3E">
+  <title>交界地行路图</title>
+  <link rel="stylesheet" href="./player/map/map.css">
+  <link rel="stylesheet" href="./player/views/player.css">
+  <script type="module" src="./player/main.js"></script>
+</head>
+<body>
+  <header>
+    <button class="brand" data-action="home" aria-label="交界地行路图，返回探索">
+      <svg width="38" height="38" viewBox="0 0 44 44" fill="none" stroke="currentColor" aria-hidden="true">
+        <circle cx="22" cy="22" r="16"/><circle cx="22" cy="22" r="13" opacity=".4"/>
+        <path d="M22 1v10m0 22v10M1 22h10m22 0h10M13 33l6-14 12-8-6 14z"/>
+        <path fill="currentColor" d="M19 19l12-8-6 14z"/>
+      </svg>
+      <span>交界地行路图</span>
+    </button>
+    <form role="search">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <circle cx="10" cy="10" r="7"/><path d="m15 15 7 7"/>
+      </svg>
+      <input id="search" type="search" enterkeyhint="search" autocomplete="off" maxlength="160"
+        aria-label="搜索物品、装备或赐福" placeholder="搜索物品、装备或赐福" disabled>
+      <button type="submit" aria-label="搜索">↵</button>
+    </form>
+    <nav aria-label="地图功能">
+      <button data-action="home">探索</button>
+      <button data-action="cycle">本周目</button>
+    </nav>
+  </header>
+  <div id="pending" role="alert" hidden>
+    <strong>尚未保存</strong>
+    <button data-action="retry-save">重试保存</button>
+    <button data-action="export">导出进度</button>
+  </div>
+  <main>
+    <div id="map"></div>
+    <div id="layers" role="group" aria-label="地图图层">
+      <button data-action="plane" data-id="M00">地表</button>
+      <button data-action="plane" data-id="M01">地下</button>
+      <button data-action="plane" data-id="M10">幽影之地</button>
+    </div>
+    <select id="layerSelect" aria-label="切换地图图层"></select>
+    <aside id="panel" aria-label="行路手册" data-state="reading">
+      <div id="handle">
+        <button id="back" data-action="back" aria-label="返回上页">‹</button>
+        <span id="caption">交界地行路图</span>
+        <button data-action="expand" aria-label="展开详情">⌃</button>
+        <button data-action="collapse" aria-label="收起面板">−</button>
+      </div>
+      <section id="page" tabindex="-1" aria-live="polite"><p>正在打开地图…</p></section>
+    </aside>
+    <button id="resume" data-action="expand" hidden>回到攻略</button>
+    <div id="notice" role="status" hidden></div>
+  </main>
+</body>
+</html>

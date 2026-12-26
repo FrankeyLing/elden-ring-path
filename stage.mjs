@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {mkdir, readFile, writeFile, copyFile, readdir, realpath} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+const [installation, pack, output, resourceRoot] = process.argv.slice(2);
+assert(resourceRoot && process.argv.length === 6, 'expected installed package, pack, empty output and resource root');
+const source = dirname(fileURLToPath(import.meta.url));
+const runtime = await realpath(installation);
+const manifest = await readFile(join(pack, 'manifest.json'));
+const {version: programVersion, name} = JSON.parse(await readFile(join(runtime, 'package.json')));
+assert.equal(name, '@elden-ring-path/program');
+const {digest, openEdition} = await import(pathToFileURL(join(runtime, 'dist/release/index.js')));
+const pin = {manifest: {sha256: await digest(manifest), size: manifest.length}, programVersion, audience: 'internal'};
+const edition = await openEdition(key => readFile(join(pack, key)), pin);
+assert(JSON.parse(manifest).resources.catalog, 'Missing catalog');
+const root = new URL(resourceRoot, 'http://127.0.0.1/');
+assert(root.hostname === '127.0.0.1' && root.protocol === 'http:' && root.pathname.endsWith('/') &&
+  !root.username && !root.password && !root.search && !root.hash, 'Trial configuration requires a loopback address');
+const dest = resolve(output);
+assert(dest !== source && dest !== runtime && dest !== await realpath(pack));
+await mkdir(dest, {recursive: true});
+assert.equal((await readdir(dest)).length, 0, 'Use an empty web directory');
+
+async function copy(base, path, to = path) {
+  const file = join(base, path);
+  assert.equal(await realpath(file), file);
+  await mkdir(dirname(join(dest, to)), {recursive: true});
+  await copyFile(file, join(dest, to));
+}
+
+await copy(source, 'index.html');
+await copy(source, 'LICENSE');
+for (const folder of ['player', 'dist']) {
+  const base = folder === 'player' ? source : runtime;
+  for (const path of await readdir(join(base, folder), {recursive: true})) {
+    if (!/\.(?:css|js)$/.test(path)) continue;
+    const relative = join(folder, path);
+    await copy(base, relative, folder === 'player' ? relative : join('core', relative));
+  }
+}
+await writeFile(join(dest, 'launch.json'), JSON.stringify({root: resourceRoot, pin}));
+console.log(JSON.stringify(edition.version));

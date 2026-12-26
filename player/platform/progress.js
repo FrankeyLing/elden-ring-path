@@ -48,7 +48,7 @@ async function atomic(key, decode, revision, next, raw) {
   }
 }
 
-export async function openProgressStore({program, scope, accepts}) {
+export async function openProgressStore({program, scope, accepts, beforeWrite}) {
   const empty = program.createProgress(scope);
   const {characterId, cycleId, dataVersion} = empty;
   const key = [characterId, cycleId];
@@ -115,6 +115,7 @@ export async function openProgressStore({program, scope, accepts}) {
   }
 
   async function persist(revision, next) {
+    await beforeWrite?.();
     const raw = program.encodeProgress(next);
     return atomic(key, decode, revision, next, raw);
   }
