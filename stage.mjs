@@ -29,7 +29,12 @@ async function copy(base, path, to = path) {
   await copyFile(file, join(dest, to));
 }
 
-await copy(source, 'index.html');
+// Bind the page to its installed reader even if a cache serves a different launch file.
+// 即使缓存返回另一版启动文件，网页也必须认得随它安装的读取器。
+const page = await readFile(join(source, 'index.html'), 'utf8');
+assert.match(programVersion, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
+assert.equal(page.split('@program@').length, 2, 'Missing or duplicated program binding');
+await writeFile(join(dest, 'index.html'), page.replace('@program@', programVersion));
 await copy(source, 'LICENSE');
 for (const folder of ['player', 'dist']) {
   const base = folder === 'player' ? source : runtime;

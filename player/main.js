@@ -660,6 +660,8 @@ async function start() {
   const response = await fetch('./launch.json', {cache: 'no-store'});
   if (!response.ok) throw new Error('Missing launch configuration');
   const config = await response.json();
+  if (document.documentElement.dataset.program !== config.pin?.programVersion)
+    throw Object.assign(new Error('Stale launch configuration'), {code: 'incompatible'});
   const root = new URL(config.root, document.baseURI).href;
   const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
   const index = await request('catalog');
