@@ -24,6 +24,7 @@ let graceById, cycles, nearby, continuation;
 let travelAvailable = false;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane;
+let keepingGuide = false;
 const map = createMap($('map'), {
   onHover(id) {
     page.querySelector('[data-hover]')?.removeAttribute('data-hover');
@@ -31,6 +32,10 @@ const map = createMap($('map'), {
     page.querySelector('[data-id="' + CSS.escape(id.slice(5)) + '"]')?.setAttribute('data-hover', '');
   },
   onSelect(id) {
+    if (keepingGuide) {
+      map.highlight(null);
+      return;
+    }
     if (id.startsWith('next:')) return junction(id.slice(5));
     if (id.startsWith('recall:')) return step(Number(id.slice(7)));
     if (id.startsWith('step:')) return step(Number(id.slice(5)));
@@ -80,7 +85,11 @@ function readingPlace() {
   const part = lastWalk.steps[index];
   const step = part ? '第 ' + (index + 1) + ' 步 · ' + part.title :
     current.site.name + ' · 共 ' + lastWalk.steps.length + ' 步';
-  return {depth: session.depth, name: current.item.name, step};
+  const guide = {
+    location: current.shared ? location : {...location, page: 'guide', ...current.target},
+    view: {camera: map.camera(), frequency: view.frequency, sharedStep: view.sharedStep},
+  };
+  return {depth: session.depth, name: current.item.name, step, guide};
 }
 
 function visit(location, view = {}, replace = false) {
@@ -89,9 +98,10 @@ function visit(location, view = {}, replace = false) {
   clearTimeout(scrollTimer);
   if (!view.lookup && session.current.view.lookup && (view.query || location.page === 'guide'))
     view = {...view, lookup: session.current.view.lookup};
+  const retain = keepingGuide || (!!lastWalk && !session.current.view.lookup);
   if (!replace) saveReading();
   const entry = session[replace ? 'replace' : 'push'](location, view);
-  return render(entry);
+  return render(entry, retain);
 }
 
 // Keep a surface download alive when only the search text changes.
@@ -119,7 +129,7 @@ async function setPlane(id) {
 }
 
 async function explore(location, view, layer, task) {
-  void setPlane(layer).then(() => {
+  if (!keepingGuide) void setPlane(layer).then(() => {
     if (task !== revision) return;
     map.setLines([]);
     map.setPins(gracePins());
@@ -143,7 +153,7 @@ function gracePins() {
     .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point, count: directory.counts[g.id] || 1}));
 }
 
-function drawWalk(selection, walk, active, restore) {
+function drawWalk(selection, walk, active, restore, view = session.current.view) {
   const {site, item} = selection;
   const origin = walk.origin ?? selection.origin;
   const pins = [];
@@ -160,7 +170,7 @@ function drawWalk(selection, walk, active, restore) {
       label: (i + 1) + ' · ' + (s.label || s.title), point: s.point});
   });
   map.setPins(pins);
-  const frequency = session.current.view.frequency;
+  const {frequency} = view;
   const run = frequency && guidance(walk.steps, progress.value('journey', site.siteId), frequency);
   const lines = (run ? guidedLines(walk, run) : walk.lines).filter(line => line.layer === plane);
   map.setLines(lines);
@@ -192,8 +202,9 @@ function step(index) {
 }
 
 function showLocations(view) {
-  ui.locations(page, current, {view, progress, remember: session.remember,
+  ui.locations(page, current, {view, progress, keepGuide: keepingGuide, remember: session.remember,
     material: id => session.load('material/' + id, signal => request('material', id, signal))});
+  if (keepingGuide) return;
   const pins = current.choices.filter(c => c.site.position.layer === plane).map(({site}) => ({
     id: 'site:' + site.siteId, point: site.position.point, label: site.name, kind: 'item',
   }));
@@ -260,7 +271,7 @@ async function findConnections(task, cursor) {
   next.plot(map, continuation, plane, !!view.camera);
 }
 
-async function showEntry({location, view}, task) {
+async function readEntry({location, view}, task) {
   const {itemId, siteId, sourceId, claimId} = location;
   const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
   const selection = {origin: location.origin ?? null, revision: progress.store.state.view.revision,
@@ -275,9 +286,49 @@ async function showEntry({location, view}, task) {
     ? await session.load('march', signal => request('march', location, signal))
     : itemId && location.page !== 'graces' && await session.load('item/' + lookup, signal => request('detail', {...ref,
       selection: {...selection, used: progress.usedPlaces(), claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
+  return {selection, detail};
+}
+
+async function readWalk(detail, location, selection, task) {
+  if (detail.shared) return pathView(detail.shared, detail);
+  if (detail.edge) {
+    const route = await session.load('route/' + detail.edge.id, signal => request('link', detail.edge, signal));
+    return walkView(route, detail);
+  }
+  const params = {...selection, mode: location.mode ?? 'local', target: detail.target, sequence: task};
+  const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
+  return pathView({...plan, publicUrl: directory.publicUrl}, detail);
+}
+
+// A reload has no map to retain. Resolve the original guide through the same catalog and planner.
+// 刷新后画面已清空，原行程仍由同一个目录和规划器读取。
+async function restoreGuide(guide, task) {
+  const {location, view} = guide;
+  const {detail, selection} = await readEntry(guide, task);
+  if (task !== revision || !detail?.target) return false;
+  const walk = await readWalk(detail, location, selection, task);
+  if (task !== revision || selection.revision !== progress.store.state.view.revision) return false;
+  await setPlane(view.camera.plane);
+  if (task !== revision) return false;
+  map.restore(view.camera);
+  drawWalk(detail, walk, detail.shared ? view.sharedStep : location.section, true, view);
+  return true;
+}
+
+async function showEntry(entry, task, retain) {
+  const {location, view} = entry;
+  const {itemId} = location;
+  const {detail, selection} = await readEntry(entry, task);
   if (task !== revision) return;
   current = detail;
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
+  const guide = view.lookup?.guide;
+  let keep = false;
+  if (guide && !preview && (view.query || detail?.choices))
+    keep = retain || await restoreGuide(guide, task);
+  if (task !== revision) return;
+  keepingGuide = keep;
+  if (keepingGuide && detail?.choices) return showLocations(view);
   const position = preview?.site.position ?? detail?.site?.position ?? detail?.item?.position;
   const layer = position?.layer ?? view.camera?.plane ?? detail?.choices?.[0]?.site.position.layer ?? plane ?? 'M00';
   if (!itemId && location.page === 'explore') return explore(location, view, layer, task);
@@ -324,20 +375,10 @@ async function showEntry({location, view}, task) {
     $('caption').textContent = detail.item.name;
     page.replaceChildren(...ui.title(detail.item.name, detail.site.area ?? detail.item.area, '正在读取当地路线…'));
     const before = map.camera();
-    if (detail.shared) {
-      if (detail.shared.revision !== progress.store.state.view.revision) return render(session.current);
-      lastWalk = pathView(detail.shared, detail);
-    } else if (detail.edge) {
-      const route = await session.load('route/' + detail.edge.id, signal => request('link', detail.edge, signal));
-      if (task !== revision) return;
-      lastWalk = walkView(route, detail);
-    } else {
-      const params = {...selection, mode: location.mode ?? 'local', target: detail.target, sequence: task};
-      const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
-      if (task !== revision) return;
-      if (plan.revision !== progress.store.state.view.revision) return render(session.current);
-      lastWalk = pathView({...plan, publicUrl: directory.publicUrl}, detail);
-    }
+    const walk = await readWalk(detail, location, selection, task);
+    if (task !== revision) return;
+    if (selection.revision !== progress.store.state.view.revision) return render(session.current);
+    lastWalk = walk;
     if (location.mode && lastWalk.plan && location.mode !== lastWalk.plan.mode) {
       session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
       toast('原走法当前不可用，已打开同一地点的当地攻略。');
@@ -373,7 +414,7 @@ function recovery(error, opening = false) {
   }
 }
 
-async function render(entry) {
+async function render(entry, retain = false) {
   const task = ++revision;
   const {location, view} = entry;
   current = lastWalk = nearby = continuation = null;
@@ -392,12 +433,10 @@ async function render(entry) {
   }
   sheet.layout(view.panel ?? 'reading');
   try {
-    await showEntry(entry, task);
+    await showEntry(entry, task, retain === true);
     if (task !== revision) return;
-    if (view.parentItem && session.canGoBack) {
-      page.prepend(ui.node('div', '为' + view.parentItem + '找钥匙', 'eyebrow'),
-        ui.button('回到' + view.parentItem, 'back', null, 'link'));
-    }
+    if (lookup && location.itemId === 'item_stonesword_key')
+      $('caption').textContent = '为' + lookup.name + '找钥匙';
     announce();
     page.scrollTop = view.scrollTop ?? 0;
     if (view.previewId && !view.scrollTop)
@@ -567,7 +606,7 @@ async function act(action, id, element) {
     case 'lit': case 'locate': return graces.act(action, id);
     case 'home': return visit({...home, origin: target.origin}, {camera: map.camera(), panel: 'reading'});
     case 'cycle': return visit({page: 'cycle', origin: target.origin}, {camera: map.camera()});
-    case 'legacy': case 'legacy-report': case 'legacy-open':
+    case 'legacy': case 'legacy-report': case 'legacy-open': case 'review-claim':
     case 'import': case 'merge': case 'cancel-import': case 'undo-import': case 'switch':
     case 'new-character': case 'new-cycle': case 'rename':
       if (target.page !== 'cycle') return;
@@ -587,6 +626,11 @@ async function act(action, id, element) {
       break;
     }
     case 'plane': {
+      if (keepingGuide) {
+        $('layerSelect').value = plane;
+        toast('点选地点后即可预览所在图层。');
+        return;
+      }
       const entry = session.remember({camera: undefined});
       const task = ++revision;
       await setPlane(id);
@@ -636,9 +680,14 @@ $('layerSelect').addEventListener('change', async event => {
   }
 });
 
+// Centering a choice can move another row under a stationary pointer.
+// 预览行居中时，静止的鼠标下可能换成另一行。只在鼠标移动或焦点变化时切换高亮。
+let indicatedRow;
 function indicateLocation(event) {
-  if (!current?.choices) return;
+  if (keepingGuide || !current?.choices) return;
   const row = event.target.closest('[data-action="preview"]');
+  if (event.type === 'pointermove' && row === indicatedRow) return;
+  indicatedRow = row;
   const id = row?.dataset.id ?? session.current.view.previewId;
   map.highlight(id ? 'site:' + id : null);
 }
@@ -658,7 +707,8 @@ page.addEventListener('change', event => {
   void visit({...session.current.location, start, compare}, {...session.current.view, scrollTop: page.scrollTop}, true);
 });
 page.addEventListener('focusin', indicateLocation);
-page.addEventListener('pointerover', indicateLocation);
+page.addEventListener('pointermove', indicateLocation);
+page.addEventListener('pointerleave', indicateLocation);
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');

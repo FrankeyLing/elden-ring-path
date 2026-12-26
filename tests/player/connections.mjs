@@ -171,7 +171,28 @@ async function interruption() {
   assert.equal((await replacement).rows[0].backtrack, 0);
 }
 
+async function stages() {
+  // Limit the local queue to the departure. The other stages must come from the fallback search.
+  // 当地队列只保留出发点，其他阶段必须由换赐福的查询给出。
+  const find = createConnections(edition, catalog, new Map([[shield, pickups.get(shield)]]));
+  for (const {id, sequence} of data.items) {
+    if (!sequence) continue;
+    const [first, second] = catalog.choices(id);
+    assert.equal(first.target.sourceId, sequence[0].source);
+    const request = {...input, todo: [id], fromGrace: true};
+    const pending = async claims => {
+      const result = await find({...request, claims});
+      assert.notEqual(result.state, 'retry');
+      return [...result.rows, ...result.fallback].filter(row => row.target.itemId === id).map(row => row.siteId);
+    };
+    assert.deepEqual(await pending([]), [first.site.siteId], id);
+    assert.deepEqual(await pending([first.recordId]), [second.site.siteId], id);
+    assert.deepEqual(await pending([first.recordId, second.recordId]), [], id);
+  }
+}
+
 await inventory();
+await stages();
 await village();
 await constraints();
 await interruption();

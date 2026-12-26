@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as progress from '../../core/dist/progress/index.js';
-import {readLegacy, prepareLegacy, legacyMap} from '../../player/platform/legacy.js';
+import {readLegacy, prepareLegacy, legacyMap, legacyEntry, validSequence} from '../../player/platform/legacy.js';
 import {anchor, guidance, pendingAnchor, validAnchor} from '../../player/views/landmarks.js';
 
 const site = {siteId: 'site-1', claimId: 'group', position: {layer: 'M00'},
@@ -22,6 +22,8 @@ function fixture() {
   const guide = {guides: {}, graces: {'grace-1': ['地表', '', '', ['M00']]}};
   const book = {entries: {set: {siteId: 'site-1', itemId: 'hood', sourceId: 'src-1', members: source.items}}};
   const catalog = {
+    bookmark: key => key === 'src-1~site-1~hood' ? {state: 'resolved',
+      value: {target: {itemId: 'hood', siteId: 'site-1', sourceId: 'src-1'}}} : {state: 'missing'},
     sources: item => source.items.includes(item) ? [source] : [],
     grace: id => id === 'grace-1',
     getBySite: (item, id) => id === site.siteId && source.items.includes(item) ? {site, source} : undefined,
@@ -44,6 +46,22 @@ async function migrate(records, context = fixture()) {
   const get = (kind, id) => progress.readProgress(result.transaction.after, kind, id);
   return {get, review: result.review};
 }
+
+test('activation sequence is positive, canonical and independent of later reactivation', () => {
+  for (const value of ['7', '19']) assert(validSequence(value));
+  for (const value of [null, 7, '0', '-1', '01', '7a', '1e4', '9007199254740992']) assert(!validSequence(value));
+});
+
+test('links and saved journeys resolve the same catalog key and reject substitutions', () => {
+  const {book, catalog} = fixture();
+  const entry = legacyEntry('src-1~site-1~hood', book, catalog);
+  assert.equal(entry.relation, 'src-1');
+  assert.equal(entry.endpoint, 'site-1');
+  assert.equal(entry.entity, 'hood');
+  assert.equal(legacyEntry('set', book, catalog), book.entries.set);
+  for (const k of [null, '', '~site-1~hood', 'wrong~site-1~hood', 'src-1~site-2~hood', 'src-1~site-1~hood~x'])
+    assert.equal(legacyEntry(k, book, catalog), undefined);
+});
 
 test('browser extraction leaves unrelated keys and other versions untouched', () => {
   const keys = new Map([['personal', 'private'], ['obtained:other:hood:src-1', 'true'],

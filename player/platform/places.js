@@ -50,6 +50,14 @@ export function disambiguate(rows) {
   return hints;
 }
 
+export function stagesFor(catalog, itemId) {
+  return catalog.named(itemId)?.sequence?.map(({source, action}) => {
+    const step = catalog.resolve({itemId, sourceId: source});
+    if (step.state !== 'resolved') throw new Error('Missing stage location');
+    return {action, siteId: step.value.site.siteId, recordId: step.value.recordId};
+  });
+}
+
 export function listPlaces(catalog, item, offset, selection, access, graph) {
   const {unclaimed, guided, origins, claims} = selection;
   const {origin, facts, world, preference, budget} = access;

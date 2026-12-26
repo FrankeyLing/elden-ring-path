@@ -69,10 +69,12 @@ export function locations(page, result, context) {
       if (!recover.length) page.append(button('清除地点筛选', 'filter', 'all'));
     }
   }
-  if (total) page.append(node('h2', '选择领取地点 · ' + total));
+  if (total) page.append(node('h2', (item.sequence ? '取得与恢复' : '选择领取地点') + ' · ' + total));
   if (total > choices.length) page.append(node('p',
-    '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，' + (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
-  for (const {site, title, origin, method, approach, hint, recordId} of choices) {
+    (context.keepGuide ? '地图保留原行程，点选地点即可预览。' : '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，') +
+    (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
+  for (const {target, site, title, origin, method, approach, hint, recordId} of choices) {
+    const stage = item.sequence?.findIndex(step => step.source === target.sourceId);
     const meters = site.access.meters;
     const prefix = approach ? '前段 ' + approach.meters + ' 米' +
       (approach.transfers ? '，传送 ' + approach.transfers + ' 次' : '') : result.from ? '前段待核对' : null;
@@ -82,9 +84,10 @@ export function locations(page, result, context) {
     const side = origin.position?.layer === site.position.layer ?
       bearing(origin.position.point, site.position.point) : '';
     const from = side && !site.name.includes(side) ? origin.name + '出发，目标在赐福' + side : origin.name + '出发';
-    const subtitle = [mark, hint, prefix, approach && '当地 ' + meters + ' 米', from,
+    const subtitle = [mark, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
       site.area, method, title].filter(Boolean).join(' · ');
-    const line = row(site.name, distance, subtitle, 'preview', site.siteId);
+    const name = item.sequence ? stageLabel(item.sequence[stage], stage) : site.name;
+    const line = row(name, distance, subtitle, 'preview', site.siteId);
     line.setAttribute('aria-current', String(site.siteId === preview));
     line.setAttribute('aria-keyshortcuts', 'ArrowRight');
     page.append(line);
@@ -238,6 +241,24 @@ function collection(page, detail, progress) {
   if (featured.return) page.append(node('p', '回程分 ' + featured.return.length + ' 段。青色线标出返程，重合路段以双向箭头标明。', 'callout'));
 }
 
+function stageLabel(step, index) {
+  return '第 ' + (index + 1) + ' 阶段 · ' + step.action;
+}
+
+function stageLinks(page, detail, progress) {
+  for (const [index, entry] of detail.stages.entries()) {
+    const here = entry.siteId === detail.site.siteId;
+    const done = !detail.shared && progress.value('claim', entry.recordId);
+    const label = stageLabel(entry, index) + (done ? ' · 已登记' : '');
+    if (here) page.append(node('h2', label));
+    else if (!detail.shared) {
+      const link = button(label + ' ›', 'source', entry.siteId, 'link');
+      link.dataset.item = detail.item.id;
+      page.append(link);
+    }
+  }
+}
+
 export function guide(page, detail, walk, active, progress, view) {
   const opened = gate => gate && progress.value('mechanism', gate.id) === true;
   const {item, grant, site, origin} = detail;
@@ -246,6 +267,7 @@ export function guide(page, detail, walk, active, progress, view) {
   const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
   page.replaceChildren(...title(item.name, where, site.name));
+  if (detail.stages && (active == null || active + 1 === steps.length)) stageLinks(page, detail, progress);
   const preview = !!detail.shared?.reasons.length;
   if (detail.shared) sharedNotice(page, detail.shared);
   else {

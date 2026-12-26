@@ -46,7 +46,15 @@ export function aroundGrace(page, groups, progress, session) {
 
 export function rewards(page, groups) {
   const used = groups.filter(group => group.used);
-  const found = groups.filter(group => !group.used);
+  const found = groups.filter(group => !group.used && !group.items);
+  for (const {recordId, name, place, items} of groups.filter(group => group.items)) {
+    const card = node('section', '', 'callout warn');
+    card.append(node('h3', '核对旧记录 · ' + name),
+      node('p', place + '的旧记录把几件物品记在一起。请点开已拿到的物品，分别登记。'));
+    for (const item of items) card.append(button(item.name + ' ›', 'item', item.id, 'link'));
+    card.append(button('核对完毕，收起旧记录', 'review-claim', recordId));
+    page.append(card);
+  }
   for (const [name, rows] of [['已用灵庙', used], ['领取记录', found]]) {
     if (!rows.length) continue;
     const details = node('details');

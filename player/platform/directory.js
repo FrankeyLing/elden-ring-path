@@ -62,12 +62,20 @@ export function directoryFor(catalog, sources) {
       groups.push({recordId: id, name: site.name, marks});
     }
     for (const [id, {source, id: itemId}] of tasks) {
-      if (active.has(id)) groups.push({recordId: id, name: source.title, itemId, method: source.method});
+      if (active.has(id)) {
+        groups.push({recordId: id, name: source.title, itemId, method: source.method});
+        seen.add(id);
+      }
     }
-    if (active.size) {
+    const historical = new Set([...active.keys()].filter(id => catalog.previousClaims.has(id)));
+    if (active.size > seen.size) {
       for (const siteId of sites.keys()) {
         for (const itemId of catalog.itemsAt(siteId)) {
           const {source, site, target, recordId} = catalog.getBySite(itemId, siteId);
+          if (historical.delete(site.claimId)) {
+            const items = catalog.itemsAt(siteId).map(id => ({id, name: catalog.named(id).name}));
+            groups.push({recordId: site.claimId, name: source.title, place: site.name, items});
+          }
           if (!active.has(recordId) || seen.has(recordId)) continue;
           if (site.mausoleumId && active.get(recordId) && itemId !== active.get(recordId)) continue;
           seen.add(recordId);

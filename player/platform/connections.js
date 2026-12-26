@@ -1,11 +1,19 @@
 import {connectFrom, gateFor, rankConnections, readTrack} from '../../core/dist/journey/index.js';
-import {disambiguate} from './places.js';
+import {disambiguate, stagesFor} from './places.js';
 import {mapProjection, projectionAnchor} from '../views/geometry.js';
+
+// A direct bookmark can open any stage. Suggestions must respect the outstanding steps.
+// 玩家可以直接查看任意阶段。顺路推荐只列出下一项尚未完成的步骤。
+function nextAward(catalog, row, claims) {
+  if (claims.has(row.recordId)) return false;
+  const stages = stagesFor(catalog, row.target.itemId);
+  return !stages || stages.find(step => !claims.has(step.recordId))?.siteId === row.site.siteId;
+}
 
 function available(catalog, siteId, {claims, todo, only}) {
   const items = only ? [only.itemId] : catalog.itemsAt(siteId);
   const choices = items.map(id => catalog.getBySite(id, siteId))
-    .filter(row => row && (only || !claims.has(row.recordId)));
+    .filter(row => row && (only || nextAward(catalog, row, claims)));
   const wanted = choices.filter(row => todo.has(row.target.itemId));
   return wanted.length ? wanted : choices.slice(0, 1);
 }
@@ -104,9 +112,13 @@ function fallback(catalog, session) {
   const places = [];
   for (const itemId of session.only ? [session.only.itemId] : session.todo) {
     if (included.has(itemId)) continue;
-    const options = catalog.choices(itemId).filter(({site, recordId}) => site.siteId !== session.siteId &&
-      (!session.only || session.only.siteId === site.siteId) && !session.claims.has(recordId) &&
-      (site.access.routeId || site.access.level === 'here') && catalog.grace(site.access.origin)?.position);
+    const options = catalog.choices(itemId).filter(row => {
+      const {site} = row;
+      const allowed = session.only ? session.only.siteId === site.siteId && !session.claims.has(row.recordId) :
+        nextAward(catalog, row, session.claims);
+      return allowed && site.siteId !== session.siteId && (site.access.routeId || site.access.level === 'here') &&
+        catalog.grace(site.access.origin)?.position;
+    });
     if (!options.length) continue;
     // Compare complete local walks. No distance is known between the landing and another grace.
     // 只比较从各赐福出发的完整路程。落点到其他赐福之间的距离没有依据。

@@ -109,9 +109,20 @@ function reading(value) {
         typeof manual === 'boolean', key);
       view.camera = Object.freeze({plane, center: Object.freeze([...center]), zoom, manual});
     } else if (key === 'lookup') {
-      const {depth, name, step} = item;
+      const {depth, name, step, guide} = item;
       requireField(index(depth) && identifier(name) && identifier(step), key);
-      view.lookup = Object.freeze({depth, name, step});
+      const lookup = {depth, name, step};
+      if (guide != null) {
+        // Keep only enough information to reopen the map after reloading a lookup.
+        // 临时查询刷新后只需按原位置重读地图，不保存路线数据或嵌套查询。
+        const {location} = route(guide.location);
+        requireField(location.page === 'shared' || location.page === 'guide' && location.itemId && location.siteId, key);
+        const {camera, frequency, sharedStep} = guide.view;
+        requireField(camera && Object.keys(guide.view).every(field =>
+          ['camera', 'frequency', 'sharedStep'].includes(field)), key);
+        lookup.guide = Object.freeze({location, view: reading({camera, frequency, sharedStep})});
+      }
+      view.lookup = Object.freeze(lookup);
     } else {
       requireField(Object.hasOwn(rules, key) && rules[key](item), key);
       view[key] = item;

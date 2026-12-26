@@ -59,23 +59,37 @@ function rewardsFor(key, catalog, directory) {
   return [...targets.values()];
 }
 
+// Older players saved a featured key or the exact source, site and item of a catalog entry.
+// 旧版既会保存精选编号，也会保存目录里的来源、地点和物品组合。
+export function legacyEntry(id, book, catalog) {
+  if (Object.hasOwn(book.entries, id)) return book.entries[id];
+  if (typeof id !== 'string' || !/^[^~]+~[^~]+~[^~]+$/.test(id)) return;
+  const saved = catalog.bookmark(id);
+  if (saved.state !== 'resolved') return;
+  const {sourceId, siteId, itemId} = saved.value.target;
+  return {sourceId, siteId, itemId, members: [itemId], endpoint: siteId, entity: itemId, relation: sourceId};
+}
+
 function historical(id, {guide, book, catalog}, trails, directory) {
-  if (Object.hasOwn(book.entries, id)) {
-    const entry = book.entries[id];
-    const old = guide.guides[id] ?? trails.items[id];
-    if (!old || old.entity !== entry.itemId) return;
-    return {...entry, endpoint: old.endpoint || old.node, origin: old.origin, layer: guide.graces[old.origin]?.[3]?.[0]};
-  }
-  const [sourceId, siteId, itemId, extra] = id.split('~');
-  if (!itemId || extra !== undefined || catalog.getBySite(itemId, siteId)?.source.sourceId !== sourceId) return;
-  return {sourceId, siteId, itemId, members: [itemId], endpoint: siteId, layer: directory.sites[siteId]?.panel};
+  const entry = legacyEntry(id, book, catalog);
+  if (!entry) return;
+  if (entry.endpoint) return {...entry, layer: directory.sites[entry.siteId]?.panel};
+  const old = guide.guides[id] ?? trails.items[id];
+  if (!old || old.entity !== entry.itemId) return;
+  return {...entry, endpoint: old.endpoint || old.node, origin: old.origin, layer: guide.graces[old.origin]?.[3]?.[0]};
+}
+
+// A rollback can reactivate identical content under a different sequence number.
+// 回退时，同一份内容可以用新的启用序号重新启用。
+export function validSequence(value) {
+  return typeof value === 'string' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
 async function journeyFor(entry, saved, {catalog, edition, signal}) {
   if (!entry) return;
   const {snapshotId, rulesVersion} = edition.version;
   const seq = saved.ver.split(':')[1];
-  if (!/^\d+$/.test(seq) || saved.ver !== [snapshotId, seq, rulesVersion, entry.endpoint].join(':')) return;
+  if (!validSequence(seq) || saved.ver !== [snapshotId, seq, rulesVersion, entry.endpoint].join(':')) return;
   const {site, source} = catalog.getBySite(entry.itemId, entry.siteId);
   const members = new Map();
   for (const item of entry.members) {

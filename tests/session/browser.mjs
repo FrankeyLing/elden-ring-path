@@ -93,6 +93,27 @@ async function retry(page, calls) {
   assert.deepEqual(calls, {map: 1, index: 1, route: 2});
 }
 
+async function lookup(page) {
+  const guide = {location: sword, view: {camera: view.camera, frequency: 'each'}};
+  const lookup = {depth: 0, name: '托莉娜剑', step: '第 3 步', guide};
+  await page.goto(root);
+  await page.evaluate(({sword, guide, lookup, key}) => {
+    session.replace(sword, guide.view);
+    session.push(key, {lookup});
+  }, {sword, guide, lookup, key});
+  assert.equal(page.url(), root + '?page=explore&item=stone-key');
+  await page.reload();
+  assert.deepEqual(await state(page), {location: key, view: {lookup}});
+  for (const bad of [{...guide, location: key}, {...guide, view: {...guide.view, lookup}},
+      {...guide, view: {...guide.view, camera: {...view.camera, zoom: 0}}}]) {
+    await assert.rejects(page.evaluate(({lookup, bad}) =>
+      session.remember({lookup: {...lookup, guide: bad}}), {lookup, bad}), /Invalid session field/);
+  }
+  await page.evaluate(() => session.returnToGuide());
+  await page.waitForSelector('body[data-page="guide"]');
+  assert.deepEqual(await state(page), guide);
+}
+
 async function stale(page) {
   const observed = await page.evaluate(async () => {
     const start = () => session.load('next', signal => {
@@ -143,6 +164,7 @@ try {
   await navigation(page);
   await retry(page, calls);
   await stale(page);
+  await lookup(page);
   console.log(browser.version(), 'history, reload, public links, resource retry and cancellation passed', calls);
 } finally {
   await browser.close();

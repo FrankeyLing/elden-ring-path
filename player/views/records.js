@@ -6,7 +6,7 @@ import {previewUndo} from '../../core/dist/progress/index.js';
 
 function summary({groups, conflicts}) {
   const {graces, mechanisms, claims, journeys} = groups;
-  return node('p', '赐福 ' + graces + ' · 机关 ' + mechanisms + ' · 领取 ' + claims +
+  return node('p', '本次涉及的记录　赐福 ' + graces + ' · 机关 ' + mechanisms + ' · 领取 ' + claims +
     ' · 行程和待办 ' + journeys + (conflicts ? '，其中 ' + conflicts + ' 项有冲突。' : '。'));
 }
 
@@ -108,9 +108,12 @@ export function records({page, progress, request, render, report, session}) {
       const rows = await shelf.profiles();
       const claims = progress.marked('claim').map(id => ({kind: 'claim', id, value: true}));
       const copies = progress.usedPlaces().map(id => ({kind: 'mausoleum', id, value: progress.value('mausoleum', id)}));
-      if (claims.length || copies.length) {
-        const groups = await request('ledger', [...claims, ...copies]);
+      const pending = progress.pendingClaims().map(id => ({kind: 'claim', id}));
+      if (claims.length || copies.length || pending.length) {
+        const groups = await request('ledger', [...claims, ...copies, ...pending]);
         if (token !== serial || !ledger.isConnected) return;
+        if (pending.length) ledger.append(node('p',
+          '同一组奖励的多个站位只计一次。以下旧记录需要分别核对，暂不计入已领取的组数。', 'secondary'));
         rewards(ledger, groups);
       }
       if (token !== serial || !list.isConnected) return;
@@ -132,7 +135,11 @@ export function records({page, progress, request, render, report, session}) {
       if (action === 'import') return page.querySelector('#cycle-file').click();
       if (action === 'legacy-report')
         return progress.download(JSON.stringify(review.legacy, null, 2), '交界地行路图-旧记录待核对清单.json');
-      if (action === 'legacy-open') {
+      if (action === 'review-claim') {
+        if (!progress.pendingClaims().includes(id)) return;
+        report((await progress.change('claim', id, false)).status);
+        review = null;
+      } else if (action === 'legacy-open') {
         await shelf.activate(review.profile);
         review = null;
         session.invalidate();

@@ -7,8 +7,8 @@ import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 import {directoryFor} from './directory.js';
 import {createConnections} from './connections.js';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
-import {prepareLegacy} from './legacy.js';
-import {indexFeatured, listPlaces, localAccess, searchLimit} from './places.js';
+import {legacyEntry, prepareLegacy, validSequence} from './legacy.js';
+import {indexFeatured, listPlaces, localAccess, searchLimit, stagesFor} from './places.js';
 
 let edition, searchBudget, guide, catalog, network, book, directory, connections;
 const requests = new Map();
@@ -41,7 +41,8 @@ async function loadIndex(signal) {
   directory = directoryFor(catalog, data.sources);
   connections = createConnections(edition, catalog, directory.sites);
   return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]),
-    claims: catalog.claimIds(), sites: [...directory.sites.keys()], mausoleums: catalog.mausoleums(), counts: directory.counts(),
+    claims: catalog.claimIds(), previousClaims: catalog.previousClaims,
+    sites: [...directory.sites.keys()], mausoleums: catalog.mausoleums(), counts: directory.counts(),
     featured: book.featured, entries: book.entries};
 }
 
@@ -75,13 +76,14 @@ async function detail({itemId, offset, selection, ...requested}, signal) {
   const {source, target, site} = result.value;
   const {sites, ...grant} = source;
   grant.items = catalog.itemsAt(site.siteId);
+  const stages = stagesFor(catalog, itemId);
   const route = site.access.routeId;
   grant.condition = guide.siteRequirements?.[site.siteId];
   grant.equipment = (guide.equipment?.[route] ?? []).map(need =>
     ({...need, name: catalog.named(need.itemId).name}));
   grant.notice = guide.notices?.[route];
   const reward = source.details?.rewards.find(r => r.itemId === itemId);
-  return {state: 'resolved', item, grant, reward, target, site, set, recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
+  return {state: 'resolved', item, grant, reward, target, site, set, stages, recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
     featured: book.bySite.get(site.siteId)};
 }
 
@@ -98,15 +100,15 @@ async function historical({key, node, member, proof}, signal) {
     }
     key = candidates[0];
   }
-  if (!Object.hasOwn(book.entries, key)) return null;
-  const entry = book.entries[key];
+  const entry = legacyEntry(key, book, catalog);
+  if (!entry || (member != null && (entry.members.length < 2 || !entry.members.includes(member)))) return null;
   if (proof) {
-    const prior = guide.guides[key] ?? (await edition.registry('player-trails', signal)).items[key];
+    const prior = entry.endpoint ? entry :
+      guide.guides[key] ?? (await edition.registry('player-trails', signal)).items[key];
     if (!prior || prior.entity !== proof.entity || prior.relation !== proof.relation ||
         prior.endpoint !== proof.endpoint || proof.v !== edition.version.snapshotId ||
-        proof.rules !== edition.version.rulesVersion || !/^[0-9]+$/.test(proof.seq)) return null;
+        proof.rules !== edition.version.rulesVersion || !validSequence(proof.seq)) return null;
   }
-  if (member && !entry.members.includes(member)) return null;
   return {itemId: member ?? entry.itemId, sourceId: entry.sourceId, siteId: entry.siteId};
 }
 

@@ -45,7 +45,39 @@ async function identity() {
   }
 }
 
-export async function cycle({items, names, graces, claims, sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
+// Keep imported histories intact. A split reward needs confirmation before it can hide a suggestion.
+// 导入时保留原始历史。旧版合记的几件物品要分别确认，才能从推荐中移除。
+export function bindClaims(previous, read) {
+  const groups = new Map();
+  for (const [old, targets] of previous) {
+    if (targets.length !== 1) continue;
+    const [id] = targets;
+    if (!groups.has(id)) groups.set(id, [id]);
+    groups.get(id).push(old);
+  }
+  const current = id => {
+    const targets = previous.get(id);
+    if (!targets) return id;
+    return targets.length === 1 ? targets[0] : null;
+  };
+  const members = id => groups.get(current(id)) ?? [id];
+  return {
+    current,
+    value(id) {
+      const ids = members(id);
+      if (ids.length === 1) return read(id);
+      return ids.some(key => read(key) === true) || (ids.some(key => read(key) === false) ? false : null);
+    },
+    edits(id, value) {
+      if (value && !current(id)) throw new Error('Cannot award a historical group');
+      const ids = value ? [current(id)] : members(id).filter(key => read(key) === true);
+      return ids.map(id => ({kind: 'claim', id, value}));
+    },
+    pending: () => [...previous.keys()].filter(id => !current(id) && read(id) === true),
+  };
+}
+
+export async function cycle({items, names, graces, claims, previousClaims = new Map(), sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
   const labels = new Map(names);
   for (const {id, name, area} of graces) labels.set(id, area ? name + ' · ' + area : name);
   for (const [id, name] of journey.gateLabels?.() ?? []) labels.set(id, name);
@@ -64,14 +96,17 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
   const shelf = preview
     ? {store: {state: {status: 'ready', view: progress.createProgress({...ids, dataVersion})}}, events: new EventTarget()}
     : await library({ids, activeKey, accepts, dataVersion, beforeWrite, verify, legacy});
-  const value = (kind, id) => progress.readProgress(shelf.store.state.view, kind, id);
+  const read = (kind, id) => progress.readProgress(shelf.store.state.view, kind, id);
+  const awards = bindClaims(previousClaims, id => read('claim', id));
+  const value = (kind, id) => kind === 'claim' ? awards.value(id) : read(kind, id);
 
   function stamp() {
     return {operationId: crypto.randomUUID(), expectedRevision: shelf.store.state.view.revision};
   }
 
   function change(kind, id, next = !value(kind, id), correctMausoleum = false) {
-    const edit = {...stamp(), correctMausoleum, changes: [{kind, id, value: next}]};
+    const changes = kind === 'claim' ? awards.edits(id, next) : [{kind, id, value: next}];
+    const edit = {...stamp(), correctMausoleum, changes};
     return shelf.store.save(progress.editProgress(shelf.store.state.view, edit, accepts));
   }
 
@@ -84,8 +119,9 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
   }
 
   function marked(kind) {
-    return Object.values(shelf.store.state.view.records)
-      .filter(row => row.kind === kind && value(kind, row.id) === true).map(row => row.id);
+    const ids = Object.values(shelf.store.state.view.records)
+      .filter(row => row.kind === kind && read(kind, row.id) === true).map(row => row.id);
+    return kind === 'claim' ? [...new Set(ids.map(awards.current).filter(Boolean))] : ids;
   }
 
   function usedPlaces() {
@@ -125,5 +161,5 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
 
   const download = (text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') => downloadFile(text, name);
   return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
-    name: itemId => labels.get(itemId), rememberTrip, lastTrip, temporary: !!beforeWrite};
+    pendingClaims: awards.pending, name: itemId => labels.get(itemId), rememberTrip, lastTrip, temporary: !!beforeWrite};
 }
