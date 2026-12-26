@@ -32,7 +32,7 @@ export function localAccess(source, selection, graph, budget) {
   return {origin, revision, facts, world, preference: 'balanced', budget};
 }
 
-function disambiguate(rows) {
+export function disambiguate(rows) {
   const groups = new Map();
   for (const {site} of rows) {
     const key = JSON.stringify([site.position.layer, site.area, site.name, site.access.origin]);

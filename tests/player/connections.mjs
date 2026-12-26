@@ -11,7 +11,7 @@ assert.equal(process.argv.length, 3, 'Pass the assembled edition directory');
 const folder = resolve(process.argv[2]);
 const read = path => readFile(join(folder, path));
 const manifest = await read('manifest.json');
-const {programVersion, audience, resources} = JSON.parse(manifest);
+const {programVersion, audience, resources, projection} = JSON.parse(manifest);
 const edition = await openEdition(read, {programVersion, audience,
   manifest: {size: manifest.length, sha256: await digest(manifest)}});
 const data = await edition.registry('catalog');
@@ -23,9 +23,14 @@ const input = {siteId: shield, todo: [fire.itemId], budget: 10, limit: 8};
 const only = {...input, only: fire};
 
 async function inventory() {
-  const walks = await edition.registry('walk-index');
   const graces = await edition.registry('grace-walks');
-  const remaining = new Set([walks.routes, walks.partialRoutes, graces.routes].flatMap(Object.keys));
+  const remaining = new Set(Object.keys(graces.routes));
+  if (projection === 'player') {
+    for (const access of pickups.values()) if (access.routeId) remaining.add(access.routeId);
+  } else {
+    const walks = await edition.registry('walk-index');
+    for (const routes of [walks.routes, walks.partialRoutes]) for (const id of Object.keys(routes)) remaining.add(id);
+  }
   const expected = remaining.size;
   const buckets = Object.keys(resources).filter(key => key.startsWith('connections/'));
   const table = async name => JSON.parse(new TextDecoder().decode(await edition.resource(name)));
@@ -39,7 +44,7 @@ async function inventory() {
     }
   }
   assert.equal(remaining.size, 0);
-  assert.equal(expected, 47_075);
+  assert.equal(expected, projection === 'player' ? 46_892 : 47_075);
   for (const [id, meters] of [['grace-12f78e6290782e', 202], ['grace-ac55197f4085b2', 203]]) {
     const track = await readTrack(edition, id, graces.routes[id][0]);
     assert.equal(Math.round(track.length), meters);
@@ -97,6 +102,12 @@ async function village() {
 async function constraints() {
   const query = createConnections(edition, catalog, pickups);
   const trina = {itemId: 'weapon_sword_of_st_trina', siteId: 'site-24b1ad210cc0d6442499'};
+  const grave = {siteId: 'site-0249d004025ba588144a', todo: [trina.itemId, fire.itemId], budget: 100};
+  const blocked = await query(grave);
+  assert.deepEqual(blocked.obstruction.point.map(Math.round), [2410, 2986]);
+  assert.equal(blocked.obstruction.label, '单向落点');
+  assert.deepEqual(blocked.fallback.map(row => [row.target.itemId, row.meters]), [[fire.itemId, 173], [trina.itemId, 272]]);
+  assert.equal((await query({...grave, fromGrace: true})).obstruction, undefined);
   const ruins = {...input, fromGrace: true, origin: pickups.get(trina.siteId).origin, only: trina};
   const pending = await query(ruins);
   assert.equal(pending.state, 'empty');

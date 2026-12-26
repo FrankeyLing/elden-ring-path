@@ -1,5 +1,6 @@
 import {connectFrom, gateFor, rankConnections, readTrack} from '../../core/dist/journey/index.js';
-import {projectionAnchor} from '../views/geometry.js';
+import {disambiguate} from './places.js';
+import {mapProjection, projectionAnchor} from '../views/geometry.js';
 
 function available(catalog, siteId, {claims, todo, only}) {
   const items = only ? [only.itemId] : catalog.itemsAt(siteId);
@@ -103,13 +104,29 @@ function fallback(catalog, session) {
   const places = [];
   for (const itemId of session.only ? [session.only.itemId] : session.todo) {
     if (included.has(itemId)) continue;
-    const choice = catalog.choices(itemId).find(row => row.site.siteId !== session.siteId &&
-      (!session.only || session.only.siteId === row.site.siteId) && row.site.access.routeId &&
-      !session.claims.has(row.recordId));
-    if (choice) places.push({itemId, name: catalog.named(itemId).name,
-      origin: catalog.grace(choice.site.access.origin), siteId: choice.site.siteId});
+    const options = catalog.choices(itemId).filter(({site, recordId}) => site.siteId !== session.siteId &&
+      (!session.only || session.only.siteId === site.siteId) && !session.claims.has(recordId) &&
+      (site.access.routeId || site.access.level === 'here') && catalog.grace(site.access.origin)?.position);
+    if (!options.length) continue;
+    // Compare complete local walks. No distance is known between the landing and another grace.
+    // 只比较从各赐福出发的完整路程。落点到其他赐福之间的距离没有依据。
+    const {target, site} = options.reduce((a, b) => a.site.access.meters <= b.site.access.meters ? a : b);
+    places.push({target, name: catalog.named(itemId).name, meters: site.access.meters,
+      origin: catalog.grace(site.access.origin), siteId: site.siteId});
   }
-  return places;
+  return places.sort((a, b) => a.meters - b.meters);
+}
+
+function obstruction(session) {
+  const block = session.match?.obstruction;
+  if (!block || session.fromGrace) return;
+  const {origin, start, source} = session;
+  const anchor = projectionAnchor(start.trace, {origin, site: source.site});
+  const point = anchor && mapProjection(origin.position, anchor)(block.stop.position);
+  const drop = block.link?.kind === 'native_transfer' && block.link.rise < 0;
+  return {layer: source.site.position.layer, point, label: drop ? '单向落点' : '折返受阻',
+    reason: drop ? '这里落差约 ' + Math.abs(block.link.rise).toFixed(1) + ' 米，不能原路跳回。' :
+      '这段路没有核实过的返程。'};
 }
 
 function commonAnchor(session, track, site, parts) {
@@ -163,7 +180,7 @@ export function createConnections(edition, catalog, pickups) {
     }
 
     let problem;
-    if (session.queue.length && !session.fromGrace && !session.start) {
+    if (session.access?.routeId && !session.fromGrace && !session.start) {
       try {
         session.start = await read(session.access);
         session.match = connectFrom(session.start);
@@ -200,10 +217,17 @@ export function createConnections(edition, catalog, pickups) {
       session.index++;
     }
     active();
-    const more = session.index < session.queue.length;
+    const more = !!problem || session.index < session.queue.length;
     const state = problem ? 'retry' : more ? 'more' : session.rows.length ? 'ready' : 'empty';
     session.cursor = more ? String(token) : undefined;
+    const rows = rankConnections(session.rows).slice(0, limit);
+    const hints = new Map();
+    for (const row of rows) {
+      const id = row.target.itemId;
+      if (!hints.has(id)) hints.set(id, disambiguate(catalog.choices(id)));
+      row.hint = hints.get(id).get(row.siteId);
+    }
     return {state, origin: session.origin, cursor: session.cursor, checked: session.index, total: session.queue.length,
-      rows: rankConnections(session.rows).slice(0, limit), fallback: more ? [] : fallback(catalog, session), problem};
+      rows, obstruction: obstruction(session), fallback: more ? [] : fallback(catalog, session), problem};
   };
 }

@@ -188,6 +188,9 @@ function drawCandidates(key, keepCamera = false) {
   const pins = nearby.rows.filter(entry => entry.site.position.layer === plane).map(entry => ({
     id: 'next:' + next.keyOf(entry), label: entry.name + ' · ' + entry.place, kind: 'item', point: entry.site.position.point,
   }));
+  const block = nearby.obstruction;
+  if (block?.point && block.layer === plane)
+    pins.unshift({id: 'obstruction', label: block.label, kind: 'danger', point: block.point, primary: true});
   map.setPins(pins);
   if (pins.length && !keepCamera) map.fit(pins.map(p => p.point), {maxZoom: 4});
 }
@@ -437,8 +440,8 @@ async function act(action, id, element) {
       return;
     }
     case 'fallback': {
-      const option = nearby?.fallback.find(row => row.siteId === id);
-      if (option) return visit({page: 'guide', itemId: option.itemId, siteId: option.siteId});
+      const option = nearby?.fallback.find(row => next.keyOf(row) === id);
+      if (option) return visit({page: 'guide', ...option.target, origin: option.origin.id});
       return;
     }
     case 'local-guide': return visit({page: 'guide', ...current.target});
