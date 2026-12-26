@@ -1,11 +1,13 @@
 import * as progress from '../../core/dist/progress/index.js';
+import {digest} from '../../core/dist/release/index.js';
 import {openProgressStore, savedCycles} from './progress.js';
+import {legacyMap, readLegacy} from './legacy.js';
 
 const labelPrefix = 'lands-between:label:';
 const key = ids => JSON.stringify([ids.characterId, ids.cycleId]);
 const pointer = ({characterId, cycleId}) => ({characterId, cycleId});
 
-export async function library({ids, activeKey, accepts, dataVersion, beforeWrite, verify}) {
+export async function library({ids, activeKey, accepts, dataVersion, beforeWrite, verify, legacy}) {
   const open = profile => openProgressStore({program: progress, scope: {...pointer(profile), dataVersion}, accepts,
     beforeWrite: key(profile) === key(ids) ? beforeWrite : undefined});
   const events = new EventTarget();
@@ -21,7 +23,9 @@ export async function library({ids, activeKey, accepts, dataVersion, beforeWrite
 
   function label(profile) {
     try {
-      return localStorage.getItem(labelPrefix + key(profile)) || '周目 ' + profile.cycleId.slice(0, 8);
+      const fallback = profile.characterId.startsWith('legacy-') ? '旧版进度 ' + profile.characterId.slice(7, 15) :
+        '周目 ' + profile.cycleId.slice(0, 8);
+      return localStorage.getItem(labelPrefix + key(profile)) || fallback;
     } catch {
       return '临时周目';
     }
@@ -68,21 +72,57 @@ export async function library({ids, activeKey, accepts, dataVersion, beforeWrite
     pending = undefined;
   }
 
+  async function prepareLegacy(text) {
+    const mapping = legacyMap(await legacy(text));
+    const id = 'legacy-' + await digest(new TextEncoder().encode(text));
+    const empty = progress.createProgress({characterId: id, cycleId: 'first', dataVersion});
+    const plan = progress.migrateLegacy(empty, text, {operationId: id, expectedRevision: null}, mapping, accepts);
+    const incoming = plan.transaction.after;
+    await verify(incoming);
+    pending = {target: await open(incoming), incoming, plan};
+  }
+
   async function prepare(file) {
     editable();
     cancel();
     busy = true;
     try {
-      if (file.size > progress.maxProgressBytes) throw new RangeError('Import too large');
-      const text = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer());
-      const incoming = progress.decodeProgress(text, dataVersion, accepts);
-      await verify(incoming);
-      const target = await open(incoming);
-      pending = {target, incoming};
+      if (file?.size > progress.maxProgressBytes) throw new RangeError('Import too large');
+      const text = file ? new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()) :
+        readLegacy(localStorage, dataVersion);
+      if (!text && !file) return {status: 'empty'};
+      if (JSON.parse(text)?.format === 'player-recovery@1') await prepareLegacy(text);
+      else {
+        const incoming = progress.decodeProgress(text, dataVersion, accepts);
+        await verify(incoming);
+        pending = {target: await open(incoming), incoming};
+      }
     } finally {
       busy = false;
     }
     return apply();
+  }
+
+  // Never switch profiles before reading back the independently committed upgrade.
+  // 旧档升级单独写入，读回核对后才允许切换周目。
+  async function finishLegacy({target, incoming, plan}, current) {
+    const {transaction, review} = plan;
+    let status = 'unchanged';
+    if (current.revision === null && transaction.changes.length) {
+      const result = await target.save(transaction, {resolvePending: true});
+      if (result.status !== 'saved') return {status: 'retry'};
+      const check = await target.refresh();
+      if (!check.saved || progress.encodeProgress(check.saved) !== progress.encodeProgress(incoming))
+        return {status: 'retry'};
+      status = 'saved';
+    } else if (current.revision && progress.previewImport(current, incoming).differences.length) {
+      throw new Error('Conflicting legacy identity');
+    }
+    const summary = progress.previewImport(transaction.before, incoming);
+    target.close();
+    pending = undefined;
+    return {status, summary, profile: transaction.changes.length ? pointer(incoming) : null,
+      name: label(incoming), legacy: {format: 'legacy-review@1', version: dataVersion, records: review}};
   }
 
   // The user's choice is valid only for the revision they saw. Compare again if another tab wrote first.
@@ -93,8 +133,9 @@ export async function library({ids, activeKey, accepts, dataVersion, beforeWrite
     const {target, incoming, preview} = pending;
     try {
       const fresh = await target.refresh();
-      if (fresh.status === 'unavailable') throw new Error('Cannot load cycle');
+      if (!fresh.saved) throw new Error('Cannot load cycle');
       const current = target.state.saved;
+      if (pending.plan) return await finishLegacy(pending, current);
       const summary = progress.previewImport(current, incoming);
       pending.preview = summary;
       if (summary.conflicts && (!choice || preview?.expectedRevision !== current.revision))

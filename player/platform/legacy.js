@@ -1,6 +1,6 @@
 import {recordId} from '../../core/dist/catalog/index.js';
 import {ProgressError} from '../../core/dist/progress/index.js';
-import {anchor} from '../views/landmarks.js';
+import {anchor, pendingAnchor} from '../views/landmarks.js';
 
 const format = 'player-recovery@1';
 const journey = 'journey-v1:';
@@ -47,7 +47,7 @@ function rewardsFor(key, catalog, directory) {
   if (!source || !old?.rewards.some(r => r.item === itemId)) return [];
   // Filtering out a withdrawn site cannot turn a formerly ambiguous claim into a unique one.
   // 撤回一个地点后，不能把原本含糊的领取记录强行记到剩下的地点。
-  if (!old.sites.length && !source.sites.length) return [reward(source, itemId)].filter(Boolean);
+  if (!old.sites.length) return source.sites.length ? [] : [reward(source, itemId)].filter(Boolean);
   const targets = new Map();
   for (const siteId of old.sites) {
     const match = catalog.getBySite(itemId, siteId);
@@ -64,7 +64,7 @@ function historical(id, {guide, book, catalog}, trails, directory) {
     const entry = book.entries[id];
     const old = guide.guides[id] ?? trails.items[id];
     if (!old || old.entity !== entry.itemId) return;
-    return {...entry, endpoint: old.endpoint || old.node, layer: guide.graces[old.origin]?.[3]?.[0]};
+    return {...entry, endpoint: old.endpoint || old.node, origin: old.origin, layer: guide.graces[old.origin]?.[3]?.[0]};
   }
   const [sourceId, siteId, itemId, extra] = id.split('~');
   if (!itemId || extra !== undefined || catalog.getBySite(itemId, siteId)?.source.sourceId !== sourceId) return;
@@ -87,18 +87,22 @@ async function journeyFor(entry, saved, {catalog, edition, signal}) {
   const {routeId, origin} = site.access;
   // A contact between stones and a custom approach are not recorded forward landings.
   // 踏石之间的落脚点和自选接入段不能换算为正向路线已到达的地标。
-  if (routeId && saved.mark && !saved.via && !saved.contact && entry.layer === site.position.layer) {
-    const route = await edition.route(routeId, origin, signal);
-    if (!route.receipt?.crossMap) {
-      for (const [part, point, , action] of route.guide.steps) {
-        const xyz = route.parts[part].points[point];
-        const mark = JSON.stringify([xyz, action]);
-        if (mark !== saved.mark) continue;
-        const landmarkId = anchor(route.id, part, point, xyz);
-        markers.push({mark, layer: entry.layer, direction: 'forward',
-          destination: {journeyId: entry.siteId, landmarkId, layer: site.position.layer, direction: 'forward'}});
-      }
-    }
+  const direction = saved.direction ?? 'forward';
+  if (!routeId || !saved.mark || saved.via || saved.contact || (entry.origin && entry.origin !== origin) ||
+      entry.layer !== site.position.layer || direction !== 'forward') return {members, markers};
+  const route = await edition.route(routeId, origin, signal);
+  if (route.receipt?.crossMap) return {members, markers};
+  for (const step of route.guide.steps) {
+    const [part, point, , action] = step;
+    const xyz = route.parts[part].points[point];
+    const mark = JSON.stringify([xyz, action]);
+    if (mark !== saved.mark) continue;
+    // Old walks saved the current instruction. Only a completed pickup confirms the last landing.
+    // 旧版保存的是正在阅读的步骤。只有已完成的领取记录才能确认最后一处落脚点。
+    const landing = anchor(route.id, part, point, xyz);
+    const landmarkId = saved.completed && step === route.guide.steps.at(-1) ? landing : pendingAnchor(landing);
+    markers.push({mark, layer: entry.layer, direction,
+      destination: {journeyId: entry.siteId, landmarkId, layer: site.position.layer, direction: 'forward'}});
   }
   return {members, markers};
 }
@@ -111,9 +115,13 @@ export async function prepareLegacy(raw, context) {
   if (tag !== format || !Array.isArray(records) || !records.length) throw new ProgressError('invalid', 'Invalid old backup');
   if (version !== edition.version.snapshotId) throw new ProgressError('incompatible', 'Unknown old edition');
   const rewards = new Map(), journeys = new Map();
+  const seen = new Set();
   let directory, trails;
   for (const [key, value] of records) {
     signal?.throwIfAborted();
+    if (typeof key !== 'string' || key.length > 2048 || seen.has(key))
+      throw new ProgressError('invalid', 'Invalid old record key');
+    seen.add(key);
     if (key.startsWith('obtained:') || key.startsWith('grace:')) {
       if (key.startsWith('obtained:') && !key.includes(':pickup:'))
         directory ??= await edition.registry('player-sources', signal);

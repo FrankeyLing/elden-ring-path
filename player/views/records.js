@@ -15,7 +15,20 @@ export function records({page, progress, render, report, session}) {
     const box = node('section', '', 'review');
     box.setAttribute('role', 'status');
     if (!review) return box;
-    if (review.status === 'choice') {
+    if (review.status === 'empty') {
+      box.append(node('p', '此浏览器没有找到这版地图的旧记录。可以在原设备上导出进度，再选择“导入文件”。'));
+    } else if (review.legacy) {
+      const count = review.legacy.records.length;
+      const message = review.status === 'saved' ? '已单独保存为「' + review.name + '」' :
+        review.profile ? '已接续过这份旧记录，保留之后的修改' : '暂时找不到能接续的记录';
+      box.append(node('h2', message));
+      if (review.status === 'saved') box.append(summary(review.summary));
+      if (count) box.append(node('p', '有 ' + count + ' 项需要核对，清单保留了旧记录和原因。'),
+        button('导出待核对清单', 'legacy-report'));
+      const current = progress.store.state.view;
+      if (review.profile && (review.profile.characterId !== current.characterId || review.profile.cycleId !== current.cycleId))
+        box.append(button('打开接续周目', 'legacy-open', null, 'primary'));
+    } else if (review.status === 'choice') {
       box.append(node('h2', '两台设备改过相同的记录'), summary(review.summary),
         node('p', '请为全部冲突选一次。其他新增记录会自动合并。'),
         actions(button('保留本机', 'merge', 'local'), button('采用导入文件', 'merge', 'incoming', 'primary')));
@@ -56,6 +69,7 @@ export function records({page, progress, render, report, session}) {
         page.append(node('p', '撤销时会保留之后又改过的 ' + undo.protectedEdits.length + ' 项。'));
     }
     if (shelf.importing) return;
+    page.append(button('接续本机旧记录', 'legacy', null, 'link'));
     const list = node('div');
     page.append(node('h2', '切换周目'), list,
       node('div', '可以先输入名称，再选择重命名、新周目或新角色。', 'secondary'),
@@ -79,7 +93,14 @@ export function records({page, progress, render, report, session}) {
     const name = page.querySelector('#cycle-label')?.value.trim();
     try {
       if (action === 'import') return page.querySelector('#cycle-file').click();
-      if (action === 'file') review = await shelf.prepare(id);
+      if (action === 'legacy-report')
+        return progress.download(JSON.stringify(review.legacy, null, 2), '交界地行路图-旧记录待核对清单.json');
+      if (action === 'legacy-open') {
+        await shelf.activate(review.profile);
+        review = null;
+        session.invalidate();
+      } else if (action === 'legacy') review = await shelf.prepare();
+      else if (action === 'file') review = await shelf.prepare(id);
       else if (action === 'merge') review = await shelf.apply(id);
       else if (action === 'cancel-import') {
         shelf.cancel();
