@@ -114,6 +114,14 @@ function fallback(catalog, session) {
     places.push({target, name: catalog.named(itemId).name, meters: site.access.meters,
       origin: catalog.grace(site.access.origin), siteId: site.siteId});
   }
+  if (!places.length && !session.rows.length && !session.only && session.match?.obstruction) {
+    const closest = session.restart;
+    if (closest) {
+      const {target, site} = closest.rows[0];
+      places.push({target, name: catalog.named(target.itemId).name, meters: site.access.meters,
+        origin: session.origin, siteId: site.siteId, local: true});
+    }
+  }
   return places.sort((a, b) => a.meters - b.meters);
 }
 
@@ -157,7 +165,9 @@ export function createConnections(edition, catalog, pickups) {
     const target = only && pickups.get(only.siteId);
     let nearby = fromGrace || access?.routeId ? starts.get(origin) ?? [] : [];
     if (only) nearby = nearby.length && target?.routeId && target.origin === origin ? [[only.siteId, target]] : [];
-    return {...context, queue: candidates(catalog, nearby, source, context)};
+    const queue = candidates(catalog, nearby, source, context);
+    const restart = queue.reduce((best, group) => !best || group.access.meters < best.access.meters ? group : best, null);
+    return {...context, queue, restart};
   }
 
   let current, serial = 0;

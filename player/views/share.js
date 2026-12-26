@@ -1,11 +1,16 @@
 import {actions, button, node, title} from './elements.js';
 
+import {departure, questText} from './methods.js';
+
 export function instructions(detail, walk) {
   const {item, site, grant, reward} = detail;
   const {plan, steps, origin} = walk;
+  const {requirements, warning, action, finish} = questText(grant, reward);
+  const {equipment, notes} = departure(grant, steps);
   const lines = [item.name + ' · ' + site.name,
     '从「' + origin.name + '」出发，步行约 ' + plan.meters + ' 米。',
-    ...grant.requirements, ...grant.details.flags, grant.details.warning];
+    ...notes, ...equipment.map(need => need.name + ' × ' + need.quantity),
+    ...requirements, warning];
   let last;
   for (const [i, step] of steps.entries()) {
     if (last !== step.routeId) {
@@ -14,7 +19,7 @@ export function instructions(detail, walk) {
     }
     lines.push((i + 1) + '. ' + step.title, step.hint, step.next, step.lost);
   }
-  lines.push('\n领取方式', reward?.action || grant.action, reward?.finish || grant.finish);
+  lines.push('\n领取方式', action, finish);
   return lines.filter(Boolean).join('\n');
 }
 

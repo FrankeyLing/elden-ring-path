@@ -1,3 +1,4 @@
+import {bearing} from '../map/marks.js';
 import {node, button, actions, title} from './elements.js';
 
 const stateText = value => value == null ? '未登记' : value ? '已点亮' : '已取消';
@@ -5,9 +6,26 @@ const planes = {M00: '地表', M01: '地下', M10: '幽影之地'};
 
 // Keep labels stable across search pages, filters and grouped map pins.
 // 搜索翻页、切换筛选和展开聚合标记时，同名赐福的说明保持一致。
-function descriptions(graces) {
+function nearby(grace, graces) {
+  const {point, layer} = grace.position;
+  let best = Infinity, result;
+  for (const place of graces) {
+    if (place.name === grace.name || place.area !== grace.area || place.position?.layer !== layer) continue;
+    const [x, y] = place.position.point;
+    const distance = Math.hypot(x - point[0], y - point[1]);
+    if (distance >= best) continue;
+    best = distance;
+    result = '「' + place.name + '」' + bearing(place.position.point, point);
+  }
+  return result;
+}
+
+function descriptions(graces, counts) {
+  const names = new Set(), repeated = new Set();
   const groups = new Map(), labels = new Map();
   for (const g of graces) {
+    if (names.has(g.name)) repeated.add(g.name);
+    names.add(g.name);
     const key = JSON.stringify([g.name, g.area, g.position?.layer]);
     const rows = groups.get(key) ?? [];
     rows.push(g);
@@ -19,15 +37,21 @@ function descriptions(graces) {
     for (const [i, g] of rows.entries()) {
       const order = rows.length === 1 ? '' : g.position ? '从北数第 ' + (i + 1) + ' 处' : '记录 ' + (i + 1);
       const layer = g.position ? planes[g.position.layer] : '位置待核对';
-      labels.set(g.id, [g.area, layer, order].filter(Boolean).join(' · '));
+      const details = [g.area, layer, order];
+      if (repeated.has(g.name)) {
+        if (g.position) details.push(nearby(g, graces));
+        details.push(counts[g.id] ? '可从这里出发 · ' + counts[g.id] + ' 组来源' :
+          g.position ? '可定位 · 暂无当地取法' : '仅供登记');
+      }
+      labels.set(g.id, details.filter(Boolean).join(' · '));
     }
   }
   return g => labels.get(g.id);
 }
 
-export function graceDirectory({page, progress, graces, map, request, session, locate, report}) {
+export function graceDirectory({page, progress, graces, counts, map, request, session, locate, report}) {
   const byId = new Map(graces.map(g => [g.id, g]));
-  const hint = descriptions(graces);
+  const hint = descriptions(graces, counts);
   const areas = [...new Set(graces.map(g => g.area).filter(Boolean))].sort(new Intl.Collator('zh-CN').compare);
   const term = node('input');
   term.type = 'search';
@@ -109,7 +133,8 @@ export function graceDirectory({page, progress, graces, map, request, session, l
 
   async function show({view, location}) {
     const from = byId.get(location.depart);
-    const target = location.itemId ? '选中名称后，回到原目标比较走法。' : '点名称设为起点。勾选只会登记本周目点亮的赐福。';
+    const target = view.approach ? '选择出发点，先走到「' + view.approach + '」，再接上当地攻略。' :
+      location.itemId ? '选中名称后，回到原目标比较走法。' : '点名称设为起点。勾选只会登记本周目点亮的赐福。';
     page.replaceChildren(...title(from ? '从' + from.name + '步行' : '地区赐福', '本周目  /  赐福',
       from ? '选择有完整步行记录的目的地。' : target), filters, summary, batch, list);
     walkable.hidden = !!from;

@@ -4,8 +4,20 @@ body { height: var(--surface-height, 100dvh); }
 header { padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }
 header button, #handle button, .grace-row button, #layerSelect, #page summary { min-width: 44px; min-height: 44px; }
 .brand { justify-content: center; }
+.consequence { white-space: pre-line; }
+.branches .link { display: block; text-align: start; }
 #handle button { flex: none; }
 #handle { flex: none; }
+#readingPlace:not([hidden]) {
+  display: grid; flex: none; text-align: left; gap: 3px; min-height: 44px;
+  padding: 9px 18px; color: var(--jade); border-bottom: 1px solid var(--rim);
+  background: linear-gradient(100deg, #26473f, #173632);
+}
+#readingPlace :is(strong, span) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#readingPlace span { color: var(--pale); font-size: .88rem; }
+@media (max-height: 470px) {
+  #readingPlace:not([hidden]) { padding-block: 4px; grid-template-columns: 2fr 3fr; align-items: center; }
+}
 #page { min-height: 0; flex: 1; scroll-padding-block: 10px; }
 #page :is(button, summary, select, input, textarea) { max-width: 100%; scroll-margin-block: 4px; }
 #page :is(input, textarea, select):focus-visible { box-shadow: inset 0 0 0 2px var(--gold); }

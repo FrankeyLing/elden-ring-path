@@ -1,5 +1,15 @@
 import {anchor} from './landmarks.js';
+import {returnPlan} from '../map/marks.js';
 import {gateFor} from '../../core/dist/journey/index.js';
+
+// A route frame is relative to the uncropped map. Catalog pins already use the displayed image.
+// 路段原点相对于裁切前的底图。目录标记已经使用显示图坐标，不能再平移。
+export function displayPart({points, frame}, assets) {
+  if (!frame) return {points};
+  const {layer, point: [x, y]} = frame;
+  const [, , , dx, dy] = assets[layer];
+  return {points, frame: {layer, point: [x + dx, y + dy]}};
+}
 
 export function mapProjection(source, start) {
   return ([x, , z]) => [source.point[0] + x - start[0], source.point[1] - z + start[2]];
@@ -20,14 +30,23 @@ export function walkView(route, selection) {
   if (!guide || !Array.isArray(guide.steps)) throw new Error('Missing steps');
   const source = origin.position;
   const start = projectionAnchor(route, selection);
-  const coherent = !!start;
-  const project = mapProjection(source, start);
-  const lines = coherent ? parts.filter(p => p.points.length > 1).map(part => ({points: part.points.map(project)})) : [];
+  const project = start && mapProjection(source, start);
+  // Cross-map parts carry independent anchors. A reward may be in a different frame from the last step.
+  // 跨图路线逐段使用自己的底图原点，奖励坐标系可能与末段站位不同。
+  const views = parts.map(({frame}) => frame
+    ? {layer: frame.layer, project: mapProjection(frame, [0, 0, 0])}
+    : project && {layer: source.layer, project});
+  const lines = [];
+  for (const [part, {points}] of parts.entries()) {
+    const view = views[part];
+    if (view && points.length > 1) lines.push({routeId: route.id, part, layer: view.layer,
+      world: points, points: points.map(view.project)});
+  }
   const card = selection.featured;
   const labels = card?.guide.landmarkLabels ?? guide.labels;
-  if (coherent && card?.return) {
+  if (project && card?.return) {
     for (const leg of card.return) {
-      if (leg.length > 1) lines.push({kind: 'return', points: leg.map(project)});
+      if (leg.length > 1) lines.push({kind: 'return', layer: source.layer, world: leg, points: leg.map(project)});
     }
   }
   const steps = guide.steps.map(([part, point, level, title, hint, next, lost, marker], i) => {
@@ -37,25 +56,55 @@ export function walkView(route, selection) {
     const crossing = marker === '衔接';
     const rise = crossing && route.links ? route.links[part]?.rise : undefined;
     if (crossing && receipt?.crossMap && !Number.isFinite(rise)) throw new Error('Missing crossing height');
+    const lift = crossing && receipt?.gaps?.[part]?.mechanism?.recall;
+    const recall = lift && views[part + 1]?.project(lift);
+    const entered = point === 0 && receipt?.gaps?.[part - 1]?.mechanism?.recall;
+    const arrival = entered && guide.steps[i - 1]?.[3];
+    const label = recall ? '井口登梯处' : arrival || labels[i];
     return {gate, anchor: anchor(route.id, part, point, here), height: here[1], rise,
-      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label: labels[i],
-      point: coherent ? project(here) : null, crossing};
+      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label, recall,
+      point: views[part]?.project(here) ?? null, layer: views[part]?.layer, crossing};
   });
-  return {steps, lines};
+  const routeView = returnPlan(lines);
+  const markers = routeView.forks.map((point, i) => ({
+    point, layer: source.layer, label: '回程岔口 ' + (i + 1), kind: 'fork', id: 'fork:' + i,
+  }));
+  if (routeView.turn) markers.unshift({point: routeView.turn, layer: source.layer, label: '折返点', kind: 'return', id: 'turn'});
+  return {steps, lines: routeView.lines, markers};
+}
+
+// Only confirmed progress moves the arrow. Browsing ahead must not change its direction.
+// 箭头跟随已经确认的进度，翻看后面的步骤不会改变行进方向。
+export function guidedLines(walk, run) {
+  const before = walk.steps[run.last], after = walk.steps[run.next];
+  if (!run.frequency || !before || !after || run.last >= run.next) return walk.lines;
+  return walk.lines.flatMap(line => {
+    const {routeId, part, first, points} = line;
+    if (line.kind === 'return' || routeId !== after.routeId || part !== after.part) return line;
+    const start = before.routeId === routeId && before.part === part ? Math.max(before.pointId - first, 0) : 0;
+    const end = Math.min(after.pointId - first, points.length - 1);
+    if (end <= start) return line;
+    const result = [];
+    if (start) result.push({...line, points: points.slice(0, start + 1)});
+    result.push({...line, kind: 'active', first: first + start, points: points.slice(start, end + 1)});
+    if (end < points.length - 1) result.push({...line, first: first + end, points: points.slice(end)});
+    return result;
+  });
 }
 
 export function pathView(plan, detail) {
-  const lines = [], steps = [];
+  const lines = [], steps = [], markers = [];
   for (const {trace, origin, arrival, section} of plan.parts) {
     if (section.kind === 'travel') {
       steps.push({title: '在地图上快速旅行', hint: section.action, label: arrival.name, crossing: true,
-        routeId: section.ref.routeId, part: 0, pointId: 0, level: arrival.area, point: arrival.position?.point});
+        routeId: section.ref.routeId, part: 0, pointId: 0, level: arrival.area, layer: arrival.position?.layer, point: arrival.position?.point});
       continue;
     }
     const part = walkView(trace, {origin, site: arrival ?? detail.site,
       featured: trace && trace.id === detail.featured?.routeId ? detail.featured : undefined});
     lines.push(...part.lines);
+    if (part.markers) markers.push(...part.markers);
     steps.push(...part.steps);
   }
-  return {steps, lines, plan, origin: plan.parts[0]?.origin};
+  return {steps, lines, markers, plan, origin: plan.parts[0]?.origin};
 }

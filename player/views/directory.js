@@ -28,15 +28,17 @@ export function aroundGrace(page, groups, progress, session) {
         section.append(block);
       }
     }
-    if (session.current.view.method === method) {
-      section.open = true;
-      display();
-    }
+    const expanded = !session.current.view.closedMethods?.includes(method);
+    section.open = expanded;
+    if (expanded) display();
     section.addEventListener('toggle', () => {
       if (!section.isConnected) return;
       if (section.open) display();
-      if (section.open || session.current.view.method === method)
-        session.remember({method: section.open ? method : undefined});
+      const closed = new Set(session.current.view.closedMethods);
+      if (closed.has(method) !== section.open) return;
+      if (section.open) closed.delete(method);
+      else closed.add(method);
+      session.remember({closedMethods: [...closed]});
     });
     page.append(section);
   }

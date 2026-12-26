@@ -28,7 +28,11 @@ export function validAnchor(value) {
 export function landmarks(steps) {
   return steps.flatMap((s, i) => {
     const next = steps[i + 1];
-    return s.anchor && (s.crossing || !next || next.routeId !== s.routeId) ? [i] : [];
+    // Only use named decisions in the guide. A sharp bend may have no junction at all.
+    // 只采用指引中明确标出的岔路和入口。急转弯处未必有支路。
+    const named = /岔路|岔口|分叉|山脚|入口|桥头|封印石堆|崖下气流/u.test(s.label) &&
+      steps[i - 1]?.label !== s.label && !next?.crossing;
+    return s.anchor && (s.crossing || !next || next.routeId !== s.routeId || named) ? [i] : [];
   });
 }
 
@@ -67,7 +71,7 @@ export function profile(steps, active) {
     point.dataset.id = i;
     point.setAttribute('aria-current', String(active === i));
     point.style.setProperty('--height', (i === lower ? 34 : 0) + 'px');
-    point.textContent = (i + 1) + ' · ' + (steps[i].label || steps[i].title);
+    point.textContent = [i + 1, steps[i].level, steps[i].label || steps[i].title].filter(Boolean).join(' · ');
     view.append(point);
   }
   return {end, view};

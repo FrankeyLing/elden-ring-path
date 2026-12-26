@@ -104,6 +104,15 @@ async function constraints() {
   const trina = {itemId: 'weapon_sword_of_st_trina', siteId: 'site-24b1ad210cc0d6442499'};
   const grave = {siteId: 'site-0249d004025ba588144a', todo: [trina.itemId, fire.itemId], budget: 100};
   const blocked = await query(grave);
+  const empty = await query({...grave, todo: []});
+  assert.equal(empty.rows.length, 4);
+  assert.deepEqual(empty.fallback, []);
+  const restart = await query({...grave, siteId: 'site-b61de7cb2181b7f117d1', todo: []});
+  assert.equal(restart.state, 'empty');
+  assert.equal(restart.fallback.length, 1);
+  const [first] = restart.fallback;
+  assert(first.local && first.origin.id === restart.origin.id);
+  assert.equal(first.name, '人骨碎片');
   assert.deepEqual(blocked.obstruction.point.map(Math.round), [2410, 2986]);
   assert.equal(blocked.obstruction.label, '单向落点');
   assert.deepEqual(blocked.fallback.map(row => [row.target.itemId, row.meters]), [[fire.itemId, 173], [trina.itemId, 272]]);

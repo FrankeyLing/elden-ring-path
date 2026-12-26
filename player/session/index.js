@@ -6,7 +6,7 @@ const fields = {
 const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes', 'nearby', 'chain'];
 const modes = ['local', 'walk', 'travel'];
 const text = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f]/.test(value);
-const identifier = value => text(value) && !!value.trim();
+export const identifier = value => text(value) && !!value.trim();
 const index = value => Number.isSafeInteger(value) && value >= 0;
 
 function requireField(valid, field) {
@@ -94,6 +94,7 @@ function reading(value) {
     term: text, area: text, walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
+    approach: identifier, closedMethods: value => Array.isArray(value) && value.every(identifier),
     method: identifier, resume: flag => typeof flag === 'boolean', fromGrace: flag => typeof flag === 'boolean', replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
@@ -104,6 +105,10 @@ function reading(value) {
         Number.isFinite(center[0]) && Number.isFinite(center[1]) && Number.isFinite(zoom) && zoom > 0 &&
         typeof manual === 'boolean', key);
       view.camera = Object.freeze({plane, center: Object.freeze([...center]), zoom, manual});
+    } else if (key === 'lookup') {
+      const {depth, name, step} = item;
+      requireField(index(depth) && identifier(name) && identifier(step), key);
+      view.lookup = Object.freeze({depth, name, step});
     } else {
       requireField(Object.hasOwn(rules, key) && rules[key](item), key);
       view[key] = item;
@@ -214,6 +219,11 @@ export function createSession({
   return Object.freeze({
     get current() { return current; },
     get canGoBack() { return depth > 0; },
+    get depth() { return depth; },
+    returnToGuide() {
+      const target = current.view.lookup?.depth;
+      if (target < depth) history.go(target - depth);
+    },
     get rejected() { return rejected; },
     load, invalidate,
     push: (location, view) => navigate('pushState', location, view),

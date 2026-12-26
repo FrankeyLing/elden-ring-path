@@ -2,7 +2,7 @@ import {createSession, historicalLocation} from './session/index.js';
 import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
-import {walkView, pathView} from './views/geometry.js';
+import {walkView, pathView, guidedLines} from './views/geometry.js';
 import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
@@ -30,6 +30,7 @@ const map = createMap($('map'), {
   },
   onSelect(id) {
     if (id.startsWith('next:')) return junction(id.slice(5));
+    if (id.startsWith('recall:')) return step(Number(id.slice(7)));
     if (id.startsWith('step:')) return step(Number(id.slice(5)));
     if (id.startsWith('site:')) return preview(id.slice(5));
     if (!id.startsWith('grace_')) return;
@@ -67,10 +68,25 @@ function saveReading() {
   session.remember({camera, scrollTop: page.scrollTop});
 }
 
+// Keep the reading place in this tab only, even across a nested lookup and reload.
+// 临时查询即使翻页或刷新，也只在本标签页保留原行程的阅读位置。
+function readingPlace() {
+  const {location, view} = session.current;
+  if (view.lookup) return view.lookup;
+  if (!current?.target || !lastWalk?.steps.length) return;
+  const index = current.shared ? view.sharedStep : location.section;
+  const part = lastWalk.steps[index];
+  const step = part ? '第 ' + (index + 1) + ' 步 · ' + part.title :
+    current.site.name + ' · 共 ' + lastWalk.steps.length + ' 步';
+  return {depth: session.depth, name: current.item.name, step};
+}
+
 function visit(location, view = {}, replace = false) {
   if (!session) return;
   clearTimeout(searchTimer);
   clearTimeout(scrollTimer);
+  if (!view.lookup && session.current.view.lookup && (view.query || location.page === 'guide'))
+    view = {...view, lookup: session.current.view.lookup};
   if (!replace) saveReading();
   const entry = session[replace ? 'replace' : 'push'](location, view);
   return render(entry);
@@ -128,20 +144,28 @@ function gracePins() {
 function drawWalk(selection, walk, active, restore) {
   const {site, item} = selection;
   const origin = walk.origin ?? selection.origin;
-  const pins = [{id: 'end', kind: 'end', label: item.name, point: site.position.point}];
-  if (origin.position?.layer === plane) {
+  const pins = [];
+  if (site.position.layer === plane)
+    pins.push({id: 'end', kind: 'end', label: item.name, point: site.position.point});
+  if (origin.position?.layer === plane)
     pins.push({id: origin.id, kind: 'start', label: origin.name, point: origin.position.point});
-  }
+  if (walk.markers) pins.push(...walk.markers.filter(m => m.layer === plane));
   walk.steps.forEach((s, i) => {
-    if (s.point && (s.crossing || i === active)) pins.push({id: 'step:' + i, kind: s.crossing ? 'level' : 'landmark',
-      label: s.label || s.title, point: s.point});
+    if (!s.point || s.layer !== plane) return;
+    const landing = walk.steps[i - 1]?.recall;
+    if (s.recall) pins.push({id: 'recall:' + i, kind: 'landmark', label: '下层召回拉杆', point: s.recall});
+    if (s.crossing || landing || i === active) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
+      label: (i + 1) + ' · ' + (s.label || s.title), point: s.point});
   });
   map.setPins(pins);
-  map.setLines(walk.lines);
+  const frequency = session.current.view.frequency;
+  const run = frequency && guidance(walk.steps, progress.value('journey', site.siteId), frequency);
+  const lines = (run ? guidedLines(walk, run) : walk.lines).filter(line => line.layer === plane);
+  map.setLines(lines);
   if (restore) return;
-  const here = walk.steps[active]?.point;
+  const here = walk.steps[active]?.layer === plane && walk.steps[active].point;
   if (here) map.focus(here, 6);
-  else map.fit([...pins.map(p => p.point), ...walk.lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
+  else if (pins.length || lines.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
 }
 
 function showGuide(section) {
@@ -155,7 +179,9 @@ function step(index) {
   const {location, view} = session.current;
   if (current.shared) session.remember({sharedStep: index, panel: 'reading'});
   else session.replace({...location, ...current.target, section: index},
-    {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned});
+    {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned, lookup: view.lookup});
+  const layer = lastWalk.steps[index]?.layer ?? current.site.position.layer;
+  if (layer !== plane) return render(session.current);
   sheet.layout('reading');
   showGuide(index);
   drawWalk(current, lastWalk, index);
@@ -317,14 +343,19 @@ async function showEntry({location, view}, task) {
     let reading = detail.shared ? view.sharedStep : session.current.location.section;
     if (view.resume && !detail.shared && !detail.edge) {
       const run = guidance(lastWalk.steps, progress.value('journey', detail.site.siteId), view.frequency);
-      reading = run.next;
-      session.replace({...session.current.location, section: reading}, {frequency: view.frequency, panel: 'reading'});
+      reading = run.last >= 0 ? run.last : run.next;
+      session.replace({...session.current.location, section: reading}, {frequency: view.frequency, panel: 'reading', lookup: view.lookup});
+    }
+    const stepLayer = lastWalk.steps[reading]?.layer;
+    if (stepLayer && stepLayer !== plane) {
+      await setPlane(stepLayer);
+      if (task !== revision) return;
     }
     showGuide(reading);
     const after = map.camera();
     const moved = after.manual && (after.zoom !== before.zoom ||
       after.center.some((x, i) => x !== before.center[i]));
-    drawWalk(detail, lastWalk, reading, moved || (restore && view.camera.manual));
+    drawWalk(detail, lastWalk, reading, before.plane === plane && (moved || restore));
   }
 }
 
@@ -350,6 +381,13 @@ async function render(entry) {
   $('caption').textContent = labels[location.page] ?? (location.itemId ? '领取地点' : view.query ? '查询' : '探索');
   $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
   $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
+  const place = $('readingPlace');
+  const lookup = view.lookup;
+  place.hidden = !(lookup && lookup.depth < session.depth);
+  if (!place.hidden) {
+    place.setAttribute('aria-label', '回到' + lookup.name);
+    place.replaceChildren(ui.node('strong', '‹ 回到' + lookup.name), ui.node('span', lookup.step));
+  }
   sheet.layout(view.panel ?? 'reading');
   try {
     await showEntry(entry, task);
@@ -375,7 +413,8 @@ async function render(entry) {
 }
 
 function search(text, offset = 0, replace = false) {
-  const view = {query: text.trim(), step: offset, panel: 'reading', camera: map.camera()};
+  const view = {query: text.trim(), step: offset, panel: 'reading', camera: map.camera(),
+    lookup: text.trim() ? readingPlace() : undefined};
   return visit({...home, origin: session.current.location.origin}, view, replace);
 }
 
@@ -462,7 +501,7 @@ async function act(action, id, element) {
       if (status === 'saved') progress.rememberTrip(selected, target, view.frequency);
       reportSave(status);
       const here = current?.shared ? session.current.view.sharedStep : session.current.location.section;
-      if (task === revision && section === here && status === 'saved' && section < lastWalk.steps.length - 1)
+      if (task === revision && section === here && status === 'saved')
         step(guidance(lastWalk.steps, id, view.frequency).next);
       return;
     }
@@ -488,14 +527,15 @@ async function act(action, id, element) {
     case 'graces':
       if (current?.shared) return visit({page: 'graces'});
       return visit({page: 'graces', itemId: target.itemId, ...current?.target, origin: target.origin},
-      {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins});
+        {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins,
+          approach: id === 'approach' ? current.origin.name : undefined});
     case 'filter': {
       const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
       return render(session.remember({...flags, step: 0, previewId: undefined, scrollTop: 0}));
     }
     case 'classes': return visit({page: 'classes', origin: target.origin});
     case 'ingredient':
-      return visit({page: 'guide', itemId: element.dataset.ingredient, siteId: id, origin: target.origin});
+      return visit({page: 'guide', itemId: element.dataset.ingredient, siteId: id, origin: target.origin}, {lookup: readingPlace()});
     case 'member': {
       const member = current?.set?.members.find(m => m.id === id);
       if (!member || id === current.item.id) return;
@@ -509,7 +549,7 @@ async function act(action, id, element) {
     case 'walks': return visit({page: 'graces'}, {walkable: true});
     case 'origin': {
       const next = target.page === 'graces' && target.itemId ?
-        {...target, page: 'guide', origin: id, depart: undefined} : {...home, origin: id};
+        {...target, page: 'guide', origin: id, depart: undefined, mode: view.approach ? 'walk' : undefined} : {...home, origin: id};
       return visit(next, next.itemId ? {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins} : {camera: map.camera()}, target.page === 'graces');
     }
     case 'drop-origin': return visit({...target, origin: undefined}, {...view, guided: false, origins: false}, true);
@@ -550,7 +590,7 @@ async function act(action, id, element) {
       await setPlane(id);
       if (task !== revision) return;
       map.setLines([]);
-      if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, section);
+      if (lastWalk && (current?.site?.position.layer === plane || lastWalk.lines.some(line => line.layer === plane))) drawWalk(current, lastWalk, section);
       else if (nearby) drawCandidates(view.previewId);
       else if (continuation) next.plot(map, continuation, plane, false);
       else if (target.page === 'graces') graces.syncMap();
@@ -558,7 +598,8 @@ async function act(action, id, element) {
       else map.setPins(gracePins());
       break;
     }
-    case 'prepare': return visit({page: 'guide', itemId: id, origin: target.origin}, {parentItem: current.item.name});
+    case 'return-guide': return session.returnToGuide();
+    case 'prepare': return visit({page: 'guide', itemId: id, origin: target.origin}, {lookup: readingPlace()});
     case 'item': return visit({page: 'guide', itemId: id, origin: target.origin});
     case 'step': return step(Number(id));
     case 'all': return step();
@@ -684,7 +725,7 @@ async function start() {
   });
   cycles = records({page, progress, request, render, report: reportSave, session});
   sheet = bindPanel(map, session);
-  graces = graceDirectory({page, progress, graces: directory.graces, map, request, session, report: reportSave,
+  graces = graceDirectory({page, progress, graces: directory.graces, counts: directory.counts, map, request, session, report: reportSave,
     async locate(grace) {
       const task = revision;
       await setPlane(grace.position.layer);

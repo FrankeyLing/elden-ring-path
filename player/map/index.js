@@ -1,4 +1,4 @@
-import {drawLines, drawPins, lines, pins, point} from './marks.js';
+import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js';
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const center = b => [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
@@ -157,11 +157,15 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     close.textContent = '收起 · ' + el.ids.length + ' 处地点';
     close.onclick = closeList;
     list.replaceChildren(close);
-    const names = new Map(features.map(pin => [pin.id, pin.label]));
+    const byId = new Map(features.map(pin => [pin.id, pin]));
+    const points = el.ids.map(id => byId.get(id).anchor);
+    const middle = [0, 1].map(axis => points.reduce((n, p) => n + p[axis], 0) / points.length);
+    close.textContent += ' · 按相对方位查看';
     for (const id of el.ids) {
       const row = document.createElement('button');
       row.type = 'button';
-      row.textContent = names.get(id);
+      const {anchor, label} = byId.get(id);
+      row.textContent = bearing(middle, anchor) + ' · ' + label;
       row.onclick = () => { closeList(); refocus = true; choose(id); };
       list.append(row);
     }

@@ -1,8 +1,9 @@
+import {bearing} from '../map/marks.js';
 import {actions, button, node, row, title} from './elements.js';
 export * from './elements.js';
 import {nextButton, todo} from './continuation.js';
 import {sharePanel, sharedNotice} from './share.js';
-import {prepare, receipt, taskPanel} from './methods.js';
+import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
 import {approaches} from './comparison.js';
 
@@ -78,7 +79,10 @@ export function locations(page, result, context) {
     const distance = approach ? (approach.meters + meters) + ' 米' : '当地 ' + meters + ' 米';
     const used = site.mausoleumId && progress.value('mausoleum', recordId);
     const mark = used ? '本周目已使用 · ' + progress.name(used) : recordId && progress.value('claim', recordId) ? '已领取' : '';
-    const subtitle = [mark, hint, prefix, approach && '当地 ' + meters + ' 米', origin.name + '出发',
+    const side = origin.position?.layer === site.position.layer ?
+      bearing(origin.position.point, site.position.point) : '';
+    const from = side && !site.name.includes(side) ? origin.name + '出发，目标在赐福' + side : origin.name + '出发';
+    const subtitle = [mark, hint, prefix, approach && '当地 ' + meters + ' 米', from,
       site.area, method, title].filter(Boolean).join(' · ');
     const line = row(site.name, distance, subtitle, 'preview', site.siteId);
     line.setAttribute('aria-current', String(site.siteId === preview));
@@ -119,9 +123,11 @@ function navigateStep(page, steps, active, run) {
   page.append(actions(...buttons));
 }
 
-function stepList(page, steps) {
-  for (const [i, step] of steps.entries())
+function stepList(page, steps, start = 0, end = steps.length) {
+  for (let i = start; i < end; i++) {
+    const step = steps[i];
     page.append(row((i + 1) + '  ·  ' + step.title, '查看 ›', step.hint, 'step', i));
+  }
 }
 
 export function terrain(page, detail) {
@@ -157,7 +163,7 @@ function confirmAt(page, steps, active, run, view) {
   const graph = profile(steps, active);
   if (graph) {
     graph.view.dataset.anchor = steps[graph.end].anchor;
-    graph.view.open = view.folded !== graph.view.dataset.anchor;
+    graph.view.open = active <= graph.end && view.folded !== graph.view.dataset.anchor;
     page.append(graph.view);
   }
   if (run.frequency) {
@@ -192,8 +198,21 @@ function startGuide(page, steps, run) {
   const keyPoints = node('details', '', 'landmarks');
   keyPoints.open = run.keys.length <= 6;
   keyPoints.append(node('summary', '沿途地标 · ' + run.keys.length + ' 处'));
-  for (const i of run.keys)
-    keyPoints.append(row(steps[i].label || steps[i].title, '第 ' + (i + 1) + ' 步', steps[i].level, 'step', i));
+  let start = 0;
+  for (const i of run.keys) {
+    const {label, title, level} = steps[i];
+    keyPoints.append(row(label || title, '第 ' + (i + 1) + ' 步', [level, title !== label && title].filter(Boolean).join(' · '), 'step', i));
+    if (start < i) {
+      const first = start;
+      const turns = node('details', '', 'turns');
+      turns.append(node('summary', '第 ' + (start + 1) + ' 至 ' + (i + 1) + ' 步的走法'));
+      turns.addEventListener('toggle', () => {
+        if (turns.open && turns.childElementCount === 1) stepList(turns, steps, first, i + 1);
+      });
+      keyPoints.append(turns);
+    }
+    start = i + 1;
+  }
   page.append(keyPoints);
 }
 
@@ -236,7 +255,11 @@ export function guide(page, detail, walk, active, progress, view) {
   }
   if (active != null && steps[active]) {
     navigateStep(page, steps, active, run);
+    if (active === 0) showDeparture(page, departure(grant, steps));
+    consequences(page, grant, progress);
     if (!preview) confirmAt(page, steps, active, run, view);
+    if (!detail.shared && active === run.last)
+      page.append(button('更改出发赐福', 'graces', null, 'link'));
   } else {
     const gaps = steps.filter(step => step.crossing);
     const count = gaps.reduce((n, step) => n + (!opened(step.gate) && step.gate?.keys || 0), 0);
@@ -245,7 +268,9 @@ export function guide(page, detail, walk, active, progress, view) {
     if (compare) approaches(page, walk.plan, {steps, opened, planes, keys});
     page.append(node('p', '从「' + (walk.origin ?? origin).name + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
-    if (!detail.shared) page.append(button('从其他赐福出发', 'graces', null, 'link'));
+    if (!detail.shared) page.append(compare ? button('从其他赐福出发', 'graces', null, 'link') :
+      button('先去这个赐福', 'graces', 'approach', 'link'));
+    showDeparture(page, departure(grant, steps));
     prepare(page, grant, detail.reward);
     if (gaps.length) {
       page.append(node('h2', '出发前确认'));
@@ -258,7 +283,7 @@ export function guide(page, detail, walk, active, progress, view) {
       }
     }
     if (keys && !compare) page.append(keys);
-    if (grant.details.warning) page.append(node('p', grant.details.warning, 'callout warn'));
+    consequences(page, grant, progress);
     if (!preview) startGuide(page, steps, run);
   }
   if (steps.some(s => s.gate?.keys && !opened(s.gate))) page.append(button('查看石剑钥匙的取法', 'prepare', 'item_stonesword_key', 'link'));

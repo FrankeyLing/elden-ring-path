@@ -111,9 +111,79 @@ function calculator(page, task, context) {
   update();
 }
 
+export function departure(grant, steps = []) {
+  // A verified gate already accounts for its key and the player's opening record.
+  // 已核验的机关会按周目记录计算钥匙，通行物品不能重复计入。
+  const gate = steps.some(step => step.gate?.keys && step.routeId === steps.at(-1).routeId);
+  const equipment = (grant.equipment ?? []).filter(need => !gate || need.itemId !== 'item_stonesword_key');
+  const notice = !gate && grant.notice || '';
+  const notes = new Set([grant.condition]);
+  let text = notice;
+  for (const need of equipment) {
+    if (!need.hint) continue;
+    if (need.itemId === 'item_stonesword_key' || need.itemId === 'item_imbued_sword_key') {
+      const cost = '首次解除封印会消耗 ' + need.quantity + ' 把' + need.name + '。';
+      const brief = /(?:初次解封要用两把石剑钥匙|门上有封印时要用一把魔石剑钥匙|如果封印仍在，请先使用魔石剑钥匙)。/u;
+      if (brief.test(text)) text = text.replace(brief, cost);
+      else notes.add(cost + '封印已解开就可以直接通过。');
+    }
+    const extra = need.hint.split(/(?<=。)/u).filter(sentence => {
+      if (notice.includes(sentence)) return false;
+      if (need.itemId !== 'item_spectral_steed_whistle') return true;
+      if (sentence.includes('八次二段跳') && notice.includes('八次二段跳')) return false;
+      if (sentence.includes('结束多人联机') && notice.includes('结束多人联机')) return false;
+      return !/骑|灵马|哨笛/u.test(notice) ||
+        !['请先确认能召唤灵马。', '途中要骑灵马二段跳越过岩台。'].includes(sentence);
+    });
+    if (extra.length) notes.add(extra.join(''));
+  }
+  const keys = equipment.filter(need => !need.hint);
+  if (keys.length) notes.add(keys.map(need => need.name).join('、') + '只需持有，开门时不会消耗。');
+  return {equipment, notes: [text, ...notes].filter(Boolean)};
+}
+
+export function showDeparture(page, {notes, equipment}) {
+  if (!notes.length && !equipment.length) return;
+  const block = node('section', '', 'departure callout');
+  block.append(node('strong', '出发前'));
+  for (const line of notes) block.append(node('p', line));
+  for (const need of equipment) block.append(button('查看' + quantity(need) + '的取法', 'prepare', need.itemId, 'link'));
+  page.append(block);
+}
+
+// One ordered set keeps quoted consequences visible once, even when they are also the action.
+// 用同一份有序原文排除重复，操作本身包含任务后果时也只提示一次。
+export function questText(grant, reward) {
+  const warning = grant.details.warning ?? '';
+  const seen = new Set(warning.split('\n'));
+  const take = text => {
+    if (!text || seen.has(text)) return '';
+    seen.add(text);
+    return text;
+  };
+  return {
+    warning,
+    requirements: [...grant.requirements, ...grant.details.flags].map(take).filter(Boolean),
+    action: take(reward?.action || grant.action),
+    finish: take(reward?.finish || grant.finish),
+  };
+}
+
+export function consequences(page, grant, progress) {
+  const {warning, conversion, related} = grant.details;
+  if (!warning) return;
+  page.append(node('p', warning, 'callout warn consequence'));
+  const links = conversion ? [conversion.inputItemId] : related;
+  if (!links?.length) return;
+  const more = node('details', '', 'branches');
+  more.append(node('summary', conversion ? '查看反向转换' : '其他结局与相关奖励'));
+  for (const id of links) more.append(button(progress.name(id) + ' · 查取法', 'item', id, 'link'));
+  page.append(more);
+}
+
 export function prepare(page, grant, reward) {
   const details = grant.details;
-  for (const text of new Set([...grant.requirements, ...details.flags])) page.append(node('p', text));
+  for (const text of questText(grant, reward).requirements) page.append(node('p', text));
   const needs = reward?.needs ?? details.needs;
   const link = need => button('查看' + quantity(need) + '的取法', 'item', need.itemId, 'link');
   const alternatives = [];
@@ -129,7 +199,9 @@ export function prepare(page, grant, reward) {
 
 export function receipt(page, item, grant, reward, id, progress) {
   const {mode, repeat, rewards} = grant.details;
-  page.append(node('p', reward?.action || grant.action), node('p', reward?.finish || grant.finish, 'secondary'));
+  const {action, finish} = questText(grant, reward);
+  if (action) page.append(node('p', action));
+  if (finish) page.append(node('p', finish, 'secondary'));
   if (reward?.rate) page.append(node('p', '基础掉落率 ' + reward.rate + (reward.discovery ? '，会随观察力变化。' : '。')));
   if (repeat) page.append(node('p', repeat, 'secondary'));
   const extra = rewards.filter(r => r.itemId !== item.id && grant.items.includes(r.itemId));
@@ -161,6 +233,6 @@ export function taskPanel(page, item, task, context) {
   prepare(page, task, reward);
   if (task.method === '初始装备') page.append(button('比较开局装备', 'classes', null, 'link'));
   if (task.method === '制作') calculator(page, task, context);
-  if (task.details.warning) page.append(node('p', task.details.warning, 'callout warn'));
+  consequences(page, task, context.progress);
   receipt(page, item, task, reward, task.recordId, context.progress);
 }

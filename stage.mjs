@@ -36,6 +36,7 @@ assert.match(programVersion, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
 assert.equal(page.split('@program@').length, 2, 'Missing or duplicated program binding');
 await writeFile(join(dest, 'index.html'), page.replace('@program@', programVersion));
 await copy(source, 'LICENSE');
+for (const alias of ['workbench.html', 'research.html']) await copy(source, 'player/retired.html', alias);
 for (const folder of ['player', 'dist']) {
   const base = folder === 'player' ? source : runtime;
   for (const path of await readdir(join(base, folder), {recursive: true})) {

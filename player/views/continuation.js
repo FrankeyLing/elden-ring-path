@@ -1,6 +1,6 @@
 import {actions, button, node, row, title} from './elements.js';
 import {mapProjection} from './geometry.js';
-import {prepare, receipt} from './methods.js';
+import {consequences, departure, showDeparture, prepare, receipt} from './methods.js';
 
 export function todo(page, item, progress) {
   const saved = progress.value('todo', item.id) === true;
@@ -79,7 +79,7 @@ export function suggestions(page, current, fromGrace, result, preview) {
     page.append(node('p', caption, 'callout warn'));
   }
   if (fallback.length) {
-    page.append(node('h2', '从赐福出发的待办'));
+    page.append(node('h2', fallback[0].local ? '从原赐福重新出发' : '从赐福出发的待办'));
     for (const option of fallback) page.append(row(option.name, option.meters + ' 米',
       '从「' + option.origin.name + '」重新出发', 'fallback', keyOf(option)));
   }
@@ -105,8 +105,9 @@ export function follow(page, current, entry, fromGrace, progress) {
   const {item, grant, reward} = current;
   page.replaceChildren(...title(item.name, '接续路线 · 约 ' + Math.round(entry.meters) + ' 米', entry.place),
     node('p', description(entry, fromGrace), 'callout'));
+  showDeparture(page, departure(grant));
   prepare(page, grant, reward);
-  if (grant.details.warning) page.append(node('p', grant.details.warning, 'callout warn'));
+  consequences(page, grant, progress);
   let turn = false;
   for (const part of entry.parts) {
     if (part.reverse && !turn) {

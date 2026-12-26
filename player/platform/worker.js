@@ -1,4 +1,5 @@
 import {anchorValue} from '../views/landmarks.js';
+import {displayPart} from '../views/geometry.js';
 import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, journeyCatalog, loadPath, planPickup} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
@@ -74,6 +75,11 @@ async function detail({itemId, offset, selection, ...requested}, signal) {
   const {source, target, site} = result.value;
   const {sites, ...grant} = source;
   grant.items = catalog.itemsAt(site.siteId);
+  const route = site.access.routeId;
+  grant.condition = guide.siteRequirements?.[site.siteId];
+  grant.equipment = (guide.equipment?.[route] ?? []).map(need =>
+    ({...need, name: catalog.named(need.itemId).name}));
+  grant.notice = guide.notices?.[route];
   const reward = source.details?.rewards.find(r => r.itemId === itemId);
   return {state: 'resolved', item, grant, reward, target, site, set, recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
     featured: book.bySite.get(site.siteId)};
@@ -83,7 +89,13 @@ async function historical({key, node, member, proof}, signal) {
   if (node) {
     const candidates = Object.keys(guide.guides).filter(k => guide.guides[k].node === node ||
       k === 'exile' && guide.denied === node);
-    if (candidates.length !== 1) return null;
+    if (candidates.length !== 1) {
+      if (proof || member) return null;
+      const items = new Set(candidates.map(id => book.entries[id]?.itemId));
+      const itemId = candidates.length ? items.size === 1 && items.values().next().value : node;
+      const item = itemId && catalog.named(itemId);
+      return item && item.kind !== 'grace' && catalog.choicePage(itemId, {}, 0, 1).total > 1 ? {itemId} : null;
+    }
     key = candidates[0];
   }
   if (!Object.hasOwn(book.entries, key)) return null;
@@ -158,7 +170,7 @@ async function project(path, signal) {
       links = proof.links;
     }
     return {section, origin: catalog.grace(from.nodeId), arrival: catalog.grace(to.nodeId),
-      trace: trace && {id: trace.id, parts: trace.parts.map(({points}) => ({points})),
+      trace: trace && {id: trace.id, parts: trace.parts.map(part => displayPart(part, guide.assets)),
         guide: trace.guide, receipt: trace.receipt, links}};
   }));
 }
