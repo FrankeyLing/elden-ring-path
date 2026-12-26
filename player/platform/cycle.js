@@ -1,5 +1,5 @@
 import {validAnchor} from '../views/landmarks.js';
-import {gateIds} from '../../core/dist/journey/index.js';
+import * as journey from '../../core/dist/journey/index.js';
 import * as progress from '../../core/dist/progress/index.js';
 import {library} from './library.js';
 
@@ -47,7 +47,9 @@ async function identity() {
 
 export async function cycle({items, names, graces, claims, sites, mausoleums}, dataVersion, verify, legacy) {
   const labels = new Map(names);
-  const keys = {journey: new Set(sites), mechanism: new Set(gateIds()), claim: new Set(claims), grace: new Set(graces.map(grace => grace.id)), todo: new Set(items)};
+  for (const {id, name, area} of graces) labels.set(id, area ? name + ' · ' + area : name);
+  for (const [id, name] of journey.gateLabels?.() ?? []) labels.set(id, name);
+  const keys = {journey: new Set(sites), mechanism: new Set(journey.gateIds()), claim: new Set(claims), grace: new Set(graces.map(grace => grace.id)), todo: new Set(items)};
   const opportunities = new Map(mausoleums.map(({id, items}) => [id, new Set(items)]));
   const accepts = mark => {
     if (mark.kind === 'mausoleum') {

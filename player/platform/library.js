@@ -136,17 +136,17 @@ export async function library({ids, activeKey, accepts, dataVersion, beforeWrite
       if (!fresh.saved) throw new Error('Cannot load cycle');
       const current = target.state.saved;
       if (pending.plan) return await finishLegacy(pending, current);
+      const other = key(incoming) !== key(store.state.view);
       const summary = progress.previewImport(current, incoming);
       pending.preview = summary;
       if (summary.conflicts && (!choice || preview?.expectedRevision !== current.revision))
-        return {status: 'choice', summary};
+        return {status: 'choice', summary, other, name: label(incoming)};
       const transaction = progress.mergeProgress(current, incoming, {
         operationId: crypto.randomUUID(), expectedRevision: current.revision, choice,
       });
       const result = await target.save(transaction, {resolvePending: true});
       if (['stale', 'occupied'].includes(result.status)) return {status: 'retry'};
       if (result.status === 'unsaved') return {status: 'unsaved'};
-      const other = key(incoming) !== key(store.state.view);
       target.close();
       if (!other) await store.refresh();
       pending = undefined;

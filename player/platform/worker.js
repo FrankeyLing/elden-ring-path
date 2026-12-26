@@ -230,7 +230,8 @@ async function query(action, data, signal) {
       return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
-    case 'ledger': return directory.ledger(data);
+    case 'ledger': return directory.ledger(data,
+      data.some(row => row.kind === 'journey') ? await networkForEdition(signal) : undefined);
     case 'connections': return connections(data, signal);
     case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);

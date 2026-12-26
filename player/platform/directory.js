@@ -1,4 +1,5 @@
 import {recordId} from '../../core/dist/catalog/index.js';
+import {anchorValue} from '../views/landmarks.js';
 
 // All views point back to the same binding. Keep only references when building reverse lookups.
 // 地图、领取记录和目录都指向同一个领取点。反向索引只保留引用。
@@ -34,23 +35,45 @@ export function directoryFor(catalog, sources) {
     })).sort((a, b) => a.sites[0].meters - b.sites[0].meters || a.id.localeCompare(b.id));
   }
 
-  function ledger(rows) {
+  function journeyLabel(value, site, network) {
+    const mark = anchorValue(value);
+    const [routeId, part, point] = JSON.parse(mark);
+    const leg = network.byId(routeId);
+    const from = catalog.grace(leg?.from ?? site.access.origin);
+    const to = leg && catalog.grace(leg.to);
+    const route = from?.name && to?.name ? from.name + ' 至 ' + to.name :
+      from?.name ? '从' + from.name + '出发' : '当地路线';
+    return route + ' · 第 ' + (part + 1) + ' 段第 ' + (point + 1) + ' 个路点' +
+      (value === mark ? '（已到达）' : '（上次查看）');
+  }
+
+  function ledger(rows, network) {
     const active = new Map(rows.filter(r => r.kind === 'claim' || r.kind === 'mausoleum').map(r => [r.id, r.value]));
     const groups = [];
     const seen = new Set();
+    for (const {kind, id, before, after} of rows) {
+      if (kind !== 'journey') continue;
+      const item = catalog.itemsAt(id)[0];
+      const {site} = catalog.getBySite(item, id);
+      const marks = new Map();
+      for (const value of [before, after]) {
+        if (value) marks.set(value, journeyLabel(value, site, network));
+      }
+      groups.push({recordId: id, name: site.name, marks});
+    }
     for (const [id, {source, id: itemId}] of tasks) {
-      if (active.has(id)) groups.push({name: source.title, itemId, method: source.method});
+      if (active.has(id)) groups.push({recordId: id, name: source.title, itemId, method: source.method});
     }
     if (active.size) {
       for (const siteId of sites.keys()) {
         for (const itemId of catalog.itemsAt(siteId)) {
           const {source, site, target, recordId} = catalog.getBySite(itemId, siteId);
           if (!active.has(recordId) || seen.has(recordId)) continue;
-          if (site.mausoleumId && itemId !== active.get(recordId)) continue;
+          if (site.mausoleumId && active.get(recordId) && itemId !== active.get(recordId)) continue;
           seen.add(recordId);
           const name = catalog.named(itemId).name;
           const size = source.details.mode === 'group' ? catalog.itemsAt(siteId).length : 1;
-          groups.push({target, name: size > 1 ? name + '等 ' + size + ' 件' : name,
+          groups.push({recordId, target, name: size > 1 ? name + '等 ' + size + ' 件' : name,
             method: source.method, place: site.name, used: !!site.mausoleumId});
         }
       }

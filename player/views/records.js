@@ -1,12 +1,17 @@
 import {actions, button, node, title} from './panel.js';
 import {rewards} from './directory.js';
 import {checklist} from './continuation.js';
+import {importDetails, undoDetails} from './changes.js';
 import {previewUndo} from '../../core/dist/progress/index.js';
 
 function summary({groups, conflicts}) {
   const {graces, mechanisms, claims, journeys} = groups;
   return node('p', '赐福 ' + graces + ' · 机关 ' + mechanisms + ' · 领取 ' + claims +
     ' · 行程和待办 ' + journeys + (conflicts ? '，其中 ' + conflicts + ' 项有冲突。' : '。'));
+}
+
+function resolution(choice) {
+  return node('p', choice === 'local' ? '全部冲突均已保留本机记录。' : '全部冲突均已采用导入文件。');
 }
 
 export function records({page, progress, request, render, report, session}) {
@@ -31,13 +36,18 @@ export function records({page, progress, request, render, report, session}) {
       if (review.profile && (review.profile.characterId !== current.characterId || review.profile.cycleId !== current.cycleId))
         box.append(button('打开接续周目', 'legacy-open', null, 'primary'));
     } else if (review.status === 'choice') {
-      box.append(node('h2', '两台设备改过相同的记录'), summary(review.summary),
+      box.append(node('h2', '两台设备改过相同的记录'),
+        node('p', '即将合并到「' + review.name + '」。'), summary(review.summary),
+        importDetails(review.summary, progress, request),
         node('p', '请为全部冲突选一次。其他新增记录会自动合并。'),
         actions(button('保留本机', 'merge', 'local'), button('采用导入文件', 'merge', 'incoming', 'primary')));
     } else if (review.status === 'saved' || review.status === 'unchanged') {
       const message = review.status === 'unchanged' ? '没有新记录' : review.other ?
         '已单独保存为「' + review.name + '」' : '已合并到当前周目';
       box.append(node('h2', message), summary(review.summary));
+      if (review.summary.conflicts) box.append(resolution(review.choice));
+      if (review.summary.differences.length) box.append(importDetails(review.summary, progress, request));
+      if (review.other) box.append(node('p', '在下方切换到「' + review.name + '」即可核对该周目的进度和撤销记录。'));
     } else {
       box.append(node('p', review.message || '这次导入没有写入。可以重试并重新核对差异。', 'callout warn'));
       if (shelf.importing) box.append(button('重试导入', 'merge'));
@@ -65,14 +75,22 @@ export function records({page, progress, request, render, report, session}) {
     const undo = previewUndo(snapshot, 'import');
     page.replaceChildren(...title('本周目', shelf.label(snapshot), '已领取 ' + total + ' 组奖励'),
       toolbar, picker, showReview());
-    if (undo.receipt && undo.restore.length) {
-      page.append(button('撤销上次导入', 'undo-import', null, 'link'));
-      if (undo.protectedEdits.length)
-        page.append(node('p', '撤销时会保留之后又改过的 ' + undo.protectedEdits.length + ' 项。'));
-    }
     if (shelf.importing) return;
-    const summary = node('section');
-    page.append(button('查看已点亮的赐福 · ' + progress.marked('grace').length, 'graces', null, 'link'), summary);
+    if (undo.receipt) {
+      if (review?.status !== 'saved' || review.other || review.legacy) {
+        page.append(node('h2', '上次导入 · ' + shelf.label(snapshot)), summary(undo));
+        if (undo.receipt.choice) page.append(resolution(undo.receipt.choice));
+      }
+      if (undo.restore.length || undo.protectedEdits.length) page.append(undoDetails(undo, progress, request));
+      else page.append(node('p', '上次只合并了操作历史，进度没有变化。'));
+      if (undo.restore.length) page.append(button('撤销上次导入', 'undo-import', null, 'link'));
+      if (undo.protectedEdits.length)
+        page.append(node('p', undo.restore.length ?
+          '撤销时会保留之后又改过的 ' + undo.protectedEdits.length + ' 项。' :
+          '上次导入的记录都已重新修改，本次没有可撤销的项目。'));
+    }
+    const ledger = node('section');
+    page.append(button('查看已点亮的赐福 · ' + progress.marked('grace').length, 'graces', null, 'link'), ledger);
     const markers = progress.marked('mechanism');
     if (markers.length) page.append(node('p', '本周目已确认 ' + markers.length + ' 处机关通行。'));
     checklist(page, progress);
@@ -92,8 +110,8 @@ export function records({page, progress, request, render, report, session}) {
       const copies = progress.usedPlaces().map(id => ({kind: 'mausoleum', id, value: progress.value('mausoleum', id)}));
       if (claims.length || copies.length) {
         const groups = await request('ledger', [...claims, ...copies]);
-        if (token !== serial || !summary.isConnected) return;
-        rewards(summary, groups);
+        if (token !== serial || !ledger.isConnected) return;
+        rewards(ledger, groups);
       }
       if (token !== serial || !list.isConnected) return;
       profiles = rows;
@@ -120,7 +138,7 @@ export function records({page, progress, request, render, report, session}) {
         session.invalidate();
       } else if (action === 'legacy') review = await shelf.prepare();
       else if (action === 'file') review = await shelf.prepare(id);
-      else if (action === 'merge') review = await shelf.apply(id);
+      else if (action === 'merge') review = {...await shelf.apply(id), choice: id};
       else if (action === 'cancel-import') {
         shelf.cancel();
         review = null;
