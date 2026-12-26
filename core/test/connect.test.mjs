@@ -59,6 +59,32 @@ test('map frame offsets only reconcile elevations and never grant reverse travel
   await assert.rejects(sample({stairs: {offsetY: '0'}}), /level/);
 });
 
+test('rejoin an earlier marker and follow the verified approach only up to the ledge', async () => {
+  const trace = {id: 'loop', parts: [
+    {points: [[0, 0, 0], [0, 0, 3]]}, {points: [[0, 0, 3], [0, 4, 0]]},
+    {points: [[0, 0, 0], [1, 0, 0]]},
+  ]};
+  const proof = {routeId: 'loop', canDepart: true, parts: ['junction', 'lever', 'junction'].map(key =>
+    ({floor: 'cave', anchors: [key, null], reverse: true})), links: [
+    {kind: 'switch_door', meters: 0, rise: 0, forward: true, reverse: false},
+    {kind: 'native_transfer', meters: 0, rise: -4, forward: true, reverse: false},
+  ]};
+  const track = await readTrack({route: async () => trace, connection: async () => proof}, 'loop', 'cave');
+  const loop = () => connectFrom(track).detour(() => true);
+  const route = loop();
+  assert.equal(route.backtrack, 1);
+  assert.equal(route.meters, 9);
+  assert.equal(route.end.part, 1);
+  assert.equal(route.to.part, 0);
+  assert.equal(connectFrom(track).detour(() => false), undefined);
+  assert.equal(connectFrom(track, true).detour(() => true), undefined);
+  proof.links[0].forward = false;
+  assert.equal(loop(), undefined);
+  proof.links[0].forward = true;
+  proof.parts[2].reverse = false;
+  assert.equal(loop(), undefined);
+});
+
 test('a reachable todo takes precedence and equal walks use stable location keys', () => {
   const rows = [{todo: false, meters: 12, siteId: 'b'}, {todo: true, meters: 211, siteId: 'c'},
     {todo: false, meters: 12, siteId: 'a'}];

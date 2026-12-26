@@ -205,7 +205,32 @@ async function stages() {
   }
 }
 
+async function ledgeReturns() {
+  const query = createConnections(edition, catalog, pickups);
+  for (const [siteId, meters] of [
+    ['site-45754919228ac18d3abc', 234.353], ['site-d1ad3b1e65f933a04255', 235.389],
+    ['site-48204c14ffbe5840aa7a', 232.194], ['site-e1c5d8af56db7ffde2c9', 232.650],
+  ]) {
+    const {obstruction} = await query({siteId, budget: 1});
+    const {detour} = obstruction;
+    assert(Math.abs(detour.meters - meters) < .001);
+    assert.deepEqual([detour.first, detour.last], [9, 19]);
+    assert.deepEqual(detour.parts.map(p => [p.part, p.reverse]), [[5, true], [2, false], [3, false], [4, false]]);
+    assert.deepEqual(detour.parts[0].points.at(-1), detour.parts[1].points[0]);
+    assert.deepEqual(detour.steps.filter(cue => cue.drop).map(cue => cue.drop.id), ['drop:10']);
+    assert.equal(detour.steps[1].drop.label, '第 10 步，向下约 4.3 米');
+    assert.match(detour.steps[1].title, /单向门/);
+    assert.match(detour.steps.at(-1).title, /二层拉杆/);
+    assert.equal(detour.steps.length, 11);
+    assert.equal((await query({siteId, budget: 1, fromGrace: true})).obstruction, undefined);
+  }
+  const {obstruction} = await query({siteId: 'site-0249d004025ba588144a', budget: 1});
+  assert.equal(obstruction.label, '单向落点');
+  assert.equal(obstruction.detour, undefined);
+}
+
 await inventory();
+await ledgeReturns();
 await stages();
 await village();
 await constraints();

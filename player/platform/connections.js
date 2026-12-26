@@ -77,9 +77,9 @@ function cues(trace, segment) {
   return result;
 }
 
-function segments(track, stop, reverse, includeCues, opened = []) {
+function segments(track, stop, reverse, includeCues, opened = [], until = track.trace.parts.length) {
   const result = [];
-  for (let i = stop.part; i < track.trace.parts.length; i++) {
+  for (let i = stop.part; i < until; i++) {
     const first = i === stop.part ? stop.point : 0;
     const points = track.trace.parts[i].points.slice(first);
     const last = first + points.length - 1;
@@ -161,14 +161,55 @@ function fallback(catalog, session) {
   return places.sort((a, b) => a.meters - b.meters);
 }
 
+function oneWayDrop(link) {
+  return link?.kind === 'native_transfer' && !link.reverse && link.rise < 0;
+}
+
+// Stop before the instruction to jump. Replaying it would send the player down again.
+// 回到上沿时截去跳落指引，避免把玩家再次带到下层。
+function returnToLedge(session, project) {
+  const {start, match, mechanisms} = session;
+  const steps = start.trace.guide?.steps;
+  if (!steps) return;
+  const nextMarker = stop => steps.findIndex(([part, point]) => part === stop.part && point >= stop.point);
+  const path = match.detour(stop => nextMarker(stop) >= 0);
+  if (!path) return;
+  const first = nextMarker(path.to), last = nextMarker(path.end);
+  if (last <= first || steps[last][1] !== path.end.point || steps[last][7] !== '衔接') return;
+  const gaps = start.trace.receipt?.gaps ?? [];
+  const gates = gaps.slice(path.to.part, path.end.part).map(gateFor);
+  if (gates.some(gate => gate?.keys && !mechanisms.has(gate.id))) return;
+  const parts = [...segments(start, path.from, true, false),
+    ...segments(start, path.to, false, false, [], path.end.part + 1)];
+  if (parts.some(part => part.floor !== parts[0].floor)) return;
+  if (!parts.some(part => part.points.length > 1)) return;
+  const cues = steps.slice(first, last).map((step, index) => {
+    const [part, point, , title, hint, next, lost, marker] = step;
+    const link = start.evidence.links[part];
+    const cue = {title, hint, next, lost};
+    if (marker === '衔接' && oneWayDrop(link)) {
+      const number = first + index + 1;
+      cue.drop = {id: 'drop:' + number, kind: 'danger', primary: true,
+        label: '第 ' + number + ' 步，向下约 ' + Math.abs(link.rise).toFixed(1) + ' 米',
+        point: project(start.trace.parts[part].points[point])};
+    }
+    return cue;
+  });
+  return {first: first + 1, last, meters: path.meters, backtrack: path.backtrack,
+    entrance: project(path.from.position), ledge: project(path.end.position), parts,
+    steps: cues};
+}
+
 function obstruction(session) {
   const block = session.match?.obstruction;
   if (!block || session.fromGrace) return;
   const {origin, start, source} = session;
   const anchor = projectionAnchor(start.trace, {origin, site: source.site});
-  const point = anchor && mapProjection(origin.position, anchor)(block.stop.position);
-  const drop = block.link?.kind === 'native_transfer' && block.link.rise < 0;
-  return {layer: source.site.position.layer, point, label: drop ? '单向落点' : '折返受阻',
+  const project = anchor && mapProjection(origin.position, anchor);
+  const point = project && project(block.stop.position);
+  const drop = oneWayDrop(block.link);
+  const detour = drop && project ? returnToLedge(session, project) : undefined;
+  return {layer: source.site.position.layer, point, detour: detour && {...detour, anchor}, label: drop ? '单向落点' : '折返受阻',
     reason: drop ? '这里落差约 ' + Math.abs(block.link.rise).toFixed(1) + ' 米，不能原路跳回。' :
       '这段路没有核实过的返程。'};
 }

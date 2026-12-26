@@ -36,6 +36,16 @@ const map = createMap($('map'), {
       map.highlight(null);
       return;
     }
+    if (id === 'detour' && nearby?.obstruction?.detour) return selectDetour(true);
+    if (id.startsWith('drop:')) {
+      const cue = page.querySelector('details#' + CSS.escape(id));
+      if (cue) {
+        cue.open = true;
+        cue.querySelector('summary').focus();
+        cue.scrollIntoView({block: 'nearest'});
+      }
+      return;
+    }
     if (id.startsWith('next:')) return junction(id.slice(5));
     if (id.startsWith('recall:')) return step(Number(id.slice(7)));
     if (id.startsWith('step:')) return step(Number(id.slice(5)));
@@ -223,15 +233,26 @@ function drawCandidates(key, keepCamera = false) {
   const match = nearby.rows.find(entry => next.keyOf(entry) === key);
   next.suggestions(page, current, session.current.view.fromGrace, nearby, key);
   if (match) return next.plot(map, match, plane, keepCamera);
+  const block = nearby.obstruction;
+  if (key === 'detour' && block?.detour && block.layer === plane) return next.plotDetour(map, nearby, keepCamera);
   map.setLines([]);
   const pins = nearby.rows.filter(entry => entry.site.position.layer === plane).map(entry => ({
     id: 'next:' + next.keyOf(entry), label: entry.name + ' · ' + entry.place, kind: 'item', point: entry.site.position.point,
   }));
-  const block = nearby.obstruction;
-  if (block?.point && block.layer === plane)
+  if (block?.point && block.layer === plane) {
     pins.unshift({id: 'obstruction', label: block.label, kind: 'danger', point: block.point, primary: true});
+    if (block.detour) pins.unshift({id: 'detour', label: '绕行入口', kind: 'fork', point: block.detour.entrance, primary: true});
+  }
   map.setPins(pins);
   if (pins.length && !keepCamera) map.fit(pins.map(p => p.point), {maxZoom: 4});
+}
+
+function selectDetour(expanded) {
+  if (!nearby?.obstruction?.detour) return;
+  const previewId = expanded ? 'detour' : undefined;
+  session.remember({previewId, camera: undefined});
+  drawCandidates(previewId);
+  page.querySelector('[data-action="detour"]')?.focus();
 }
 
 function junction(key) {
@@ -518,6 +539,7 @@ async function act(action, id, element) {
       } finally { element.disabled = false; }
       return;
     }
+    case 'detour': return selectDetour(view.previewId !== 'detour');
     case 'junction': return junction(id);
     case 'follow': {
       const entry = nearby?.rows.find(e => next.keyOf(e) === id);

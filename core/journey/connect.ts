@@ -60,6 +60,7 @@ export async function readTrack(edition: Pick<OpenEdition, 'route' | 'connection
 export function connectFrom(start: Track, fromGrace = false) {
   const junctions = new Map<string, Stop>();
   const {evidence, stops} = start;
+  let rim = -1;
   let obstruction: {stop: Stop; link?: Link} | undefined;
   if (fromGrace || evidence.canDepart) {
     for (let i = fromGrace ? 0 : stops.length - 1; i >= 0; i--) {
@@ -70,20 +71,21 @@ export function connectFrom(start: Track, fromGrace = false) {
       // Keep the reachable side of the first blocked crossing for the map.
       // 地图标出折返时最先受阻的位置，标记落在玩家能走到的这一侧。
       if (link ? !link.reverse : !evidence.parts[p.part]!.reverse) {
+        if (link?.kind === 'native_transfer' && link.rise < 0) rim = i - 1;
         obstruction = link ? {stop: p, link} : {stop: p};
         break;
       }
     }
   }
-  function match(next: Track) {
+  function matchUntil(next: Track, last: number, accept?: (stop: Stop) => boolean) {
     let best;
     let distanceViaStart: number | undefined;
-    for (let i = next.stops.length - 1; i >= 0; i--) {
+    for (let i = last; i >= 0; i--) {
       const q = next.stops[i]!;
       const p = q.key ? junctions.get(q.key) : undefined;
-      if (p && distance(p.position, q.position) < .001) {
+      if (p && distance(p.position, q.position) < .001 && (!accept || accept(q))) {
         const backtrack = fromGrace ? 0 : start.length - p.distance;
-        const meters = backtrack + next.length - q.distance;
+        const meters = backtrack + next.stops[last]!.distance - q.distance;
         if (!best || meters < best.meters) best = {meters, backtrack, from: p, to: q};
         if (p === stops[0] && q === next.stops[0]) distanceViaStart = meters;
       }
@@ -93,7 +95,18 @@ export function connectFrom(start: Track, fromGrace = false) {
     const saved = distanceViaStart === undefined ? undefined : Math.max(0, distanceViaStart - best.meters);
     return {...best, saved};
   }
-  return Object.assign(match, {obstruction});
+  function match(next: Track) {
+    return matchUntil(next, next.stops.length - 1);
+  }
+
+  // Rejoin the outward walk before the ledge. The drop itself never enters the return path.
+  // 从可退回的位置接上先前的去程，走到上沿就停止。绕行路线不会逆穿落差。
+  function detour(accept: (stop: Index) => boolean) {
+    if (rim < 0) return;
+    const join = matchUntil(start, rim, accept);
+    return join && {...join, end: stops[rim]!};
+  }
+  return Object.assign(match, {obstruction, detour});
 }
 
 export function rankConnections<T extends {todo: boolean; meters: number; siteId: string}>(values: readonly T[]): T[] {

@@ -7,9 +7,16 @@ export type Item = Named & Readonly<{
   sequence?: readonly Readonly<{source: string; action: string}>[];
 }>;
 type GraceNote = Readonly<{
+  kind: 'mapped';
+  layer: Layer;
+  landmark: string;
+  seeAlso?: never;
+  seeAlsoArea?: never;
+} | {
   layer: Layer | null;
   kind: 'catalog' | 'declared' | 'postBattle';
   seeAlso?: string;
+  seeAlsoArea?: string;
   landmark?: string;
 }>;
 export type Grace = Named & Readonly<{area: string; position: Spot | null; note?: GraceNote}>;
@@ -196,13 +203,24 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
       && (grace.position === null || spot(grace.position)), grace.id);
     const {note} = grace;
     if (note === undefined) continue;
-    valid(note && !grace.position && ['catalog', 'declared', 'postBattle'].includes(note.kind) &&
+    if (grace.position) {
+      valid(note?.kind === 'mapped' && note.layer === grace.position.layer &&
+        text(note.landmark) && note.seeAlso === undefined && note.seeAlsoArea === undefined, grace.id + '.note');
+      continue;
+    }
+    valid(note && ['catalog', 'declared', 'postBattle'].includes(note.kind) &&
       (note.layer === null || layers.includes(note.layer)) &&
       (note.landmark === undefined || (text(note.landmark) && note.layer !== null)), grace.id + '.note');
+    // A former regional entry may refer to a named subarea only when the receipt identifies it.
+    // 旧目录按大区登记的赐福，只有在说明表明确给出分区时才能跨区引用。
+    if (note.seeAlsoArea !== undefined) {
+      valid(note.kind === 'catalog' && text(note.seeAlso) && text(note.seeAlsoArea) &&
+        note.seeAlsoArea !== grace.area, grace.id + '.seeAlsoArea');
+    }
     if (note.seeAlso !== undefined) {
       const other = references.get(note.seeAlso);
       valid(!note.landmark && other?.position && other.position.layer === note.layer &&
-        other.name === grace.name && other.area === grace.area, grace.id + '.seeAlso');
+        other.name === grace.name && other.area === (note.seeAlsoArea ?? grace.area), grace.id + '.seeAlso');
     }
   }
   valid(Array.isArray(data.sources), 'sources');

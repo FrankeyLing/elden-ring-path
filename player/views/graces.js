@@ -36,7 +36,7 @@ export function graceDescriptions(graces, counts) {
   // 附近地标只描述已定位的赐福。同名记录可以引用这段说明，坐标仍各自独立。
   const landmarks = new Map();
   for (const g of graces) {
-    if (g.position && repeated.has(g.name)) landmarks.set(g.id, nearby(g, graces));
+    if (g.position && repeated.has(g.name)) landmarks.set(g.id, g.note?.landmark ?? nearby(g, graces));
   }
   for (const rows of groups.values()) {
     rows.sort((a, b) => (a.position?.point[1] - b.position?.point[1]) ||
@@ -47,8 +47,9 @@ export function graceDescriptions(graces, counts) {
       const details = [g.area, planes[layer], order];
       if (!g.position) {
         const other = landmarks.get(g.note?.seeAlso);
+        const area = g.note?.seeAlsoArea;
         details.push(origins[g.note?.kind], g.note?.landmark, '位置待核对',
-          other && '可定位的同名赐福在' + other, '仅供登记');
+          other && '可定位的同名赐福在' + (area ? area + '（' + other + '）' : other), '仅供登记');
       } else if (repeated.has(g.name)) {
         details.push(landmarks.get(g.id),
           counts[g.id] ? '可从这里出发 · ' + counts[g.id] + ' 组来源' : '可定位 · 暂无当地取法');

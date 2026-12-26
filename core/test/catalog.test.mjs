@@ -36,6 +36,33 @@ test('a label may point to a namesake but never supplies a navigable position', 
   assert.throws(() => open(doc), /seeAlso/);
 });
 
+test('an old region can name the precise subarea of a checked namesake', () => {
+  const doc = structuredClone(data);
+  doc.graces[0].area = '桂奥尔龙墓';
+  const note = {kind: 'catalog', layer: 'M00', seeAlso: 'church', seeAlsoArea: '桂奥尔龙墓'};
+  doc.graces[1].note = note;
+  assert.equal(open(doc).grace('other').area, '盖利德');
+  for (const patch of [{kind: 'declared'}, {layer: 'M01'}, {seeAlso: undefined},
+    {seeAlsoArea: '盖利德'}, {seeAlsoArea: '宁姆格福'}, {seeAlsoArea: ''}]) {
+    doc.graces[1].note = {...note, ...patch};
+    assert.throws(() => open(doc), /seeAlso/);
+  }
+});
+
+test('mapped landmarks belong to one verified plane and cannot redirect a pin', () => {
+  const doc = structuredClone(data);
+  const note = {kind: 'mapped', layer: 'M00', landmark: '教堂入口'};
+  doc.graces[0].note = note;
+  assert.deepEqual(open(doc).grace('church').position, position);
+  for (const patch of [{kind: 'catalog'}, {layer: 'M01'}, {seeAlso: 'other'}, {landmark: ' '}, {landmark: null}]) {
+    doc.graces[0].note = {...note, ...patch};
+    assert.throws(() => open(doc), /church\.note/);
+  }
+  doc.graces[0].note = note;
+  doc.graces[1].note = note;
+  assert.throws(() => open(doc), /other\.note/);
+});
+
 test('acquisition steps outrank distance and keep separate claim keys', () => {
   const sequence = [{source: 'boss', action: '取得'}, {source: 'tower', action: '恢复'}];
   const doc = {...data, items: [{...data.items[0], sequence}],

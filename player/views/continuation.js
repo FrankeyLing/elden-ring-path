@@ -41,16 +41,18 @@ function description(entry, fromGrace) {
 
 export const keyOf = entry => entry.siteId + '/' + entry.target.itemId;
 
+function linework(parts, project) {
+  return parts.filter(part => part.points.length > 1)
+    .map(part => ({kind: part.reverse ? 'return' : 'walk', points: part.points.map(project)}));
+}
+
 export function plot(map, entry, plane, keepCamera) {
   const {origin, parts, projectionAnchor, site, junction} = entry;
   const pins = [], lines = [];
   const base = origin.position;
   const project = base?.layer === plane && projectionAnchor && mapProjection(base, projectionAnchor);
   if (project) {
-    for (const part of parts) {
-      if (part.points.length > 1)
-        lines.push({kind: part.reverse ? 'return' : 'walk', points: part.points.map(project)});
-    }
+    lines.push(...linework(parts, project));
     pins.push({id: 'departure', label: '当前出发位置', kind: 'start', point: project(parts[0].points[0])});
     if (entry.backtrack > 0) pins.push({id: 'junction', label: '在此转向', kind: 'fork', point: project(junction.position)});
   }
@@ -58,6 +60,22 @@ export function plot(map, entry, plane, keepCamera) {
   map.setLines(lines);
   map.setPins(pins);
   if (!keepCamera && pins.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(l => l.points)], {padding: 55, maxZoom: 6});
+}
+
+export function plotDetour(map, result, keepCamera) {
+  const {point, label, detour} = result.obstruction;
+  const project = mapProjection(result.origin.position, detour.anchor);
+  const lines = linework(detour.parts, project);
+  const pins = [
+    {id: 'obstruction', label, kind: 'danger', point, primary: true},
+    {id: 'detour', label: '绕行入口', kind: 'fork', point: detour.entrance, primary: true},
+    ...detour.steps.flatMap(cue => cue.drop ?? []),
+    {id: 'ledge', label: '上沿停步处', kind: 'end', point: detour.ledge, primary: true},
+    {id: 'departure', label: '当前出发位置', kind: 'start', point: project(detour.parts[0].points[0])},
+  ];
+  map.setLines(lines);
+  map.setPins(pins);
+  if (!keepCamera) map.fit([...pins.map(p => p.point), ...lines.flatMap(l => l.points)], {padding: 55, maxZoom: 6});
 }
 
 function origins(page, fromGrace, grace) {
@@ -71,6 +89,30 @@ function origins(page, fromGrace, grace) {
   page.append(choices);
 }
 
+function instruction(cue) {
+  const step = node('details');
+  if (cue.drop) step.id = cue.drop.id;
+  step.append(node('summary', cue.title), node('p', cue.hint));
+  if (cue.next) step.append(node('p', cue.next));
+  if (cue.lost) step.append(node('p', cue.lost, 'secondary'));
+  return step;
+}
+
+function detourOption(page, path, expanded) {
+  const toggle = button(expanded ? '收起绕行路线' : '绕行回到上层 · 约 ' + Math.round(path.meters) + ' 米', 'detour');
+  toggle.setAttribute('aria-expanded', String(expanded));
+  page.append(toggle);
+  if (!expanded) return;
+  const back = Math.round(path.backtrack);
+  const turn = back ? '沿青色线折返约 ' + back + ' 米到绕行入口。' : '从绕行入口出发。';
+  page.append(node('p', turn + '沿金色线接上第 ' + path.first + ' 步，走到第 ' + path.last + ' 步，在落差上沿停下。', 'callout'));
+  for (const cue of path.steps) {
+    if (cue.drop) page.append(node('p', cue.drop.label + '，跳下后无法原路返回。', 'secondary'));
+  }
+  for (const [index, cue] of path.steps.entries())
+    page.append(instruction({...cue, title: (path.first + index) + ' · ' + cue.title}));
+}
+
 export function suggestions(page, current, fromGrace, result, preview) {
   page.replaceChildren(...title('接着找', current.item.name, current.site.name));
   origins(page, fromGrace, current.origin);
@@ -82,6 +124,7 @@ export function suggestions(page, current, fromGrace, result, preview) {
   if (obstruction) {
     const caption = obstruction.label + ' · ' + obstruction.reason;
     page.append(node('p', caption, 'callout warn'));
+    if (obstruction.detour) detourOption(page, obstruction.detour, preview === 'detour');
   }
   if (fallback.length) {
     page.append(node('h2', fallback[0].local ? '从原赐福重新出发' : '从赐福出发的待办'));
@@ -123,13 +166,7 @@ export function follow(page, current, entry, fromGrace, progress) {
       page.append(node('h2', '在岔口接上金色线'));
       turn = false;
     }
-    for (const cue of part.cues ?? []) {
-      const step = node('details');
-      step.append(node('summary', cue.title), node('p', cue.hint));
-      if (cue.next) step.append(node('p', cue.next));
-      if (cue.lost) step.append(node('p', cue.lost, 'secondary'));
-      page.append(step);
-    }
+    for (const cue of part.cues ?? []) page.append(instruction(cue));
     if (part.action) page.append(node('p', part.action, 'callout warn'));
   }
   page.append(node('h2', '领取方式'));

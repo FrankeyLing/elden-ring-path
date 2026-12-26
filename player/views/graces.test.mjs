@@ -19,6 +19,17 @@ test('a catalog reference identifies the mapped namesake without acquiring its r
   assert.deepEqual(entries, source);
 });
 
+test('a checked entrance takes precedence over a distant landmark in both labels', () => {
+  const graces = structuredClone(entries);
+  graces[1].note = {kind: 'mapped', layer: 'M00', landmark: '升降机底部'};
+  graces[0].note.seeAlsoArea = graces[1].area = '盖尔坑道';
+  for (const list of [graces, graces.slice(0, 2)]) {
+    const describe = graceDescriptions(list, {});
+    assert.match(describe(list[0]), /可定位的同名赐福在盖尔坑道（升降机底部） · 仅供登记$/);
+    assert.equal(describe(list[1]), '盖尔坑道 · 地表 · 升降机底部 · 可定位 · 暂无当地取法');
+  }
+});
+
 test('a missing reference, absent layer or historical name alone cannot supply a landmark', () => {
   const old = {...entries[0], note: undefined};
   const battle = {id: 'return', area: '深根底层', name: '死龙', position: null,
