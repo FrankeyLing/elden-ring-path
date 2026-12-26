@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import threading
 import time
+from typing import NamedTuple
 
 SCHEMA = "elden-ring-artifact-snapshot@1"
 SNAPSHOT_DIRNAME = ".local-work/artifact-snapshots"
@@ -146,9 +147,74 @@ def _check_header(root: Path, payload: dict, *, legacy: bool = False) -> Path:
     return generation
 
 
-def _identity(path: Path):
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    import struct
+
+    # Windows ctime records creation. Read the change sequence of this file only.
+    # Windows 的 ctime 记录创建时间，因此要单独读取该文件的变更序号。
+    _kernel = ctypes.WinDLL("kernel32")
+    _open = _kernel.CreateFileW
+    _open.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    _open.restype = wintypes.HANDLE
+    _control = _kernel.DeviceIoControl
+    _control.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                         wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD, wintypes.LPVOID)
+    _control.restype = wintypes.BOOL
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _kernel.CloseHandle.restype = wintypes.BOOL
+    _GENERIC_READ = 0x80000000
+    _SHARE_READ_DELETE = 0x1 | 0x4
+    _OPEN_EXISTING = 3
+    _FSCTL_READ_FILE_USN_DATA = 0x900EB
+    _USN_V2_PREFIX = struct.Struct("<IHHQQq")
+
+    def _change_token(path: Path, info: os.stat_result) -> int | None:
+        # Allow atomic replacement, but never reuse a hit while a writer has the file open.
+        # 允许维护程序原子替换文件。文件正被写入时，读取器会跳过缓存。
+        handle = _open(str(path), _GENERIC_READ, _SHARE_READ_DELETE, None, _OPEN_EXISTING, 0, None)
+        if handle == wintypes.HANDLE(-1).value:
+            return None
+        try:
+            record = ctypes.create_string_buffer(1024)
+            count = wintypes.DWORD()
+            if not _control(handle, _FSCTL_READ_FILE_USN_DATA, None, 0, record, len(record),
+                            ctypes.byref(count), None) or count.value < _USN_V2_PREFIX.size:
+                return None
+            length, major, _, file_id, _, sequence = _USN_V2_PREFIX.unpack_from(record)
+            if length == count.value and major == 2 and file_id == info.st_ino and sequence > 0:
+                return sequence
+            return None
+        finally:
+            _kernel.CloseHandle(handle)
+else:
+    def _change_token(path: Path, info: os.stat_result) -> int:
+        return info.st_ctime_ns
+
+
+class _Identity(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    modified: int
+    token: int | None
+
+    def reusable(self, after: _Identity, error: Exception) -> bool:
+        # A missing token forces a fresh check on every visit.
+        # 缺少变更标记时，每次访问都要重新校验。
+        if self.token is None or after.token is None:
+            if self[:-1] == after[:-1]:
+                return False
+        elif self == after:
+            return True
+        raise error
+
+
+def _identity(path: Path) -> _Identity:
     info = path.stat()
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return _Identity(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, _change_token(path, info))
 
 
 class IntegrityVerificationCache:
@@ -164,7 +230,7 @@ class IntegrityVerificationCache:
     def verify(self, path: Path, expected: str, size: int | None = None) -> None:
         with self._lock:
             before = _identity(path)
-            if size is not None and before[2] != size:
+            if size is not None and before.size != size:
                 raise ValueError(f"artifact length mismatch: {path.name}")
             key = (path, expected, before)
             if key in self._entries:
@@ -172,8 +238,8 @@ class IntegrityVerificationCache:
                 return
             if sha256_file(path) != expected:
                 raise ValueError(f"active artifact hash mismatch: {path.name}")
-            if _identity(path) != before:
-                raise ValueError(f"artifact changed while verifying: {path.name}")
+            if not before.reusable(_identity(path), ValueError(f"artifact changed while verifying: {path.name}")):
+                return
             self._entries[key] = None
             if len(self._entries) > self.capacity:
                 self._entries.popitem(last=False)
@@ -218,17 +284,17 @@ class ActiveManifestCache:
 
     def load(self, root: Path) -> dict | None:
         active = within(root.resolve(), f"{SNAPSHOT_DIRNAME}/{ACTIVE_NAME}")
-        try:
-            before = _identity(active)
-        except FileNotFoundError:
-            return None
-        key = (active, before)
         with self._lock:
+            try:
+                before = _identity(active)
+            except FileNotFoundError:
+                return None
+            key = (active, before)
             if key not in self._entries:
                 payload = read_manifest(active)
                 _check_header(root, payload, legacy=True)
-                if _identity(active) != before:
-                    raise OSError("active manifest changed during capture")
+                if not before.reusable(_identity(active), OSError("active manifest changed during capture")):
+                    return payload
                 self._entries[key] = payload
                 if len(self._entries) > self.capacity:
                     self._entries.popitem(last=False)
