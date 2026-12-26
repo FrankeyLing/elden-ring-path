@@ -30,6 +30,21 @@ function route(value) {
   return {location: Object.freeze(location), search: '?' + params.toString()};
 }
 
+export async function historicalLocation(request) {
+  const p = new URLSearchParams(window.location.search);
+  const keyNames = ['guide', 'demo', 'to'].filter(k => p.has(k));
+  if (!keyNames.length) return;
+  const proofKeys = ['entity', 'relation', 'endpoint', 'v', 'seq', 'rules'];
+  const bad = {page: 'invalid'};
+  if (keyNames.length !== 1 || [...p.keys()].some(k => p.getAll(k).length !== 1) ||
+      ['item', 'site', 'source', 'claim', 'page', 'walk', 'route', 'start', 'compare'].some(k => p.has(k))) return bad;
+  const proof = proofKeys.some(k => p.has(k)) || p.has('member') ?
+    Object.fromEntries(proofKeys.map(k => [k, p.get(k)])) : null;
+  const selection = await request('historical', {key: p.get('guide') ?? p.get('demo'), node: p.get('to'),
+    member: p.get('member'), proof});
+  return selection ? {page: 'guide', ...selection, origin: p.get('from')} : bad;
+}
+
 function parseRoute(fallback) {
   const params = new URLSearchParams(window.location.search);
   const location = {};
@@ -58,7 +73,8 @@ function reading(value) {
     panel: panel => ['closed', 'summary', 'reading'].includes(panel),
     scrollTop: y => Number.isFinite(y) && y >= 0,
     term: text, area: text, walkable: v => typeof v === 'boolean',
-    frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
+    unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
+    origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
     focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
@@ -78,7 +94,7 @@ function reading(value) {
 }
 
 export function createSession({
-  initial = {location: {page: 'explore'}}, validateTarget = () => true, onRestore,
+  initial = {location: {page: 'explore'}}, historical, validateTarget = () => true, onRestore,
 } = {}) {
   const previousScroll = history.scrollRestoration;
   let depth = 0, current, closed = false, rejected = null;
@@ -117,7 +133,7 @@ export function createSession({
     depth = 0;
     rejected = null;
     try {
-      target = parseRoute(initial.location);
+      target = historical && reason === 'initial' ? route(historical) : parseRoute(initial.location);
     } catch {
       rejected = {reason: 'invalid-link'};
     }

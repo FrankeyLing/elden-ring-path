@@ -151,6 +151,12 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .option:disabled strong { color: var(--muted); }
 .callout button.link { display: block; }
 .key-count { color: #ffe1c3; }
+.kit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.kit button { font-size: .9rem; }
+.kit button[aria-pressed="true"] { background: #efd09620; border-color: var(--gold); color: var(--gold); }
+.filter { margin: 14px 0; gap: 6px; }
+.filter button { font-size: .88rem; padding: 6px 9px; }
+.filter button[aria-pressed="true"] { color: var(--ink); background: var(--jade); }
 .grace-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .grace-filters input, .grace-filters select, .grace-filters button {
   font: inherit; flex: 1 1 130px; min-width: 0; padding: 8px 10px; border: 1px solid var(--rim);

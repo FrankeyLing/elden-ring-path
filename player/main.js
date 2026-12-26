@@ -1,4 +1,4 @@
-import {createSession} from './session/index.js';
+import {createSession, historicalLocation} from './session/index.js';
 import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
@@ -112,7 +112,7 @@ function step(index) {
 }
 
 function showLocations(view) {
-  ui.locations(page, current, view.previewId);
+  ui.locations(page, current, view);
   const pins = current.choices.filter(c => c.site.position.layer === plane).map(({site}) => ({
     id: 'site:' + site.siteId, point: site.position.point, label: site.name, kind: 'item',
   }));
@@ -137,10 +137,15 @@ function showCycle() {
 async function showEntry({location, view}, task) {
   const {itemId, siteId, sourceId, claimId} = location;
   const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
+  const selection = {origin: location.origin ?? null, revision: progress.store.state.view.revision,
+    lit: progress.marked('grace'), available: travelAvailable, world: location.world,
+    unclaimed: view.unclaimed, guided: view.guided, origins: view.origins};
+  const lookup = JSON.stringify([ref, selection.origin, selection.revision, view.unclaimed, view.guided,
+    view.origins, travelAvailable, location.world]);
   const detail = location.page === 'march'
     ? await session.load('march', signal => request('march', location, signal))
-    : itemId && location.page !== 'graces' && await session.load('item/' + JSON.stringify(ref),
-      signal => request('detail', ref, signal));
+    : itemId && location.page !== 'graces' && await session.load('item/' + lookup, signal => request('detail', {...ref,
+      selection: {...selection, claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
   if (task !== revision) return;
   current = detail;
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
@@ -193,9 +198,7 @@ async function showEntry({location, view}, task) {
       if (task !== revision) return;
       lastWalk = walkView(route, detail);
     } else {
-      const params = {origin: location.origin ?? null, mode: location.mode ?? 'local', target: detail.target,
-        revision: progress.store.state.view.revision, lit: progress.marked('grace'), available: travelAvailable,
-        world: location.world, sequence: task};
+      const params = {...selection, mode: location.mode ?? 'local', target: detail.target, sequence: task};
       const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
       if (task !== revision) return;
       if (plan.revision !== progress.store.state.view.revision) return render(session.current);
@@ -300,12 +303,26 @@ async function act(action, id) {
         reportSave(status);
       }
       return;
-    case 'graces': return visit({page: 'graces', ...current?.target, origin: target.origin});
+    case 'graces': return visit({page: 'graces', itemId: target.itemId, ...current?.target, origin: target.origin},
+      {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins});
+    case 'filter': {
+      const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
+      return render(session.remember({...flags, step: 0, previewId: undefined, scrollTop: 0}));
+    }
+    case 'member':
+      if (current?.featured?.memberOrder.includes(id)) {
+        return visit({...target, ...current.target, itemId: id}, view, true);
+      }
+      return;
+    case 'featured': {
+      const {itemId, siteId, sourceId} = directory.entries[id];
+      return visit({page: 'guide', itemId, siteId, sourceId, origin: target.origin});
+    }
     case 'walks': return visit({page: 'graces'}, {walkable: true});
     case 'origin': {
       const next = target.page === 'graces' && target.itemId ?
         {...target, page: 'guide', origin: id, depart: undefined} : {...home, origin: id};
-      return visit(next, next.itemId ? {} : {camera: map.camera()}, target.page === 'graces');
+      return visit(next, next.itemId ? {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins} : {camera: map.camera()}, target.page === 'graces');
     }
     case 'reset-origin': return visit(home, {camera: map.camera()}, true);
     case 'toggle-grace':
@@ -428,6 +445,7 @@ async function start() {
   graceById = new Map(directory.graces.map(g => [g.id, g]));
   const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
   session = createSession({
+    historical: await historicalLocation(request),
     initial: {location: home, view: {panel: innerWidth < innerHeight ? 'summary' : 'reading'}},
     validateTarget: target => (!target.itemId || known.has(target.itemId)) &&
       [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
@@ -446,7 +464,7 @@ async function start() {
   progress.store.events.addEventListener('invalidate', async () => {
     if (progress.store.state.pending || progress.store.state.busy) return;
     await progress.store.refresh();
-    if (current?.target && lastWalk) {
+    if ((current?.target && lastWalk) || current?.choices) {
       saveReading();
       await render(session.current);
     }

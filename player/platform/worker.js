@@ -2,19 +2,21 @@ import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, loadPath, planPickup} from '../../core/dist/journey/index.js';
 import {createCatalog} from '../../core/dist/catalog/index.js';
 
-let edition, guide, catalog, network;
+import {indexFeatured, listPlaces, localAccess} from './places.js';
+
+let edition, guide, catalog, network, book;
 const requests = new Map();
 
 async function open({root, pin}, signal) {
   edition = await openEdition(webSource(new URL(root)), pin, signal);
   guide = await edition.registry('player-guide', signal);
-  const featured = Object.values(guide.guides).map(({entity, members}) => ({id: entity, name: members[entity].zh}));
-  return {assets: guide.assets, featured, version: edition.version};
+  return {assets: guide.assets, version: edition.version};
 }
 
 async function loadIndex(signal) {
   const data = await edition.registry('catalog', signal);
   catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
+  book = indexFeatured(await edition.registry('featured', signal), catalog);
   const claims = new Set(), sites = [];
   for (const row of data.sources) {
     if (row.taskClaimId) claims.add(row.taskClaimId);
@@ -23,32 +25,48 @@ async function loadIndex(signal) {
       sites.push(site.siteId);
     }
   }
-  return {graces: data.graces, items: data.items.map(row => row.id), claims: [...claims], sites};
+  return {graces: data.graces, items: data.items.map(row => row.id), claims: [...claims], sites,
+    featured: book.featured, entries: book.entries};
 }
 
-function detail({itemId, offset, ...requested}) {
+async function detail({itemId, offset, selection, ...requested}, signal) {
   const item = catalog.named(itemId);
   if (!item) return {state: 'missing'};
   if (item.kind === 'grace') return {state: 'grace', item};
   const specific = requested.siteId || requested.sourceId || requested.claimId;
   const tasks = catalog.sources(itemId).filter(row => !row.sites.length);
-  const batch = specific ? null : catalog.choicePage(itemId, {}, offset);
-  if (batch && batch.total !== 1) return options('choose', batch.rows, batch.total);
-  const result = catalog.resolve({itemId, ...requested});
-  if (result.state !== 'resolved') {
-    const {candidates} = result;
-    return options(result.state, candidates.slice(offset, offset + 30), candidates.length);
+  const count = catalog.choicePage(itemId, {}, 0, 1).total;
+  const result = specific || (count === 1 && !tasks.length) ? catalog.resolve({itemId, ...requested}) : null;
+  if (result?.state !== 'resolved') {
+    const graph = await networkForEdition(signal);
+    const access = localAccess(edition.version, selection, graph);
+    return {state: result?.state ?? 'choose', item, tasks, count,
+      ...listPlaces(catalog, item, offset, selection, access, graph)};
   }
   const {source, target, site} = result.value;
   const {sites, ...grant} = source;
-  return {state: 'resolved', item, grant, target, site, origin: catalog.grace(site.access.origin)};
+  grant.items = catalog.itemsAt(site.siteId);
+  return {state: 'resolved', item, grant, target, site, origin: catalog.grace(site.access.origin),
+    featured: book.bySite.get(site.siteId)};
+}
 
-  function options(state, rows, total) {
-    const choices = rows.map(({target, site, source}) => ({
-      target, site, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
-    }));
-    return {state, item, choices, tasks, total, offset};
+async function historical({key, node, member, proof}, signal) {
+  if (node) {
+    const candidates = Object.keys(guide.guides).filter(k => guide.guides[k].node === node ||
+      k === 'exile' && guide.denied === node);
+    if (candidates.length !== 1) return null;
+    key = candidates[0];
   }
+  if (!Object.hasOwn(book.entries, key)) return null;
+  const entry = book.entries[key];
+  if (proof) {
+    const prior = guide.guides[key] ?? (await edition.registry('player-trails', signal)).items[key];
+    if (!prior || prior.entity !== proof.entity || prior.relation !== proof.relation ||
+        prior.endpoint !== proof.endpoint || proof.v !== edition.version.snapshotId ||
+        proof.rules !== edition.version.rulesVersion || !/^[0-9]+$/.test(proof.seq)) return null;
+  }
+  if (member && !entry.members.includes(member)) return null;
+  return {itemId: member ?? entry.itemId, sourceId: entry.sourceId, siteId: entry.siteId};
 }
 
 async function networkForEdition(signal) {
@@ -84,11 +102,10 @@ async function march({routeId, depart, destination, world, then}, signal) {
 async function plan(data, signal) {
   const graph = await networkForEdition(signal);
   const {version} = edition;
-  const {origin, revision, target, sequence, lit, available, world, mode} = data;
-  const fulfilled = available && graph.rules ? [graph.rules.rule] : [];
-  const facts = {version: version.rulesVersion, lit: new Set(lit), fulfilled: new Set(fulfilled), keys: 0};
-  const query = {origin, revision, target, sequence, preference: 'balanced', version};
-  const options = {facts, world, budget: 200000};
+  const {target, sequence, mode, available} = data;
+  const options = localAccess(version, data, graph);
+  const {origin, revision, preference} = options;
+  const query = {origin, revision, target, sequence, preference, version};
   const result = planPickup(query, edition, catalog, graph, options);
   const chosen = result.answers[mode];
   const active = chosen?.state === 'available' ? chosen :
@@ -125,7 +142,8 @@ async function query(action, data, signal) {
       if (!edge || edge.from !== data.from || edge.to !== data.to) throw new Error('Invalid approach');
       return edition.route(edge.id, edge.from, signal);
     }
-    case 'detail': return detail(data);
+    case 'detail': return detail(data, signal);
+    case 'historical': return historical(data, signal);
     default: throw new TypeError('Unknown request');
   }
 }

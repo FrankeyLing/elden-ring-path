@@ -13,12 +13,19 @@ export function walkView(route, selection) {
   const coherent = source && source.layer === site.position.layer && !receipt?.crossMap;
   const project = ([x, , z]) => [source.point[0] + x - start[0], source.point[1] - z + start[2]];
   const lines = coherent ? parts.filter(p => p.points.length > 1).map(part => ({points: part.points.map(project)})) : [];
+  const card = selection.featured;
+  const labels = card?.guide.landmarkLabels ?? guide.labels;
+  if (coherent && card?.return) {
+    for (const leg of card.return) {
+      if (leg.length > 1) lines.push({kind: 'return', points: leg.map(project)});
+    }
+  }
   const steps = guide.steps.map(([part, point, level, title, hint, next, lost, marker], i) => {
     const here = parts[part]?.points[point];
     if (!here || !title) throw new Error('Invalid step');
     const gate = marker === '衔接' && gateFor(receipt?.gaps?.[part]);
     return {gate, anchor: anchor(route.id, part, point, here), height: here[1],
-      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label: guide.labels[i],
+      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label: labels[i],
       point: coherent ? project(here) : null, crossing: marker === '衔接'};
   });
   return {steps, lines};
@@ -32,7 +39,8 @@ export function pathView(plan, detail) {
         routeId: section.ref.routeId, part: 0, pointId: 0, level: arrival.area, point: arrival.position?.point});
       continue;
     }
-    const part = walkView(trace, {origin, site: arrival ?? detail.site});
+    const part = walkView(trace, {origin, site: arrival ?? detail.site,
+      featured: trace && trace.id === detail.featured?.routeId ? detail.featured : undefined});
     lines.push(...part.lines);
     steps.push(...part.steps);
   }
