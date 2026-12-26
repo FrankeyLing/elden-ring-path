@@ -1,6 +1,6 @@
 const format = 'player-view@1';
 const fields = {
-  via: 'via', share: 'share', page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
+  via: 'via', share: 'share', page: 'page', itemId: 'item', form: 'form', sourceId: 'source', siteId: 'site', claimId: 'claim',
   routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then', start: 'start', compare: 'compare', gift: 'gift',
 };
 const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes', 'nearby', 'chain'];
@@ -48,7 +48,7 @@ export async function historicalLocation(request) {
   const proofKeys = ['entity', 'relation', 'endpoint', 'v', 'seq', 'rules'];
   const bad = {page: 'invalid'};
   if (keyNames.length !== 1 || [...p.keys()].some(k => p.getAll(k).length !== 1) ||
-      ['item', 'site', 'source', 'claim', 'page', 'walk', 'route', 'start', 'compare'].some(k => p.has(k))) return bad;
+      ['item', 'form', 'site', 'source', 'claim', 'page', 'walk', 'route', 'start', 'compare', 'gift'].some(k => p.has(k))) return bad;
   const proof = proofKeys.some(k => p.has(k)) || p.has('member') ?
     Object.fromEntries(proofKeys.map(k => [k, p.get(k)])) : null;
   const selection = await request('historical', {key: p.get('guide') ?? p.get('demo'), node: p.get('to'),
@@ -80,8 +80,10 @@ function parseRoute(fallback) {
     if (key === 'section') requireField(/^(0|[1-9]\d*)$/.test(item), name);
     location[key] = key === 'section' ? Number(item) : item;
   }
-  if (location.start || location.compare || location.gift) {
-    requireField(!location.itemId && !location.routeId && (!location.page || location.page === 'classes'), 'classes');
+  if (location.form) requireField(location.itemId, 'form');
+  if (location.page === 'classes' || location.start || location.compare || location.gift) {
+    requireField([...params.keys()].every(name => ['start', 'compare', 'gift', 'page', 'from', 'paired'].includes(name)) &&
+      (!location.page || location.page === 'classes'), 'classes');
     location.page = 'classes';
   }
   return route(Object.keys(location).length ? {page: 'explore', ...location} : fallback);
@@ -92,7 +94,7 @@ function parseRoute(fallback) {
 function reading(value) {
   const view = {};
   const rules = {
-    panel: panel => ['closed', 'summary', 'reading'].includes(panel),
+    panel: panel => ['closed', 'summary', 'reading'].includes(panel), fromKit: flag => typeof flag === 'boolean',
     scrollTop: y => Number.isFinite(y) && y >= 0,
     term: text, area: text, walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',

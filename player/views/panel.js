@@ -26,11 +26,13 @@ export function explore(page, routes, origin) {
 export function results(page, response, hint) {
   const {text, total, rows, offset} = response;
   page.replaceChildren(...title(text, '搜索结果', total ? '共 ' + total + ' 项' : '没有找到匹配项，可以试试物品名或英文别名。'));
-  for (const {entry, field, label} of rows) {
+  for (const {entry, field, label, form} of rows) {
     const info = entry.kind === 'grace' ? [hint(entry)] :
-      [entry.en, field === 'alias' ? '别名 · ' + label : ''];
-    page.append(row(entry.name, field === 'category' ? label : kinds[entry.kind],
-      info.filter(Boolean).join(' · '), 'item', entry.id));
+      form ? [form.en] : [entry.en, field === 'alias' ? '别名 · ' + label : ''];
+    const choice = row(form?.name ?? entry.name, field === 'category' ? label : kinds[entry.kind],
+      info.filter(Boolean).join(' · '), 'item', entry.id);
+    if (form) choice.dataset.form = form.name;
+    page.append(choice);
   }
   const turns = [];
   if (offset) turns.push(button('上一页', 'offset', Math.max(0, offset - 30)));
@@ -43,13 +45,23 @@ export function locations(page, result, context) {
   const preview = view.previewId;
   const {item, choices, tasks, total, offset} = result;
   page.replaceChildren(...title(item.name, kinds[item.kind], item.en));
-  if (result.state === 'withdrawn') page.append(node('p', '原地点已撤回，请重新选择。', 'callout warn'));
+  if (result.forms?.length > 1) {
+    const label = node('label', '实际奖励', 'selection variant');
+    const select = node('select');
+    select.dataset.field = 'form';
+    select.add(new Option('全部款式与等级', ''));
+    for (const {name} of result.forms) select.add(new Option(name, name, false, name === result.form));
+    label.append(select);
+    page.append(label);
+  }
+  if (result.mismatch) page.append(node('p', '原地点提供的是「' + result.mismatch +
+    '」。下方只列出「' + item.name + '」的取法。', 'callout warn'));
+  else if (result.state === 'withdrawn') page.append(node('p', '原地点已撤回，请重新选择。', 'callout warn'));
   else if (result.state === 'missing' && choices.length) page.append(node('p', '旧地点无法还原，请重新选择。', 'callout warn'));
   todo(page, item, progress);
   collection(page, result, progress);
-  for (const task of tasks) {
-    if (task.method === '制作') taskPanel(page, item, task, context);
-  }
+  const first = task => task.sourceId === result.selectedTask || task.method === '制作';
+  for (const task of tasks) if (first(task)) taskPanel(page, item, task, context);
   if (result.count) {
     const buttons = actions(button(result.from ? '起点 · ' + result.from.name : '选择起点', 'graces'));
     buttons.classList.add('filter');
@@ -73,7 +85,7 @@ export function locations(page, result, context) {
   if (total > choices.length) page.append(node('p',
     (context.keepGuide ? '地图保留原行程，点选地点即可预览。' : '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，') +
     (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
-  for (const {target, site, title, origin, method, approach, hint, recordId} of choices) {
+  for (const {target, site, title, origin, method, approach, hint, recordId, form} of choices) {
     const stage = item.sequence?.findIndex(step => step.source === target.sourceId);
     const meters = site.access.meters;
     const prefix = approach ? '前段 ' + approach.meters + ' 米' +
@@ -84,7 +96,7 @@ export function locations(page, result, context) {
     const side = origin.position?.layer === site.position.layer ?
       bearing(origin.position.point, site.position.point) : '';
     const from = side && !site.name.includes(side) ? origin.name + '出发，目标在赐福' + side : origin.name + '出发';
-    const subtitle = [mark, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
+    const subtitle = [mark, form, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
       site.area, method, title].filter(Boolean).join(' · ');
     const name = item.sequence ? stageLabel(item.sequence[stage], stage) : site.name;
     const line = row(name, distance, subtitle, 'preview', site.siteId);
@@ -99,9 +111,7 @@ export function locations(page, result, context) {
     if (offset + 30 < total) turns.push(button('下一页', 'sites', offset + 30));
     page.append(actions(...turns));
   }
-  for (const task of tasks) {
-    if (task.method !== '制作') taskPanel(page, item, task, context);
-  }
+  for (const task of tasks) if (!first(task)) taskPanel(page, item, task, context);
 }
 
 export function instruction(step, includeHelp = true) {

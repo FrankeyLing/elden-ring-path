@@ -3,8 +3,9 @@ import {mapProjection} from './geometry.js';
 import {consequences, departure, showDeparture, prepare, receipt} from './methods.js';
 
 export function todo(page, item, progress) {
-  const saved = progress.value('todo', item.id) === true;
-  const mark = button(saved ? '移出待办' : '加入待办', 'todo', item.id, 'link');
+  const key = item.todoId ?? item.id;
+  const saved = progress.value('todo', key) === true;
+  const mark = button(saved ? '移出待办' : '加入待办', 'todo', key, 'link');
   mark.setAttribute('aria-pressed', String(saved));
   page.append(mark);
 }
@@ -15,7 +16,10 @@ export function checklist(page, progress) {
   if (!ids.length) page.append(node('p', '查到目标后点“加入待办”，接着找下一件时会优先查这些目标。', 'secondary'));
   for (const id of ids) {
     const line = node('div', '', 'todo');
-    line.append(row(progress.name(id), '查取法 ›', '', 'item', id), button('移出', 'todo', id, 'link'));
+    const {itemId, form} = progress.todoTarget(id);
+    const open = row(progress.name(id), '查取法 ›', '', 'item', itemId);
+    if (form) open.dataset.form = form;
+    line.append(open, button('移出', 'todo', id, 'link'));
     page.append(line);
   }
 }

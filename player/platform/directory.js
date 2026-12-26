@@ -30,7 +30,7 @@ export function directoryFor(catalog, sources) {
       sites: sites.map(site => ({name: site.name, meters: site.access.meters, position: site.position,
         choices: catalog.itemsAt(site.siteId).map(id => {
           const {target, recordId} = catalog.getBySite(id, site.siteId);
-          return {name: catalog.named(id).name, target, recordId};
+          return {name: catalog.atSite(id, site.siteId).name, target, recordId};
         })})).sort((a, b) => a.meters - b.meters),
     })).sort((a, b) => a.sites[0].meters - b.sites[0].meters || a.id.localeCompare(b.id));
   }
@@ -73,13 +73,13 @@ export function directoryFor(catalog, sources) {
         for (const itemId of catalog.itemsAt(siteId)) {
           const {source, site, target, recordId} = catalog.getBySite(itemId, siteId);
           if (historical.delete(site.claimId)) {
-            const items = catalog.itemsAt(siteId).map(id => ({id, name: catalog.named(id).name}));
+            const items = catalog.itemsAt(siteId).map(id => ({id, name: catalog.atSite(id, siteId).name}));
             groups.push({recordId: site.claimId, name: source.title, place: site.name, items});
           }
           if (!active.has(recordId) || seen.has(recordId)) continue;
           if (site.mausoleumId && active.get(recordId) && itemId !== active.get(recordId)) continue;
           seen.add(recordId);
-          const name = catalog.named(itemId).name;
+          const name = catalog.atSite(itemId, siteId).name;
           const size = source.details.mode === 'group' ? catalog.itemsAt(siteId).length : 1;
           groups.push({recordId, target, name: size > 1 ? name + '等 ' + size + ' 件' : name,
             method: source.method, place: site.name, used: !!site.mausoleumId});

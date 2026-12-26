@@ -1,4 +1,5 @@
 import {indexNames} from './names.js';
+import {indexForms} from './forms.js';
 import {recordId, startingKit} from './methods.js';
 import {checkCatalog, type Document, type Item, type Grace, type Layer, type Site, type Source} from './schema.js';
 import type {Target} from '../journey/index.js';
@@ -7,9 +8,9 @@ import type {OpenEdition} from '../release/index.js';
 export {nameKey, indexNames, type Named, type Hit} from './names.js';
 export {checkCatalog, type Document, type Item, type Grace, type Site, type Source, type Layer, type Spot} from './schema.js';
 export type {Details, EquipmentSet, InitialSlot, Need, Reward} from './schema.js';
-export {craftPlan, recordId, type Material} from './methods.js';
+export {craftPlan, recordId, selectStartingKit, type Material} from './methods.js';
 
-export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string}>;
+export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string; form?: string}>;
 export type Availability = Readonly<{
   usedMausoleums?: ReadonlySet<string>;
   excludeClaims?: ReadonlySet<string>;
@@ -17,7 +18,7 @@ export type Availability = Readonly<{
   guided?: (site: Site) => boolean;
   approaches?: ReadonlyMap<string, {meters: number; transfers: number}>;
 }>;
-export type Reference = Readonly<{itemId: string; sourceId?: string; siteId?: string; claimId?: string}>;
+export type Reference = Readonly<{itemId: string; sourceId?: string; siteId?: string; claimId?: string; form?: string}>;
 export type Choice = Readonly<{target: Target; site: Site; source: Source; recordId: string | null}>;
 
 function matches(site: Site, filters: Filters) {
@@ -46,6 +47,7 @@ function checkPage(offset: number, limit: number) {
 
 export function createCatalog(data: Document, snapshot: string, audience: Document['audience']) {
   checkCatalog(data, snapshot, audience);
+  const kit = startingKit(data);
   const items = new Map(data.items.map(row => [row.id, row]));
   const graces = new Map(data.graces.map(row => [row.id, row]));
   const sources = new Map<string, Source[]>();
@@ -107,26 +109,47 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   const named = new Map<string, Item | Grace>(graces);
   for (const id of sources.keys()) named.set(id, items.get(id)!);
   const find = indexNames(named.values());
+  const {forms, match, permits, todoTarget} = indexForms(items, sources);
+
+  function sourcesFor(id: string, form?: string): readonly Source[] {
+    const all = sources.get(id) ?? [];
+    return form === undefined ? all : all.filter(source => permits(source, id, form));
+  }
+
+  function atSite(itemId: string, siteId: string) {
+    const item = items.get(itemId);
+    const row = sites.get(siteId);
+    if (!item || !row || !offers(row).includes(itemId)) return;
+    const reward = row.source.details?.rewards.find(r => r.itemId === itemId);
+    const form = reward && forms(itemId).find(f => f.name === reward.name);
+    return form ? {...item, ...form} : item;
+  }
 
   function accepts(id: string, filters: Filters): boolean {
     const row = named.get(id);
     if (!row || (filters.kind && row.kind !== filters.kind)) return false;
     const grace = graces.get(id);
-    if (grace) return !filters.method && (!filters.area || filters.area === grace.area) &&
+    if (grace) return !filters.form && !filters.method && (!filters.area || filters.area === grace.area) &&
       (!filters.layer || grace.position?.layer === filters.layer);
     if (filters.layer || filters.area) return locations(id, filters).length > 0;
-    return !!sources.get(id)?.some(source => !filters.method || filters.method === source.method);
+    return sourcesFor(id, filters.form).some(source => !filters.method || filters.method === source.method);
   }
 
   function search(text: string, filters: Filters = {}, offset = 0, limit = 30) {
     checkPage(offset, limit);
-    const hits = find(text);
-    const visible = hits.filter(hit => accepts(hit.id, filters));
+    const hits = find(text).map(hit => {
+      const form = hit.field !== 'category' && match(hit.id, hit.label);
+      return form ? {...hit, form} : {...hit, form: undefined};
+    });
+    const included = (hit: typeof hits[number], scope: Filters) =>
+      (!scope.form || !hit.form || scope.form === hit.form.name) &&
+      accepts(hit.id, hit.form ? {...scope, form: hit.form.name} : scope);
+    const visible = hits.filter(hit => included(hit, filters));
     const recovered: Record<string, number> = {};
     for (const key of Object.keys(filters) as (keyof Filters)[]) {
       const relaxed = {...filters};
       delete relaxed[key];
-      recovered[key] = hits.filter(hit => accepts(hit.id, relaxed)).length - visible.length;
+      recovered[key] = hits.filter(hit => included(hit, relaxed)).length - visible.length;
     }
     return {text, offset, total: visible.length, recovered,
       rows: visible.slice(offset, offset + limit).map(hit => ({...hit, entry: named.get(hit.id)!}))};
@@ -135,9 +158,9 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   function locations(itemId: string, filters: Filters): readonly Location[] {
     if (filters.kind && filters.kind !== items.get(itemId)?.kind) return [];
     const rows = ordered.get(itemId) ?? [];
-    if (!filters.method && !filters.layer && !filters.area) return rows;
+    if (!filters.method && !filters.layer && !filters.area && !filters.form) return rows;
     return rows.filter(({source, site}) =>
-      (!filters.method || filters.method === source.method) && matches(site, filters));
+      permits(source, itemId, filters.form) && (!filters.method || filters.method === source.method) && matches(site, filters));
   }
 
   function graceList(text = '', area = '', connected?: ReadonlySet<string>) {
@@ -188,14 +211,14 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   // A known site needs a single lookup. Never substitute an alternative for a stale bookmark.
   // 已指定地点时直接查索引。旧书签失效时只列出备选地点，不能自动换点。
   function resolve(ref: Reference) {
-    const agrees = ({target}: Choice) =>
+    const agrees = ({target, source}: Choice) => permits(source, ref.itemId, ref.form) &&
       (ref.sourceId === undefined || ref.sourceId === target.sourceId) &&
       (ref.claimId === undefined || ref.claimId === target.claimId);
     if (ref.siteId !== undefined) {
       const value = getBySite(ref.itemId, ref.siteId);
       if (value && agrees(value)) return {state: 'resolved', value} as const;
     }
-    const rows = choices(ref.itemId);
+    const rows = choices(ref.itemId, ref.form === undefined ? {} : {form: ref.form});
     if (ref.siteId === undefined) {
       const candidates = rows.filter(agrees);
       if (candidates.length === 1) return {state: 'resolved', value: candidates[0]!} as const;
@@ -218,13 +241,13 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   }
 
   return Object.freeze({search, graceList, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
-    sources: (itemId: string): readonly Source[] => sources.get(itemId) ?? [],
+    sources: sourcesFor, forms, atSite, todoTarget,
     grace: (id: string) => graces.get(id), itemsAt,
     claimIds: () => [...claims, ...previous.keys()],
     previousClaims: previous,
     mausoleums: () => [...mausoleums].map(([id, allowed]) => ({id, items: [...allowed]})),
     setFor: (itemId: string) => sets.get(itemId),
-    startingKit: () => startingKit(data),
+    startingKit: () => kit,
     hasClaim: (id: string) => claims.has(id) || previous.has(id)});
 }
 

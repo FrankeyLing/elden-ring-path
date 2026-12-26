@@ -77,11 +77,15 @@ export function bindClaims(previous, read) {
   };
 }
 
-export async function cycle({items, names, graces, claims, previousClaims = new Map(), sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
+export async function cycle({items, names, forms = [], graces, claims, previousClaims = new Map(), sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
   const labels = new Map(names);
+  const variants = new Map(forms);
+  for (const [key, target] of variants) labels.set(key, target.form);
   for (const {id, name, area} of graces) labels.set(id, area ? name + ' · ' + area : name);
   for (const [id, name] of journey.gateLabels?.() ?? []) labels.set(id, name);
-  const keys = {journey: new Set(sites), mechanism: new Set(journey.gateIds()), claim: new Set(claims), grace: new Set(graces.map(grace => grace.id)), todo: new Set(items)};
+  const knownItems = new Set(items);
+  const keys = {journey: new Set(sites), mechanism: new Set(journey.gateIds()), claim: new Set(claims),
+    grace: new Set(graces.map(grace => grace.id)), todo: new Set([...items, ...variants.keys()])};
   const opportunities = new Map(mausoleums.map(({id, items}) => [id, new Set(items)]));
   const accepts = mark => {
     if (mark.kind === 'mausoleum') {
@@ -147,7 +151,7 @@ export async function cycle({items, names, graces, claims, previousClaims = new 
     if (preview) return;
     try {
       const row = JSON.parse(localStorage.getItem(tripKey()));
-      if (!row?.target || !keys.journey.has(row.target.siteId) || !keys.todo.has(row.target.itemId) ||
+      if (!row?.target || !keys.journey.has(row.target.siteId) || !knownItems.has(row.target.itemId) ||
           !value('journey', row.target.siteId) || row.recordId &&
           (value('claim', row.recordId) || value('mausoleum', row.recordId))) return;
       const {siteId, itemId, sourceId, claimId} = row.target;
@@ -161,5 +165,6 @@ export async function cycle({items, names, graces, claims, previousClaims = new 
 
   const download = (text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') => downloadFile(text, name);
   return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
-    pendingClaims: awards.pending, name: itemId => labels.get(itemId), rememberTrip, lastTrip, temporary: !!beforeWrite};
+    pendingClaims: awards.pending, name: itemId => labels.get(itemId), todoTarget: key => variants.get(key) ?? {itemId: key},
+    rememberTrip, lastTrip, temporary: !!beforeWrite};
 }

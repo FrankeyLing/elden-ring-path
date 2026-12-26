@@ -19,6 +19,23 @@ const data = {
 };
 const open = (doc = data) => createCatalog(doc, snapshot, 'internal');
 
+test('a label may point to a namesake but never supplies a navigable position', () => {
+  const doc = structuredClone(data);
+  const note = {kind: 'catalog', layer: 'M00', seeAlso: 'church'};
+  doc.graces[1].note = note;
+  const catalog = open(doc);
+  assert.equal(catalog.grace('other').position, null);
+  assert.equal(catalog.grace('other').note.seeAlso, 'church');
+  assert.equal(catalog.search('熏火教堂', {layer: 'M00'}).total, 1);
+  for (const patch of [{layer: 'M01'}, {seeAlso: 'other'}, {seeAlso: 'gone'}, {landmark: '冲突'}]) {
+    doc.graces[1].note = {...note, ...patch};
+    assert.throws(() => open(doc), /seeAlso/);
+  }
+  doc.graces[1].note = note;
+  doc.graces[0].area = '湖之利耶尼亚';
+  assert.throws(() => open(doc), /seeAlso/);
+});
+
 test('acquisition steps outrank distance and keep separate claim keys', () => {
   const sequence = [{source: 'boss', action: '取得'}, {source: 'tower', action: '恢复'}];
   const doc = {...data, items: [{...data.items[0], sequence}],

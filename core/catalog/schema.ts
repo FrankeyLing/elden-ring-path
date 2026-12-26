@@ -6,7 +6,13 @@ export type Spot = Readonly<{layer: Layer; point: readonly [number, number]}>;
 export type Item = Named & Readonly<{
   sequence?: readonly Readonly<{source: string; action: string}>[];
 }>;
-export type Grace = Named & Readonly<{area: string; position: Spot | null}>;
+type GraceNote = Readonly<{
+  layer: Layer | null;
+  kind: 'catalog' | 'declared' | 'postBattle';
+  seeAlso?: string;
+  landmark?: string;
+}>;
+export type Grace = Named & Readonly<{area: string; position: Spot | null; note?: GraceNote}>;
 export type Access = Readonly<{
   routeId: string | null;
   origin: string;
@@ -34,6 +40,7 @@ export type Need = Readonly<{
 export type Reward = Readonly<{
   itemId: string;
   name: string;
+  en?: string;
   quantity: number;
   needs?: readonly Need[];
   price?: string;
@@ -48,6 +55,7 @@ export type Reward = Readonly<{
   sharedId?: string;
 }>;
 export type InitialSlot = Readonly<{
+  menu?: number;
   className: string | null;
   slot: string;
   itemId: string;
@@ -123,8 +131,9 @@ function named(rows: readonly Named[], keys: Set<string>) {
   }
 }
 
+const layers = ['M00', 'M01', 'M10'];
 function spot(s: Spot) {
-  return s && ['M00', 'M01', 'M10'].includes(s.layer) && s.point?.length === 2 &&
+  return s && layers.includes(s.layer) && s.point?.length === 2 &&
     array(s.point, n => Number.isFinite(n) && n >= 0);
 }
 
@@ -148,7 +157,7 @@ function checkDetails(source: Source, items: Set<string>, registry: Map<string, 
   valid(details.mode !== 'renewable' || (['采集', '野外采集'].includes(source.method) && text(details.repeat)),
     key + '.repeat');
   valid(array(details.rewards, r => !!r && source.items.includes(r.itemId) && text(r.name) && natural(r.quantity)
-    && [r.price, r.action, r.finish, r.rate, r.rollSummary].every(v => v === undefined || text(v))
+    && [r.en, r.price, r.action, r.finish, r.rate, r.rollSummary].every(v => v === undefined || text(v))
     && [r.stock, r.draws].every(v => v === undefined || natural(v))
     && (r.discovery === undefined || typeof r.discovery === 'boolean')
     && (r.needs === undefined || array(r.needs, need))
@@ -167,7 +176,8 @@ function checkDetails(source: Source, items: Set<string>, registry: Map<string, 
     source.items.includes(swap.outputItemId), key + '.conversion');
   if (details.initialSlots !== undefined) valid(source.method === '初始装备' && details.initialSlots.length &&
     array(details.initialSlots, slot =>
-    !!slot && (slot.className === null || classes.has(slot.className)) && text(slot.slot) &&
+    !!slot && (slot.menu === undefined || natural(slot.menu)) &&
+    (slot.className === null || classes.has(slot.className)) && text(slot.slot) &&
     text(slot.name) && natural(slot.quantity) && details.rewards.some(r => r.itemId === slot.itemId &&
       r.name === slot.name)), key + '.initialSlots');
 }
@@ -180,9 +190,20 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
   const items = new Set<string>(), graces = new Set<string>(), sources = new Set<string>();
   named(data.items, items);
   named(data.graces, graces);
+  const references = new Map(data.graces.map(g => [g.id, g]));
   for (const grace of data.graces) {
     valid(!items.has(grace.id) && grace.kind === 'grace' && typeof grace.area === 'string'
       && (grace.position === null || spot(grace.position)), grace.id);
+    const {note} = grace;
+    if (note === undefined) continue;
+    valid(note && !grace.position && ['catalog', 'declared', 'postBattle'].includes(note.kind) &&
+      (note.layer === null || layers.includes(note.layer)) &&
+      (note.landmark === undefined || (text(note.landmark) && note.layer !== null)), grace.id + '.note');
+    if (note.seeAlso !== undefined) {
+      const other = references.get(note.seeAlso);
+      valid(!note.landmark && other?.position && other.position.layer === note.layer &&
+        other.name === grace.name && other.area === grace.area, grace.id + '.seeAlso');
+    }
   }
   valid(Array.isArray(data.sources), 'sources');
   const sites = new Set<string>();

@@ -184,6 +184,8 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   border: 1px solid var(--rim); min-height: 44px; font: inherit; width: 100%; }
 .selection input { max-width: 6em; text-align: right; }
 .selection input:focus { border-color: var(--gold); }
+.variant { display: grid; grid-template-columns: auto minmax(0, 1fr); margin-block: 12px; }
+.variant select { min-width: 0; }
 .recipe { margin: 12px 0; padding: 15px; border: 1px solid var(--rim); background: #98ddc509; border-radius: 6px; }
 .recipe label + label { margin-top: 6px; }
 .equipment { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }

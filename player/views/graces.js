@@ -3,6 +3,7 @@ import {node, button, actions, title} from './elements.js';
 
 const stateText = value => value == null ? '未登记' : value ? '已点亮' : '已取消';
 const planes = {M00: '地表', M01: '地下', M10: '幽影之地'};
+const origins = {catalog: '旧目录', declared: '地点记录', postBattle: '战后状态'};
 
 // Keep labels stable across search pages, filters and grouped map pins.
 // 搜索翻页、切换筛选和展开聚合标记时，同名赐福的说明保持一致。
@@ -20,7 +21,7 @@ function nearby(grace, graces) {
   return result;
 }
 
-function descriptions(graces, counts) {
+export function graceDescriptions(graces, counts) {
   const names = new Set(), repeated = new Set();
   const groups = new Map(), labels = new Map();
   for (const g of graces) {
@@ -31,17 +32,26 @@ function descriptions(graces, counts) {
     rows.push(g);
     groups.set(key, rows);
   }
+  // A landmark describes the mapped entry only. Refer to it by name without borrowing its position.
+  // 附近地标只描述已定位的赐福。同名记录可以引用这段说明，坐标仍各自独立。
+  const landmarks = new Map();
+  for (const g of graces) {
+    if (g.position && repeated.has(g.name)) landmarks.set(g.id, nearby(g, graces));
+  }
   for (const rows of groups.values()) {
     rows.sort((a, b) => (a.position?.point[1] - b.position?.point[1]) ||
       (a.position?.point[0] - b.position?.point[0]) || a.id.localeCompare(b.id));
     for (const [i, g] of rows.entries()) {
       const order = rows.length === 1 ? '' : g.position ? '从北数第 ' + (i + 1) + ' 处' : '记录 ' + (i + 1);
-      const layer = g.position ? planes[g.position.layer] : '位置待核对';
-      const details = [g.area, layer, order];
-      if (repeated.has(g.name)) {
-        if (g.position) details.push(nearby(g, graces));
-        details.push(counts[g.id] ? '可从这里出发 · ' + counts[g.id] + ' 组来源' :
-          g.position ? '可定位 · 暂无当地取法' : '仅供登记');
+      const layer = g.position?.layer ?? g.note?.layer;
+      const details = [g.area, planes[layer], order];
+      if (!g.position) {
+        const other = landmarks.get(g.note?.seeAlso);
+        details.push(origins[g.note?.kind], g.note?.landmark, '位置待核对',
+          other && '可定位的同名赐福在' + other, '仅供登记');
+      } else if (repeated.has(g.name)) {
+        details.push(landmarks.get(g.id),
+          counts[g.id] ? '可从这里出发 · ' + counts[g.id] + ' 组来源' : '可定位 · 暂无当地取法');
       }
       labels.set(g.id, details.filter(Boolean).join(' · '));
     }
@@ -51,7 +61,7 @@ function descriptions(graces, counts) {
 
 export function graceDirectory({page, progress, graces, counts, map, request, session, locate, report}) {
   const byId = new Map(graces.map(g => [g.id, g]));
-  const hint = descriptions(graces, counts);
+  const hint = graceDescriptions(graces, counts);
   const areas = [...new Set(graces.map(g => g.area).filter(Boolean))].sort(new Intl.Collator('zh-CN').compare);
   const term = node('input');
   term.type = 'search';
@@ -124,7 +134,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
 
   function syncMap() {
     const layer = map.camera()?.plane;
-    const pins = rows.map(row => byId.get(row.id)).filter(g => g.position?.layer === layer)
+    const pins = rows.map(row => byId.get(row.id)).filter(g => g.position && g.position.layer === layer)
       .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point}));
     map.setPins(pins);
     const selected = session.current.view.focusId;

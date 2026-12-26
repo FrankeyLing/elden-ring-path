@@ -1,28 +1,45 @@
-import {craftPlan} from '../../core/dist/catalog/index.js';
+import {craftPlan, selectStartingKit} from '../../core/dist/catalog/index.js';
 import {actions, button, node, row, title} from './elements.js';
 
 const quantity = item => item.name + (item.quantity > 1 ? ' × ' + item.quantity : '');
 
 function picker(label, rows, active, key) {
-  const field = node('label', label, 'selection');
+  const field = node('label', label, key === 'gift' ? 'selection variant' : 'selection');
   const choices = node('select');
   choices.dataset.field = key;
-  for (const option of rows) choices.add(new Option(option.name, option.name, false, option === active));
+  if (key === 'gift') choices.add(new Option('不选遗物', ''));
+  else choices.dataset.previous = active.name;
+  for (const option of rows) {
+    const gift = key === 'gift';
+    choices.add(new Option(gift ? quantity(option) : option.name, gift ? option.itemId : option.name, false, option === active));
+  }
   field.append(choices);
   return field;
 }
 
-export function classes(page, kit, location, name) {
-  const open = entry => name(entry.itemId) === entry.name ? button(quantity(entry), 'item', entry.itemId, 'link') : node('span', quantity(entry));
-  const find = name => kit.classes.find(c => c.name === name);
-  const left = find(location.start) ?? kit.classes[0];
-  const others = kit.classes.filter(c => c !== left);
-  const right = others.find(c => c.name === location.compare) ?? others.find(c => c.name === '武士') ?? others[0];
+export function classes(page, kit, location) {
+  const selection = selectStartingKit(kit, location);
+  if (!selection) {
+    page.replaceChildren(...title('找不到这组出身和遗物', '开局装备', '请重新选择出身或遗物。'),
+      button('重新选择', 'classes', null, 'primary'));
+    return;
+  }
+  const {left, right, others, keepsake} = selection;
+  const open = entry => {
+    const control = button(quantity(entry), 'item', entry.itemId, 'link');
+    control.dataset.source = entry.sourceId;
+    control.dataset.form = entry.name;
+    return control;
+  };
   const columns = node('div', '', 'equipment');
-  page.replaceChildren(...title('开局装备', '角色  /  出身', '点物品名，查看当前角色也能使用的取法。'), columns);
-  const slots = [...new Set([...left.rows, ...right.rows].map(r => r.slot))];
+  page.replaceChildren(...title('开局装备', '角色  /  出身', '出身与遗物只能在创建角色时选择。点物品名可查看其他取法。'));
+  if (kit.keepsakes.length) page.append(picker('遗物', kit.keepsakes, keepsake, 'gift'));
+  if (keepsake) page.append(actions(open(keepsake)));
+  page.append(columns);
+  const sides = right ? [left, right] : [left];
+  const slots = [...new Set(sides.flatMap(c => c.rows.map(r => r.slot)))];
   columns.style.setProperty('--rows', slots.length + 1);
-  for (const [i, c] of [left, right].entries()) {
+  for (const [i, c] of sides.entries()) {
     const list = node('section');
     list.append(picker(i ? '对比出身' : '选择出身', i ? others : kit.classes, c, i ? 'compare' : 'start'));
     for (const slot of slots) {
@@ -38,7 +55,9 @@ export function classes(page, kit, location, name) {
     page.append(node('h2', label));
     for (const entry of rows) {
       const control = row(quantity(entry), '查取法 ›', '', 'item', entry.itemId);
-      if ([entry.name, entry.itemId].includes(location.gift)) control.setAttribute('aria-current', 'true');
+      control.dataset.source = entry.sourceId;
+      control.dataset.form = entry.name;
+      if (entry === keepsake) control.setAttribute('aria-current', 'true');
       page.append(control);
     }
   }
@@ -229,9 +248,18 @@ export function receipt(page, item, grant, reward, id, progress) {
 
 export function taskPanel(page, item, task, context) {
   page.append(node('h2', task.title));
-  const reward = task.details.rewards.find(r => r.itemId === item.id);
+  const reward = task.details.rewards.find(r => r.itemId === item.id && r.name === item.name)
+    ?? task.details.rewards.find(r => r.itemId === item.id);
   prepare(page, task, reward);
-  if (task.method === '初始装备') page.append(button('比较开局装备', 'classes', null, 'link'));
+  if (task.method === '初始装备') {
+    const compare = button('比较开局装备', context.view.fromKit ? 'back' : 'classes', null, 'link');
+    const slot = task.details.initialSlots?.find(s => s.itemId === item.id && s.name === reward.name);
+    if (slot) {
+      page.append(node('p', slot.slot + ' · ' + quantity(slot), 'callout'));
+      if (slot.className) compare.dataset.start = slot.className;
+    }
+    page.append(compare);
+  }
   if (task.method === '制作') calculator(page, task, context);
   consequences(page, task, context.progress);
   receipt(page, item, task, reward, task.recordId, context.progress);

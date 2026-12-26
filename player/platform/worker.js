@@ -41,6 +41,7 @@ async function loadIndex(signal) {
   directory = directoryFor(catalog, data.sources);
   connections = createConnections(edition, catalog, directory.sites);
   return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]),
+    forms: data.items.flatMap(({id}) => catalog.forms(id).map(({name, todoId}) => [todoId, {itemId: id, form: name}])),
     claims: catalog.claimIds(), previousClaims: catalog.previousClaims,
     sites: [...directory.sites.keys()], mausoleums: catalog.mausoleums(), counts: directory.counts(),
     featured: book.featured, entries: book.entries};
@@ -57,21 +58,31 @@ function collection(itemId, siteId) {
   return {name: set.name, members};
 }
 
-async function detail({itemId, offset, selection, ...requested}, signal) {
-  const item = catalog.named(itemId);
-  if (!item) return {state: 'missing'};
+async function detail({itemId, offset, selection, form, ...requested}, signal) {
+  const base = catalog.named(itemId);
+  if (!base) return {state: 'missing'};
+  const forms = catalog.forms(itemId);
+  const selected = forms.find(f => f.name === form) ?? (forms.length === 1 && !form ? forms[0] : undefined);
+  if (form && !selected && (forms.length || form !== base.name)) return {state: 'unknown-form', alternative: itemId};
+  const item = selected ? {...base, ...selected} : base;
+  const filters = selected ? {form: selected.name} : {};
   if (item.kind === 'grace') return {state: 'grace', item, groups: directory.groupsFor(item.id)};
   const specific = requested.siteId || requested.sourceId || requested.claimId;
-  const tasks = catalog.sources(itemId).filter(row => !row.sites.length)
+  const tasks = catalog.sources(itemId, filters.form).filter(row => !row.sites.length)
     .map(row => ({...row, recordId: recordId(row, itemId)}));
-  const count = catalog.choicePage(itemId, {}, 0, 1).total;
-  const result = specific || (count === 1 && !tasks.length) ? catalog.resolve({itemId, ...requested}) : null;
+  const count = catalog.choicePage(itemId, filters, 0, 1).total;
+  const selectedTask = !requested.siteId && !requested.claimId &&
+    tasks.find(row => row.sourceId === requested.sourceId);
+  const result = !selectedTask && (specific || (count === 1 && !tasks.length && !forms.length))
+    ? catalog.resolve({itemId, ...requested, ...filters}) : null;
   const set = collection(itemId, result?.value?.site.siteId);
   if (result?.state !== 'resolved') {
     const graph = await networkForEdition(signal);
     const access = localAccess(edition.version, selection, graph, searchBudget);
-    return {state: result?.state ?? 'choose', item, tasks, count, set,
-      ...listPlaces(catalog, item, offset, selection, access, graph)};
+    const prior = selected && requested.siteId && catalog.atSite(itemId, requested.siteId);
+    const mismatch = prior && prior.name !== selected.name ? prior.name : undefined;
+    return {state: result?.state ?? 'choose', item, tasks, count, set, forms, form: filters.form, mismatch,
+      selectedTask: selectedTask?.sourceId, ...listPlaces(catalog, item, offset, selection, access, graph, filters)};
   }
   const {source, target, site} = result.value;
   const {sites, ...grant} = source;
@@ -83,7 +94,8 @@ async function detail({itemId, offset, selection, ...requested}, signal) {
     ({...need, name: catalog.named(need.itemId).name}));
   grant.notice = guide.notices?.[route];
   const reward = source.details?.rewards.find(r => r.itemId === itemId);
-  return {state: 'resolved', item, grant, reward, target, site, set, stages, recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
+  return {state: 'resolved', item: catalog.atSite(itemId, site.siteId), grant, reward, target, site, set, stages,
+    recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
     featured: book.bySite.get(site.siteId)};
 }
 

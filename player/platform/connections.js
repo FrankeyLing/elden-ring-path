@@ -10,11 +10,15 @@ function nextAward(catalog, row, claims) {
   return !stages || stages.find(step => !claims.has(step.recordId))?.siteId === row.site.siteId;
 }
 
+function wantedAt(catalog, target, todo) {
+  return todo.has(target.itemId) || (todo.size > 0 && todo.has(catalog.atSite(target.itemId, target.siteId).todoId));
+}
+
 function available(catalog, siteId, {claims, todo, only}) {
   const items = only ? [only.itemId] : catalog.itemsAt(siteId);
   const choices = items.map(id => catalog.getBySite(id, siteId))
     .filter(row => row && (only || nextAward(catalog, row, claims)));
-  const wanted = choices.filter(row => todo.has(row.target.itemId));
+  const wanted = choices.filter(row => wantedAt(catalog, row.target, todo));
   return wanted.length ? wanted : choices.slice(0, 1);
 }
 
@@ -34,7 +38,7 @@ function candidates(catalog, sites, source, context) {
     const batch = queue.get(access.routeId) ?? {access, rows: [], priority, todo: false};
     batch.rows.push(...rows);
     batch.priority = Math.min(batch.priority, priority);
-    batch.todo ||= rows.some(row => todo.has(row.target.itemId));
+    batch.todo ||= rows.some(row => wantedAt(catalog, row.target, todo));
     queue.set(access.routeId, batch);
   }
   return [...queue.values()].sort((a, b) => Number(b.todo) - Number(a.todo) || a.priority - b.priority ||
@@ -108,11 +112,13 @@ function preview(session, next, match) {
 }
 
 function fallback(catalog, session) {
-  const included = new Set(session.rows.map(row => row.target.itemId));
+  const included = new Set(session.rows.flatMap(({target}) =>
+    [target.itemId, catalog.atSite(target.itemId, target.siteId).todoId]));
   const places = [];
-  for (const itemId of session.only ? [session.only.itemId] : session.todo) {
-    if (included.has(itemId)) continue;
-    const options = catalog.choices(itemId).filter(row => {
+  for (const key of session.only ? [session.only.itemId] : session.todo) {
+    if (included.has(key)) continue;
+    const {itemId, form} = catalog.todoTarget(key);
+    const options = catalog.choices(itemId, {form}).filter(row => {
       const {site} = row;
       const allowed = session.only ? session.only.siteId === site.siteId && !session.claims.has(row.recordId) :
         nextAward(catalog, row, session.claims);
@@ -123,14 +129,14 @@ function fallback(catalog, session) {
     // Compare complete local walks. No distance is known between the landing and another grace.
     // 只比较从各赐福出发的完整路程。落点到其他赐福之间的距离没有依据。
     const {target, site} = options.reduce((a, b) => a.site.access.meters <= b.site.access.meters ? a : b);
-    places.push({target, name: catalog.named(itemId).name, meters: site.access.meters,
+    places.push({target, name: catalog.atSite(itemId, site.siteId).name, meters: site.access.meters,
       origin: catalog.grace(site.access.origin), siteId: site.siteId});
   }
   if (!places.length && !session.rows.length && !session.only && session.match?.obstruction) {
     const closest = session.restart;
     if (closest) {
       const {target, site} = closest.rows[0];
-      places.push({target, name: catalog.named(target.itemId).name, meters: site.access.meters,
+      places.push({target, name: catalog.atSite(target.itemId, site.siteId).name, meters: site.access.meters,
         origin: session.origin, siteId: site.siteId, local: true});
     }
   }
@@ -230,9 +236,9 @@ export function createConnections(edition, catalog, pickups) {
       if (path) {
         const {gates, ...line} = path;
         for (const {target, source, site, recordId} of rows) {
-          session.rows.push({...line, target, site, siteId: target.siteId, recordId, name: catalog.named(target.itemId).name,
+          session.rows.push({...line, target, site, siteId: target.siteId, recordId, name: catalog.atSite(target.itemId, site.siteId).name,
             projectionAnchor: commonAnchor(session, next, site, line.parts),
-            place: site.name, origin: session.origin, todo: session.todo.has(target.itemId),
+            place: site.name, origin: session.origin, todo: wantedAt(catalog, target, session.todo),
             requirements: [...new Set([...source.requirements, ...gates])]});
         }
       }

@@ -273,7 +273,7 @@ async function findConnections(task, cursor) {
 
 async function readEntry({location, view}, task) {
   const {itemId, siteId, sourceId, claimId} = location;
-  const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
+  const ref = {itemId, siteId, sourceId, claimId, form: location.form, offset: view.step ?? 0};
   const selection = {origin: location.origin ?? null, revision: progress.store.state.view.revision,
     lit: progress.marked('grace'), available: travelAvailable, world: location.world,
     unclaimed: view.unclaimed, guided: view.guided, origins: view.origins};
@@ -321,6 +321,9 @@ async function showEntry(entry, task, retain) {
   const {detail, selection} = await readEntry(entry, task);
   if (task !== revision) return;
   current = detail;
+  if (detail?.mismatch) {
+    session.replace({page: 'guide', itemId, form: detail.form, origin: location.origin}, view);
+  }
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
   const guide = view.lookup?.guide;
   let keep = false;
@@ -342,13 +345,16 @@ async function showEntry(entry, task, retain) {
     await graces.show({location, view});
   } else if (location.page === 'classes') {
     const kit = await session.load('classes', signal => request('classes', null, signal));
-    if (task === revision) classes(page, kit, location, progress.name);
+    if (task === revision) classes(page, kit, location);
   } else if (location.page === 'cycle') {
     await cycles.show();
   } else if (location.page === 'shared' && !detail.shared) {
     unavailable(page, detail);
   } else if (detail?.state === 'terrain') {
     ui.terrain(page, detail);
+  } else if (detail?.state === 'unknown-form') {
+    page.replaceChildren(ui.node('p', '找不到链接指定的物品款式。'),
+      ui.button('重新选择款式', 'item', detail.alternative));
   } else if (!detail?.item) {
     page.replaceChildren(ui.node('p', '此目标已撤回，请重新搜索。'), ui.button('回到地图', 'home'));
   } else if (detail.state === 'grace') {
@@ -491,7 +497,7 @@ async function act(action, id, element) {
       return visit({page: 'guide', ...goal}, {resume: true, frequency});
     }
     case 'todo': {
-      if (current?.item?.id !== id && !(target.page === 'cycle' && progress.value('todo', id))) return;
+      if ((current?.item?.todoId ?? current?.item?.id) !== id && !(target.page === 'cycle' && progress.value('todo', id))) return;
       reportSave((await progress.change('todo', id)).status);
       if (target.page === 'cycle') await cycles.show();
       return;
@@ -567,14 +573,15 @@ async function act(action, id, element) {
       return;
     case 'graces':
       if (current?.shared) return visit({page: 'graces'});
-      return visit({page: 'graces', itemId: target.itemId, ...current?.target, origin: target.origin},
+      return visit({page: 'graces', itemId: target.itemId, form: target.form, ...current?.target, origin: target.origin},
         {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins,
           approach: id === 'approach' ? current.origin.name : undefined});
     case 'filter': {
       const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
       return render(session.remember({...flags, step: 0, previewId: undefined, scrollTop: 0}));
     }
-    case 'classes': return visit({page: 'classes', origin: target.origin});
+    case 'classes': return visit({page: 'classes', origin: target.origin, start: element.dataset.start,
+      gift: element.dataset.gift});
     case 'ingredient':
       return visit({page: 'guide', itemId: element.dataset.ingredient, siteId: id, origin: target.origin}, {lookup: readingPlace()});
     case 'member': {
@@ -646,7 +653,8 @@ async function act(action, id, element) {
     }
     case 'return-guide': return session.returnToGuide();
     case 'prepare': return visit({page: 'guide', itemId: id, origin: target.origin}, {lookup: readingPlace()});
-    case 'item': return visit({page: 'guide', itemId: id, origin: target.origin});
+    case 'item': return visit({page: 'guide', itemId: id, form: element.dataset.form, origin: target.origin,
+      sourceId: element.dataset.source}, {fromKit: target.page === 'classes'});
     case 'step': return step(Number(id));
     case 'all': return step();
     case 'claim':
@@ -702,9 +710,17 @@ page.addEventListener('click', event => {
 });
 page.addEventListener('change', event => {
   const control = event.target;
-  if (!control.matches('.equipment select')) return;
-  const [start, compare] = [...page.querySelectorAll('.equipment select')].map(select => select.value);
-  void visit({...session.current.location, start, compare}, {...session.current.view, scrollTop: page.scrollTop}, true);
+  const {location, view} = session.current;
+  if (control.matches('select[data-field="form"]')) {
+    void visit({page: 'guide', itemId: location.itemId, origin: location.origin, form: control.value || undefined});
+    return;
+  }
+  if (location.page !== 'classes' || !control.matches('select[data-field]')) return;
+  const [left, right] = page.querySelectorAll('.equipment select');
+  const start = left.value;
+  const compare = start === right?.value ? left.dataset.previous : right?.value;
+  const gift = page.querySelector('select[data-field="gift"]')?.value || undefined;
+  void visit({...location, start, compare, gift}, {...view, scrollTop: page.scrollTop}, true);
 });
 page.addEventListener('focusin', indicateLocation);
 page.addEventListener('pointermove', indicateLocation);

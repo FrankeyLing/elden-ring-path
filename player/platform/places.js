@@ -58,14 +58,14 @@ export function stagesFor(catalog, itemId) {
   });
 }
 
-export function listPlaces(catalog, item, offset, selection, access, graph) {
+export function listPlaces(catalog, item, offset, selection, access, graph, filters = {}) {
   const {unclaimed, guided, origins, claims} = selection;
   const {origin, facts, world, preference, budget} = access;
   const reach = origin && graph.approaches({from: origin, facts, preference, budget}, world);
   if (reach && !reach.complete)
     throw Object.assign(new Error('Incomplete origin sweep'), {code: 'budget', examined: reach.examined});
   const costs = reach?.costs;
-  const batch = catalog.choicePage(item.id, {}, offset, 30, {
+  const batch = catalog.choicePage(item.id, filters, offset, 30, {
     usedMausoleums: new Set(selection.used),
     excludeClaims: unclaimed ? new Set([...claims, ...selection.used]) : undefined,
     origins: origins && origin ? new Set([origin]) : undefined,
@@ -73,9 +73,10 @@ export function listPlaces(catalog, item, offset, selection, access, graph) {
     guided: guided ? site => (site.access.level === 'here' || !!site.access.routeId) &&
       (!origin || costs.has(site.access.origin)) : undefined,
   });
-  const hints = batch.rows.length > 1 ? disambiguate(catalog.choices(item.id)) : new Map();
+  const hints = batch.rows.length > 1 ? disambiguate(catalog.choices(item.id, filters)) : new Map();
   const choices = batch.rows.map(({target, site, source, recordId}) => ({
     target, site, recordId, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
+    form: !filters.form && catalog.forms(item.id).length ? catalog.atSite(item.id, site.siteId).name : undefined,
     hint: hints.get(site.siteId), approach: costs?.get(site.access.origin),
   }));
   return {choices, examined: reach?.examined, total: batch.total, recovered: batch.recovered, offset, from: origin && catalog.grace(origin)};

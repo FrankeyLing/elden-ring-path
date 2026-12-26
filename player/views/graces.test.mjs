@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {graceDescriptions} from './graces.js';
+
+const entries = [
+  {id: 'old', name: '熏火教堂', area: '盖利德', position: null,
+    note: {kind: 'catalog', layer: 'M00', seeAlso: 'mapped'}},
+  {id: 'mapped', name: '熏火教堂', area: '盖利德', position: {layer: 'M00', point: [10, 10]}},
+  {id: 'east', name: '腐败旁露台', area: '盖利德', position: {layer: 'M00', point: [21, 21]}},
+  {id: 'lower', name: '井底', area: '盖利德', position: {layer: 'M01', point: [11, 11]}},
+];
+
+test('a catalog reference identifies the mapped namesake without acquiring its routes', () => {
+  const source = structuredClone(entries);
+  const describe = graceDescriptions(entries, {mapped: 18});
+  assert.equal(describe(entries[0]), '盖利德 · 地表 · 旧目录 · 位置待核对 · 可定位的同名赐福在「腐败旁露台」西北侧 · 仅供登记');
+  assert.equal(describe(entries[1]), '盖利德 · 地表 · 「腐败旁露台」西北侧 · 可从这里出发 · 18 组来源');
+  assert.equal(graceDescriptions(entries.toReversed(), {mapped: 18})(entries[0]), describe(entries[0]));
+  assert.deepEqual(entries, source);
+});
+
+test('a missing reference, absent layer or historical name alone cannot supply a landmark', () => {
+  const old = {...entries[0], note: undefined};
+  const battle = {id: 'return', area: '深根底层', name: '死龙', position: null,
+    note: {kind: 'postBattle', layer: 'M01', landmark: '返回死王子宝座'}};
+  const describe = graceDescriptions([old, ...entries.slice(1), battle], {});
+  assert.equal(describe(old), '盖利德 · 位置待核对 · 仅供登记');
+  assert.equal(describe(battle), '深根底层 · 地下 · 战后状态 · 返回死王子宝座 · 位置待核对 · 仅供登记');
+  assert.doesNotMatch(graceDescriptions(entries.slice(0, 2), {})(entries[0]), /同名|undefined/);
+});

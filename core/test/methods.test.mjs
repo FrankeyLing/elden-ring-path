@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createCatalog, craftPlan, recordId} from '../dist/catalog/index.js';
+import {createCatalog, craftPlan, recordId, selectStartingKit} from '../dist/catalog/index.js';
 import {createProgress, editProgress, readProgress, undoProgress} from '../dist/progress/index.js';
 
 const snapshot = '7'.repeat(64);
@@ -115,6 +115,49 @@ test('starting arrows share an item identifier but occupy separate slots', () =>
   assert.deepEqual(catalog.startingKit().classes[0].rows.map(r => r.quantity), [20, 10]);
   assert.equal(recordId(starter, 'ore'), 'bow');
   assert.throws(() => open([starter]), /initialSlots/);
+});
+
+test('old loadouts use menu keys across reordered classes, repeated weapons and gifts', () => {
+  const starter = source('初始装备', 'start', ['helm', 'coat', 'ore']);
+  starter.sites = [];
+  starter.taskClaimId = 'start';
+  const slot = (menu, className, key, name) => ({menu, className, slot: key, ...reward(name)});
+  const slots = [slot(2006, '武士', '右手', 'helm'), slot(2001, '剑士', '右手', 'coat'),
+    slot(2001, '剑士', '左手', 'coat'), slot(100306, null, '遗物', 'ore')];
+  starter.details.initialSlots = slots;
+  const read = () => open([starter], {startingClasses: ['剑士', '武士']}).startingKit();
+  const kit = read();
+  const choice = selectStartingKit(kit, {start: '2006', compare: '2001', gift: '100306'});
+  assert.equal(choice.left.name, '武士');
+  assert.deepEqual(choice.right.rows.map(r => r.slot), ['右手', '左手']);
+  assert.equal(choice.keepsake.itemId, 'ore');
+  assert.deepEqual(selectStartingKit(kit, {start: '武士', compare: '剑士', gift: 'ore'}), choice);
+  for (const fields of [{gift: '100306'}, {start: '2006', compare: '武士'}, {start: '2006', gift: '100310'}])
+    assert.equal(selectStartingKit(kit, fields), null);
+  slots[3].menu = 2006;
+  assert.throws(read, /Duplicate starting menu/);
+  slots[2].menu = 2007;
+  assert.throws(read, /Inconsistent starting slots/);
+});
+
+test('search, method filters, old locations and tasks point to the exact reward', () => {
+  const fire = source('商店购买', 'shop', ['ore']);
+  fire.details.rewards[0] = {...reward('ore'), name: '火箭', en: 'Fire Arrow'};
+  const pickup = source('固定拾取', 'ground', ['ore']);
+  const item = {...entry('ore'), aliases: ['火箭', 'Fire Arrow']};
+  const c = open([pickup, fire], {items: [item]});
+  const form = c.search('Fire Arrow').rows[0].form;
+  assert.equal(form.name, '火箭');
+  assert.equal(c.search('火箭', {method: '固定拾取'}).total, 0);
+  assert.equal(c.choicePage('ore', {form: form.name}).total, 1);
+  assert.equal(c.choicePage('ore').total, 2);
+  assert.equal(c.atSite('ore', 'shop').todoId, form.todoId);
+  assert.deepEqual(c.todoTarget(form.todoId), {itemId: 'ore', form: '火箭'});
+  assert.deepEqual(c.todoTarget('ore'), {itemId: 'ore'});
+  assert.equal(c.todoTarget('form:unknown'), undefined);
+  const bad = c.resolve({itemId: 'ore', form: form.name, siteId: 'ground'});
+  assert.equal(bad.state, 'missing');
+  assert.deepEqual(bad.candidates.map(c => c.site.siteId), ['shop']);
 });
 
 test('reject missing conversion warnings and a mismatched ingredient source', () => {
