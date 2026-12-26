@@ -59,8 +59,11 @@ export function restoreShare(text: string, catalog: JourneyCatalog, assess: (pat
   publicOnly(catalog);
   const {manifest, target, mode, origin, refs} = parse(text);
   const destination = catalog.destination(target);
-  if (!destination) return {state: 'choose-target', requested: target} as const;
-  if (manifest !== catalog.version.manifest) return {state: 'unavailable', target} as const;
+  // A local guide encodes the pickup's own starting grace, not a departure chosen by the sender.
+  // 当地攻略写入的是取物路线自带的赐福，分享者没有另选起点。
+  const requestedOrigin = mode === 'local' ? undefined : origin;
+  if (!destination) return {state: 'choose-target', requested: target, requestedOrigin} as const;
+  if (manifest !== catalog.version.manifest) return {state: 'unavailable', target, requestedOrigin} as const;
   const original = resolvePath(catalog, target, destination, mode, origin, refs);
   const local = assessment(assess(original, target));
   return {state: local.reachable === true ? 'ready' : 'preview', target, original, assessment: local} as const;

@@ -64,6 +64,10 @@ test('local seal guide permits direct section preview and keeps progress indepen
   assert.equal(journey.answers.local.complete, true);
   assert.equal(journey.answers.local.reachable, null);
   assert.equal(journey.answers.local.path.origin, ruins.nodeId);
+  const localLink = encodeShare(journey, 'local', catalog);
+  const expired = {...catalog, version: {...version, manifest: 'b'.repeat(64)}};
+  assert.deepEqual(restoreShare(localLink, expired, assert.fail),
+    {state: 'unavailable', target: sword, requestedOrigin: undefined});
   assert.equal(journey.answers.local.path.walkingMeters, 23);
   assert.equal(readSection(journey, 'local', 2).section.action, 'open');
   const {ticket, section} = readSection(journey, 'local', 1);
@@ -198,9 +202,11 @@ test('only public, intact and ordered references may restore a share', () => {
   assert.throws(() => encodeShare(plan, 'travel', denied), {code: 'restricted'});
   assert.throws(() => restoreShare(link, denied, assert.fail), {code: 'restricted'});
   const newer = {...catalog, version: {...version, manifest: 'b'.repeat(64)}, section: assert.fail};
-  assert.deepEqual(restoreShare(link, newer, assert.fail), {state: 'unavailable', target: seed});
+  assert.deepEqual(restoreShare(link, newer, assert.fail),
+    {state: 'unavailable', target: seed, requestedOrigin: departure.nodeId});
   const withdrawn = {...catalog, destination: () => undefined, section: assert.fail};
-  assert.deepEqual(restoreShare(link, withdrawn, assert.fail), {state: 'choose-target', requested: seed});
+  assert.deepEqual(restoreShare(link, withdrawn, assert.fail),
+    {state: 'choose-target', requested: seed, requestedOrigin: departure.nodeId});
   const mismatched = {...catalog, section: (ref, target) => target.siteId === seed.siteId ? undefined : catalog.section(ref)};
   assert.throws(() => restoreShare(link, mismatched, assert.fail), {code: 'invalid'});
   for (const change of [
