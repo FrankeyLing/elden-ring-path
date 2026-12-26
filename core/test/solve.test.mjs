@@ -80,6 +80,20 @@ test('an invalid detour cannot be displayed or hide a longer legal approach', ()
   assert.equal(createPlanner(edges, rules).solve({...query, budget: 12}).travel.state, 'budget');
 });
 
+test('one sweep uses the same gates, walking distance and transfer eligibility as point planning', () => {
+  const planner = createPlanner([last, edge('gate', 'ruins', 10), edge('gate', 'locked', 1, {
+    unlock: {id: 'seal', keys: 2},
+  })], rules);
+  const result = planner.approaches(query);
+  assert(result.complete);
+  assert.equal(result.costs.has('locked'), false);
+  assert.deepEqual(result.costs.get('chest'), {meters: 12, transfers: 1});
+  assert.equal(planner.solve(query).travel.score, 13);
+  const none = {...facts, lit: new Set(['gate'])};
+  assert.deepEqual(planner.approaches({...query, facts: none}).costs.get('chest'), {meters: 22, transfers: 0});
+  assert.equal(planner.approaches({...query, budget: 1}).complete, false);
+});
+
 test('forbidden branches, invalid weights, risk and ties', () => {
   const north = edge('gate', 'north', 4);
   const south = edge('gate', 'south', 4);

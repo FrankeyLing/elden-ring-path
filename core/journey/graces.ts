@@ -79,11 +79,18 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   const stable = network();
   const intact = network('intact');
   const crater = network('crater');
-  const solve = (query: Search, world?: Terrain) => {
-    check(graces.has(query.from) && graces.has(query.to), 'grace endpoints');
+  function planner(world?: Terrain) {
     check(world === undefined || world === 'intact' || world === 'crater', 'terrain');
-    return (world === 'crater' ? crater : world === 'intact' ? intact : stable).solve(query);
-  };
+    return world === 'crater' ? crater : world === 'intact' ? intact : stable;
+  }
+  function solve(query: Search, world?: Terrain) {
+    check(graces.has(query.from) && graces.has(query.to), 'grace endpoints');
+    return planner(world).solve(query);
+  }
+  function approaches(query: Omit<Search, 'to'>, world?: Terrain) {
+    check(graces.has(query.from), 'grace start');
+    return planner(world).approaches(query);
+  }
 
   function direct(from: string, to: string, terrain?: Terrain) {
     const id = book.pairs[from]?.[to];
@@ -93,6 +100,6 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
-  return {rules, solve, direct, byId: (id: string) => walks.get(id),
+  return {rules, solve, approaches, direct, byId: (id: string) => walks.get(id),
     starts: () => new Set(outgoing.keys()), destinations: (id: string) => new Set(outgoing.get(id))};
 }

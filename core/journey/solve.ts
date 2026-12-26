@@ -43,8 +43,9 @@ function repeated(path: Candidate) {
 export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | null) {
   const links = indexPassages(edges);
 
-  function solve({from, to, preference, facts, budget}: Search) {
-    check(label(from) && label(to) && Object.hasOwn(weights, preference), 'planning query');
+  function run({from, preference, facts, budget}: Omit<Search, 'to'>, to?: string,
+               record?: (candidate: Candidate) => void) {
+    check(label(from) && Object.hasOwn(weights, preference), 'planning query');
     check(Number.isSafeInteger(facts.keys) && facts.keys >= 0 && Number.isSafeInteger(budget) && budget > 0, 'budget');
     const weight = weights[preference];
     const gates = new Set<string>();
@@ -67,6 +68,7 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
       let travel: Candidate | undefined;
       for (let c = pending.take(); c; c = pending.take()) {
         if (best.get(state(c, sensitive)) !== c) continue;
+        record?.(c);
         if (c.node === to) {
           if (!c.used) walk ??= c;
           else travel ??= c;
@@ -121,5 +123,25 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
       return {walk: answer(walk), travel: answer(cycle ? undefined : travel), examined, gates: [...gates].sort()};
     }
   }
-  return {solve};
+  function solve(query: Search) {
+    check(label(query.to), 'destination');
+    return run(query, query.to);
+  }
+
+  // Settle all local starts in one pass. Never treat an exhausted budget as evidence of a blocked approach.
+  // 一次搜索覆盖所有当地起点，超出计算预算时不把尚未查到的地点判为受阻。
+  function approaches(query: Omit<Search, 'to'>) {
+    const costs = new Map<string, {meters: number; transfers: number}>();
+    const result = run(query, undefined, ({node, route}) => {
+      if (costs.has(node)) return;
+      let meters = 0, transfers = 0;
+      for (const step of route) {
+        if (step.kind === 'travel') transfers++;
+        else meters += step.cost;
+      }
+      costs.set(node, {meters, transfers});
+    });
+    return {costs, complete: result.walk.state !== 'budget', examined: result.examined};
+  }
+  return {solve, approaches};
 }

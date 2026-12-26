@@ -31,6 +31,16 @@ test('a reward available at only one site cannot leak through a grouped source',
   assert.throws(() => open(doc), /availability/);
 });
 
+test('approach distance sorts the whole set before pagination and preserves local order', () => {
+  const doc = structuredClone(data);
+  doc.sources[0].sites[1].access.origin = 'other';
+  doc.graces[1].position = position;
+  const c = open(doc);
+  const approaches = new Map([['church', {meters: 0, transfers: 0}], ['other', {meters: 10, transfers: 0}]]);
+  assert.equal(c.choicePage('normal', {}, 0, 1, {approaches}).rows[0].site.siteId, 'north');
+  assert.equal(c.choicePage('normal', {}, 0, 1).rows[0].site.siteId, 'south');
+});
+
 test('recovery counts relax one filter on the same pickup, including off-screen rows', () => {
   const c = open();
   const availability = {excludeClaims: new Set(['award-north']), guided: s => s.siteId !== 'south'};

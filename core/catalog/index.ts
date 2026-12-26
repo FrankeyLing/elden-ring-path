@@ -11,6 +11,7 @@ export type Availability = Readonly<{
   excludeClaims?: ReadonlySet<string>;
   origins?: ReadonlySet<string>;
   guided?: (site: Site) => boolean;
+  approaches?: ReadonlyMap<string, {meters: number; transfers: number}>;
 }>;
 export type Reference = Readonly<{itemId: string; sourceId?: string; siteId?: string; claimId?: string}>;
 export type Choice = Readonly<{target: Target; site: Site; source: Source}>;
@@ -117,7 +118,7 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   function choicePage(itemId: string, filters: Filters = {}, offset = 0, limit = 30, availability: Availability = {}) {
     checkPage(offset, limit);
     const all = locations(itemId, filters);
-    const {excludeClaims, origins, guided} = availability;
+    const {excludeClaims, origins, guided, approaches} = availability;
     const recovered = {unclaimed: 0, origins: 0, guided: 0};
     const filtered = !!(excludeClaims || origins || guided);
     const rows = !filtered ? all : all.filter(({site}) => {
@@ -130,8 +131,13 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       if (incomplete && !claimed && !outside) recovered.guided++;
       return false;
     });
-    return {offset, total: rows.length, ...(filtered && {recovered}),
-      rows: rows.slice(offset, offset + limit).map(row => choice(itemId, row))};
+    function totalWalk({site}: Location) {
+      const approach = approaches?.get(site.access.origin);
+      return approach ? approach.meters + site.access.meters : Infinity;
+    }
+    const ranked = approaches ? [...rows].sort((a, b) => totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
+    return {offset, total: ranked.length, ...(filtered && {recovered}),
+      rows: ranked.slice(offset, offset + limit).map(row => choice(itemId, row))};
   }
 
   function getBySite(itemId: string, siteId: string) {
