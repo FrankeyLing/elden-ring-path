@@ -1,11 +1,11 @@
-import {indexNames, type Named} from './names.js';
+import {indexNames} from './names.js';
 import {recordId, startingKit} from './methods.js';
-import {checkCatalog, type Document, type Grace, type Layer, type Site, type Source} from './schema.js';
+import {checkCatalog, type Document, type Item, type Grace, type Layer, type Site, type Source} from './schema.js';
 import type {Target} from '../journey/index.js';
 import type {OpenEdition} from '../release/index.js';
 
 export {nameKey, indexNames, type Named, type Hit} from './names.js';
-export {checkCatalog, type Document, type Grace, type Site, type Source, type Layer, type Spot} from './schema.js';
+export {checkCatalog, type Document, type Item, type Grace, type Site, type Source, type Layer, type Spot} from './schema.js';
 export type {Details, EquipmentSet, InitialSlot, Need, Reward} from './schema.js';
 export {craftPlan, recordId, type Material} from './methods.js';
 
@@ -32,10 +32,6 @@ function offers({site, source}: Location) {
 
 function byDistance({site: a}: Location, {site: b}: Location) {
   return a.access.meters - b.access.meters || (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0);
-}
-
-function order(method: string) {
-  return method === '初始装备' ? 2 : method === '复制追忆' ? -1 : 0;
 }
 
 function choice(itemId: string, {site, source}: Location): Choice {
@@ -91,10 +87,24 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       ordered.set(item, rows);
     }
   }
-  for (const rows of ordered.values())
-    rows.sort((a, b) => order(a.source.method) - order(b.source.method) || byDistance(a, b));
-  for (const rows of sources.values()) rows.sort((a, b) => order(a.method) - order(b.method));
-  const named = new Map<string, Named | Grace>(graces);
+  // A later stage still requires the first one, even when the tower is closer.
+  // 即使神授塔更近，也要先击败首领取得大卢恩。
+  function order(item: string, source: Source) {
+    const sequence = items.get(item)?.sequence;
+    if (sequence) return sequence.findIndex(step => step.source === source.sourceId);
+    return source.method === '初始装备' ? 2 : source.method === '复制追忆' ? -1 : 0;
+  }
+  for (const [item, rows] of sources) {
+    const sequence = items.get(item)?.sequence;
+    if (sequence && sequence.length !== rows.length) throw new Error('Incomplete stage order: ' + item);
+    rows.sort((a, b) => order(item, a) - order(item, b));
+    ordered.get(item)!.sort((a, b) => order(item, a.source) - order(item, b.source) || byDistance(a, b));
+  }
+  const previous = new Map(Object.entries(data.previousClaims ?? {}));
+  for (const [old, current] of previous) {
+    if (claims.has(old) || !current.every(id => claims.has(id))) throw new Error('Invalid previous claim: ' + old);
+  }
+  const named = new Map<string, Item | Grace>(graces);
   for (const id of sources.keys()) named.set(id, items.get(id)!);
   const find = indexNames(named.values());
 
@@ -162,7 +172,7 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     }
     const used = availability.usedMausoleums;
     const rank = ({source, site}: Location) =>
-      site.mausoleumId && used?.has(site.mausoleumId) ? 1 : order(source.method);
+      site.mausoleumId && used?.has(site.mausoleumId) ? 1 : order(itemId, source);
     const ranked = approaches || used?.size ? [...rows].sort((a, b) => rank(a) - rank(b)
       || totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
     return {offset, total: ranked.length, ...(filtered && {recovered}),
@@ -210,11 +220,12 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   return Object.freeze({search, graceList, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
     sources: (itemId: string): readonly Source[] => sources.get(itemId) ?? [],
     grace: (id: string) => graces.get(id), itemsAt,
-    claimIds: () => [...claims],
+    claimIds: () => [...claims, ...previous.keys()],
+    previousClaims: previous,
     mausoleums: () => [...mausoleums].map(([id, allowed]) => ({id, items: [...allowed]})),
     setFor: (itemId: string) => sets.get(itemId),
     startingKit: () => startingKit(data),
-    hasClaim: (id: string) => claims.has(id)});
+    hasClaim: (id: string) => claims.has(id) || previous.has(id)});
 }
 
 export async function openCatalog(edition: OpenEdition) {

@@ -3,6 +3,9 @@ import {validCategory, type Named} from './names.js';
 
 export type Layer = 'M00' | 'M01' | 'M10';
 export type Spot = Readonly<{layer: Layer; point: readonly [number, number]}>;
+export type Item = Named & Readonly<{
+  sequence?: readonly Readonly<{source: string; action: string}>[];
+}>;
 export type Grace = Named & Readonly<{area: string; position: Spot | null}>;
 export type Access = Readonly<{
   routeId: string | null;
@@ -81,11 +84,12 @@ export type Document = Readonly<{
   snapshotId: string;
   rulesVersion: string;
   audience: 'internal' | 'public';
-  items: readonly Named[];
+  items: readonly Item[];
   graces: readonly Grace[];
   sources: readonly Source[];
   startingClasses?: readonly string[];
   equipmentSets?: readonly EquipmentSet[];
+  previousClaims?: Readonly<Record<string, readonly string[]>>;
   withdrawn: Readonly<Record<string, string>>;
 }>;
 
@@ -99,6 +103,11 @@ function text(s: unknown): s is string {
 
 function id(value: unknown): value is string {
   return text(value) && /^[a-z0-9][a-z0-9_:.-]{0,180}$/i.test(value);
+}
+
+function claimKey(value: string) {
+  const [base, item, extra] = value.split('/');
+  return id(base) && extra === undefined && (item === undefined || id(item));
 }
 
 function array<T>(value: readonly T[], check: (item: T) => boolean) {
@@ -144,7 +153,7 @@ function checkDetails(source: Source, items: Set<string>, registry: Map<string, 
     && (r.discovery === undefined || typeof r.discovery === 'boolean')
     && (r.needs === undefined || array(r.needs, need))
     && (r.attachedTo === undefined || source.items.includes(r.attachedTo))
-    && (r.sharedId === undefined || id(r.sharedId))) &&
+    && (r.sharedId === undefined || (text(r.sharedId) && claimKey(r.sharedId)))) &&
     source.items.every(item => details.rewards.some(r => r.itemId === item)), key + '.rewards');
   if (details.warning !== undefined) valid(text(details.warning), key + '.warning');
   if (source.method === '制作') valid(details.rewards.length === 1 &&
@@ -206,6 +215,20 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
     valid(!source.sites.length || offered.size === source.items.length, key + '.availability');
   }
   const registry = new Map(data.sources.map(s => [s.sourceId, s]));
+  for (const {id: key, sequence} of data.items) {
+    if (sequence === undefined) continue;
+    valid(array(sequence, step => !!step && id(step.source) && text(step.action) &&
+      registry.get(step.source)?.sites.length === 1 && registry.get(step.source)!.items.includes(key)) && sequence.length >= 2 &&
+      new Set(sequence.map(step => step.source)).size === sequence.length, key + '.sequence');
+  }
+  if (data.previousClaims !== undefined) {
+    valid(data.previousClaims && typeof data.previousClaims === 'object' && !Array.isArray(data.previousClaims),
+      'previousClaims');
+    for (const [key, targets] of Object.entries(data.previousClaims)) {
+      valid(claimKey(key) && array(targets, v => text(v) && claimKey(v)) && targets.length &&
+        new Set(targets).size === targets.length, 'previousClaims.' + key);
+    }
+  }
   const classes = data.startingClasses ?? [];
   valid(array(classes, text) && new Set(classes).size === classes.length, 'startingClasses');
   const classNames = new Set(classes);

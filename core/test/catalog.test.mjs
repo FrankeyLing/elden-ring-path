@@ -19,6 +19,43 @@ const data = {
 };
 const open = (doc = data) => createCatalog(doc, snapshot, 'internal');
 
+test('acquisition steps outrank distance and keep separate claim keys', () => {
+  const sequence = [{source: 'boss', action: '取得'}, {source: 'tower', action: '恢复'}];
+  const doc = {...data, items: [{...data.items[0], sequence}],
+    sources: ['tower', 'boss'].map((sourceId, i) => ({
+      ...data.sources[0], sourceId, items: ['normal'], sites: [site(sourceId, 5 + i * 90)],
+    }))};
+  const catalog = createCatalog(doc, snapshot, 'internal');
+  const ids = rows => rows.map(r => r.source.sourceId);
+  const approaches = new Map([['church', {meters: 120}]]);
+  assert.deepEqual(ids(catalog.choices('normal')), ['boss', 'tower']);
+  assert.deepEqual(catalog.sources('normal').map(s => s.sourceId), ['boss', 'tower']);
+  assert.deepEqual(ids(catalog.choicePage('normal', {}, 0, 1, {approaches}).rows), ['boss']);
+  const excludeClaims = new Set([catalog.choices('normal')[0].recordId]);
+  assert.deepEqual(ids(catalog.choicePage('normal', {}, 0, 2, {approaches, excludeClaims}).rows), ['tower']);
+  for (const invalid of [[], [sequence[1], sequence[1]], [sequence[0], {...sequence[1], source: 'unknown'}]]) {
+    assert.throws(() => createCatalog({...doc, items: [{...doc.items[0], sequence: invalid}]}, snapshot, 'internal'));
+  }
+});
+
+test('accepts old claim keys without redirecting a site bookmark or chaining aliases', () => {
+  const doc = structuredClone(data);
+  const target = 'award-north/normal';
+  doc.sources[0].details = {mode: 'item', needs: [], flags: [], repeat: '', alternatives: [],
+    rewards: doc.items.slice(0, 2).map(({id, name}) => ({itemId: id, name, quantity: 1,
+      sharedId: id === 'normal' ? target : undefined}))};
+  doc.previousClaims = {'award-south': [target], 'award-north': [target, 'award-north/somber']};
+  const catalog = open(doc);
+  const result = catalog.bookmark('chests~south~normal');
+  assert.equal(result.value.target.claimId, 'award-south');
+  assert.equal(result.value.recordId, target);
+  assert(catalog.hasClaim('award-south'));
+  assert.deepEqual(catalog.choicePage('normal', {}, 0, 2, {excludeClaims: new Set([target])}).rows, []);
+  for (const invalid of [[], [target, target], ['ghost'], ['award-north'], ['invalid//name']])
+    assert.throws(() => open({...doc, previousClaims: {...doc.previousClaims, 'award-south': invalid}}));
+  assert.throws(() => open({...doc, previousClaims: {[target]: ['award-north/somber']}}));
+});
+
 test('full categories follow literal matches without claiming them as aliases', () => {
   const doc = structuredClone(data);
   Object.assign(doc.items[0], {kind: 'spell', name: '火焰', category: 'incantation'});
