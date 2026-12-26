@@ -89,6 +89,6 @@ export function unavailable(page, detail) {
   }[detail.state];
   const choices = actions(button('回到地图', 'home'));
   if (detail.target) choices.prepend(button('按我的进度找路', 'replan', null, 'primary'));
-  if (detail.alternative) choices.prepend(button('选择其他地点', 'item', detail.alternative));
+  if (detail.requested) choices.prepend(button('选择其他地点', 'alternatives'));
   page.replaceChildren(...title('原路线暂不可用', '分享', message), choices);
 }

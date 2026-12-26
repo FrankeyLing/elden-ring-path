@@ -574,9 +574,15 @@ async function act(action, id, element) {
         step(guidance(lastWalk.steps, id, view.frequency).next);
       return;
     }
+    case 'alternatives':
+      // Keep the old reference so even a single remaining location requires an explicit choice.
+      // 保留撤回的地点编号，即使只剩一处候选也要由玩家选定。
+      if (target.page === 'shared' && current?.requested)
+        return visit({page: 'guide', ...current.requested, origin: current.origin});
+      return;
     case 'replan': {
       if (target.page !== 'shared' || !current?.target) return;
-      const origin = current.shared?.origin.id;
+      const origin = current.shared?.origin.id ?? current.origin;
       return visit({page: 'guide', ...current.target, origin, mode: origin ? 'walk' : 'local'}, {replanned: true});
     }
     case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {replanned: view.replanned}, true);

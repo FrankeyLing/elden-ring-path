@@ -201,11 +201,14 @@ async function shared({text, selection, opened}, signal) {
     if (error.name === 'JourneyError') return {state: 'invalid'};
     throw error;
   }
-  if (result.state === 'choose-target') {
-    const id = result.requested.itemId;
-    return {state: result.state, alternative: catalog.named(id)?.id};
+  if (!result.original) {
+    const grace = catalog.grace(result.requestedOrigin);
+    const origin = grace?.position ? grace.id : undefined;
+    if (result.state === 'unavailable') return {state: result.state, target: result.target, origin};
+    const item = catalog.named(result.requested.itemId);
+    const requested = item && item.kind !== 'grace' ? result.requested : undefined;
+    return {state: result.state, requested, origin};
   }
-  if (!result.original) return result;
   const {target, original} = result;
   const resolved = await detail({...target, selection, offset: 0}, signal);
   const parts = await project(original, signal);
