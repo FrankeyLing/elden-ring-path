@@ -7,10 +7,11 @@ service's in-memory context while the CLI owns the shared activation lock.
 from __future__ import annotations
 
 import base64
-import errno
 import hashlib
 import json
 import os
+from http.client import HTTPConnection, HTTPException
+from ipaddress import IPv4Address
 from pathlib import Path
 import secrets
 import tempfile
@@ -18,14 +19,14 @@ import threading
 import time
 from multiprocessing.connection import Client, Listener
 from typing import Any, Mapping
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 
 CONTROL_SCHEMA = "runtime-control-endpoint@1"
 CONTROL_MAX_PREPARED = 4
 CONTROL_PREPARED_TTL_SECONDS = 900
-SERVICE_PROBE_TIMEOUT_SECONDS = 2.0
+# Windows may take over two seconds to refuse an unused loopback port.
+# Windows 上空闲的回环端口可能需要两秒以上才返回拒绝连接。
+SERVICE_PROBE_TIMEOUT_SECONDS = 5.0 if os.name == "nt" else 2.0
 
 
 class RuntimeControlError(RuntimeError):
@@ -406,25 +407,30 @@ class RuntimeManagerClient:
 
 
 def _service_probe(host: str, port: int) -> dict[str, Any] | None:
-    if host != "127.0.0.1" and host != "localhost" and not host.startswith("127."):
-        raise RuntimeControlError("maintenance control probe must use loopback")
-    url = f"http://{host}:{port}/api/runtime/state"
-    request = Request(url, headers={"Accept": "application/json"}, method="GET")
+    # A control probe must never cross a proxy or follow a redirect.
+    # 维护探测只访问指定的本机端口，不经过代理，也不跟随重定向。
     try:
-        with urlopen(request, timeout=SERVICE_PROBE_TIMEOUT_SECONDS) as response:
-            if response.status != 200:
-                raise RuntimeControlError(
-                    f"runtime state probe returned HTTP {response.status}")
-            raw = response.read(1024 * 1024 + 1)
-    except HTTPError as exc:
-        raise RuntimeControlError(
-            f"a service answered the configured port but rejected runtime-state: HTTP {exc.code}") from exc
-    except URLError as exc:
-        reason = exc.reason
-        if isinstance(reason, OSError) and reason.errno == errno.ECONNREFUSED:
+        address = IPv4Address("127.0.0.1" if host == "localhost" else host)
+    except ValueError as exc:
+        raise RuntimeControlError("maintenance control probe must use loopback") from exc
+    if not address.is_loopback:
+        raise RuntimeControlError("maintenance control probe must use loopback")
+    connection = HTTPConnection(str(address), port, timeout=SERVICE_PROBE_TIMEOUT_SECONDS)
+    try:
+        try:
+            connection.connect()
+        except ConnectionRefusedError:
             return None
+        connection.request("GET", "/api/runtime/state", headers={"Accept": "application/json"})
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise RuntimeControlError(f"runtime state probe returned HTTP {response.status}")
+            raw = response.read(1024 * 1024 + 1)
+    except (HTTPException, OSError) as exc:
         raise RuntimeControlError(
-            f"cannot determine whether the configured service is running: {reason}") from exc
+            f"cannot determine whether the configured service is running: {exc}") from exc
+    finally:
+        connection.close()
     if len(raw) > 1024 * 1024:
         raise RuntimeControlError("runtime state response exceeds 1 MiB")
     try:
