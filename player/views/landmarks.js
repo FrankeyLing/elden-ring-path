@@ -52,7 +52,8 @@ export function profile(steps, active) {
   if (end == null) return;
   const before = steps[end], after = steps[end + 1];
   if (!before.anchor || !after.anchor || before.routeId !== after.routeId) return;
-  const dy = after.height - before.height;
+  const dy = before.rise ?? (after.height - before.height);
+  const lower = Math.abs(dy) < .05 ? null : dy > 0 ? end : end + 1;
   const view = document.createElement('details');
   view.className = 'profile';
   const caption = document.createElement('summary');
@@ -65,7 +66,7 @@ export function profile(steps, active) {
     point.dataset.action = 'step';
     point.dataset.id = i;
     point.setAttribute('aria-current', String(active === i));
-    point.style.setProperty('--height', (steps[i].height < Math.max(before.height, after.height) ? 34 : 0) + 'px');
+    point.style.setProperty('--height', (i === lower ? 34 : 0) + 'px');
     point.textContent = (i + 1) + ' · ' + (steps[i].label || steps[i].title);
     view.append(point);
   }

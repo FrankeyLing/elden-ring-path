@@ -147,10 +147,19 @@ async function plan(data, signal) {
 
 async function project(path, signal) {
   const loaded = await loadPath(path, edition, signal);
-  return loaded.map(({section, trace}) => ({
-    section, origin: catalog.grace(section.from.nodeId), arrival: catalog.grace(section.to.nodeId),
-    trace: trace && {id: trace.id, parts: trace.parts.map(({points}) => ({points})),
-      guide: trace.guide, receipt: trace.receipt},
+  return Promise.all(loaded.map(async ({section, trace}) => {
+    const {from, to} = section;
+    // Map frames have different vertical origins. Use the same measured links as the return planner.
+    // 不同地图的高度原点可能不同。跨图时复用折返规划器核验过的接缝高差。
+    let links;
+    if (trace?.receipt.crossMap && trace.parts.length > 1) {
+      const proof = await edition.connection(trace.id, from.nodeId, signal);
+      if (proof.links.length + 1 !== trace.parts.length) throw new Error('Missing crossing');
+      links = proof.links;
+    }
+    return {section, origin: catalog.grace(from.nodeId), arrival: catalog.grace(to.nodeId),
+      trace: trace && {id: trace.id, parts: trace.parts.map(({points}) => ({points})),
+        guide: trace.guide, receipt: trace.receipt, links}};
   }));
 }
 

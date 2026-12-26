@@ -34,9 +34,12 @@ export function walkView(route, selection) {
     const here = parts[part]?.points[point];
     if (!here || !title) throw new Error('Invalid step');
     const gate = marker === '衔接' && gateFor(receipt?.gaps?.[part]);
-    return {gate, anchor: anchor(route.id, part, point, here), height: here[1],
+    const crossing = marker === '衔接';
+    const rise = crossing && route.links ? route.links[part]?.rise : undefined;
+    if (crossing && receipt?.crossMap && !Number.isFinite(rise)) throw new Error('Missing crossing height');
+    return {gate, anchor: anchor(route.id, part, point, here), height: here[1], rise,
       routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label: labels[i],
-      point: coherent ? project(here) : null, crossing: marker === '衔接'};
+      point: coherent ? project(here) : null, crossing};
   });
   return {steps, lines};
 }
