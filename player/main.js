@@ -3,6 +3,7 @@ import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
 import {walkView, pathView} from './views/geometry.js';
+import {records} from './views/records.js';
 import {guidance} from './views/landmarks.js';
 import {graceDirectory} from './views/graces.js';
 import {bindPanel} from './views/layout.js';
@@ -13,7 +14,7 @@ const page = $('page'), input = $('search');
 const request = startClient();
 const home = {page: 'explore'};
 let session, sheet, progress, directory, current, lastWalk, graces;
-let graceById;
+let graceById, cycles;
 let travelAvailable = false;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane = 0;
@@ -127,13 +128,6 @@ function preview(id) {
   return render(entry);
 }
 
-function showCycle() {
-  const records = Object.values(progress.store.state.view.records);
-  const collected = records.filter(r => r.kind === 'claim' && r.history.at(-1).value === true);
-  page.replaceChildren(...ui.title('本周目', '我的记录', '已领取 ' + collected.length + ' 组奖励'),
-    ui.actions(ui.button('导出进度', 'export'), ui.button('回到地图', 'home')));
-}
-
 async function showEntry({location, view}, task) {
   const {itemId, siteId, sourceId, claimId} = location;
   const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
@@ -160,7 +154,7 @@ async function showEntry({location, view}, task) {
   if (location.page === 'graces') {
     await graces.show({location, view});
   } else if (location.page === 'cycle') {
-    showCycle();
+    await cycles.show();
   } else if (detail?.state === 'terrain') {
     ui.terrain(page, detail);
   } else if (!itemId && location.page !== 'march') {
@@ -335,7 +329,12 @@ async function act(action, id) {
     case 'select': case 'clear': case 'invert': case 'undo-graces': case 'served': case 'reset-area':
     case 'lit': case 'locate': return graces.act(action, id);
     case 'home': return visit({...home, origin: target.origin}, {camera: map.camera(), panel: 'reading'});
-    case 'cycle': return visit({page: 'cycle'}, {camera: map.camera()});
+    case 'cycle': return visit({page: 'cycle', origin: target.origin}, {camera: map.camera()});
+    case 'import': case 'merge': case 'cancel-import': case 'undo-import': case 'switch':
+    case 'new-character': case 'new-cycle': case 'rename':
+      if (target.page !== 'cycle') return;
+      if (['switch', 'new-character', 'new-cycle'].includes(action)) travelAvailable = false;
+      return cycles.perform(action, id);
     case 'expand': return sheet.change('reading');
     case 'collapse': return sheet.change('closed');
     case 'back': return session.canGoBack ? session.back() : visit(home, {}, true);
@@ -441,7 +440,10 @@ async function start() {
   const metadata = await request('open', {root, pin: config.pin});
   const index = await request('catalog');
   directory = {...index, ...metadata};
-  progress = await cycle(index, metadata.version.snapshotId);
+  progress = await cycle(index, metadata.version.snapshotId, incoming => {
+    const arrivals = Object.values(incoming.records).filter(row => row.kind === 'journey');
+    if (arrivals.length) return request('verify-arrivals', arrivals);
+  });
   graceById = new Map(directory.graces.map(g => [g.id, g]));
   const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
   session = createSession({
@@ -451,6 +453,7 @@ async function start() {
       [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
     onRestore: render,
   });
+  cycles = records({page, progress, render, report: reportSave, session});
   sheet = bindPanel(map, session);
   graces = graceDirectory({page, progress, graces: directory.graces, map, request, session, report: reportSave,
     async locate(grace) {
@@ -461,14 +464,14 @@ async function start() {
       map.focus(grace.position.point, 1.3);
     },
   });
-  progress.store.events.addEventListener('invalidate', async () => {
+  progress.shelf.events.addEventListener('invalidate', async () => {
     if (progress.store.state.pending || progress.store.state.busy) return;
     await progress.store.refresh();
     if ((current?.target && lastWalk) || current?.choices) {
       saveReading();
       await render(session.current);
     }
-    else if (session.current.location.page === 'cycle') showCycle();
+    else if (session.current.location.page === 'cycle' && !progress.shelf.importing) await cycles.show();
     else if (session.current.location.page === 'graces') graces.updateMarks();
   });
   if (session.rejected) toast('链接中的目标无法还原，请重新选择。');

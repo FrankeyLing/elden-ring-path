@@ -151,6 +151,8 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .option:disabled strong { color: var(--muted); }
 .callout button.link { display: block; }
 .key-count { color: #ffe1c3; }
+#cycle-label { padding: 9px; flex: 1 0 60%; min-width: 0; border: 1px solid var(--rim); background: #0f1918; }
+.review:not(:empty) { border-left: 3px solid var(--jade); padding: 12px; background: #b2e4d309; }
 .kit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .kit button { font-size: .9rem; }
 .kit button[aria-pressed="true"] { background: #efd09620; border-color: var(--gold); color: var(--gold); }

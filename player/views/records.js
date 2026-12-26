@@ -1,0 +1,110 @@
+import {actions, button, node, title} from './panel.js';
+import {previewUndo} from '../../core/dist/progress/index.js';
+
+function summary({groups, conflicts}) {
+  const {graces, mechanisms, claims, journeys} = groups;
+  return node('p', '赐福 ' + graces + ' · 机关 ' + mechanisms + ' · 领取 ' + claims +
+    ' · 行程和待办 ' + journeys + (conflicts ? '，其中 ' + conflicts + ' 项有冲突。' : '。'));
+}
+
+export function records({page, progress, render, report, session}) {
+  const {shelf} = progress;
+  let profiles = [], review, serial = 0;
+
+  function showReview() {
+    const box = node('section', '', 'review');
+    box.setAttribute('role', 'status');
+    if (!review) return box;
+    if (review.status === 'choice') {
+      box.append(node('h2', '两台设备改过相同的记录'), summary(review.summary),
+        node('p', '请为全部冲突选一次。其他新增记录会自动合并。'),
+        actions(button('保留本机', 'merge', 'local'), button('采用导入文件', 'merge', 'incoming', 'primary')));
+    } else if (review.status === 'saved' || review.status === 'unchanged') {
+      const message = review.status === 'unchanged' ? '没有新记录' : review.other ?
+        '已单独保存为「' + review.name + '」' : '已合并到当前周目';
+      box.append(node('h2', message), summary(review.summary));
+    } else {
+      box.append(node('p', review.message || '这次导入没有写入。可以重试并重新核对差异。', 'callout warn'));
+      if (shelf.importing) box.append(button('重试导入', 'merge'));
+    }
+    if (shelf.importing) box.append(button('取消导入', 'cancel-import', null, 'link'));
+    return box;
+  }
+
+  async function show() {
+    const token = ++serial;
+    const snapshot = progress.store.state.view;
+    const total = progress.marked('claim').length;
+    const edit = node('input');
+    edit.placeholder = '角色与周目名称';
+    edit.setAttribute('aria-label', edit.placeholder);
+    edit.maxLength = 50;
+    edit.id = 'cycle-label';
+    const picker = node('input');
+    picker.type = 'file';
+    picker.hidden = true;
+    picker.id = 'cycle-file';
+    picker.accept = '.json,application/json';
+    picker.onchange = () => { if (picker.files[0]) perform('file', picker.files[0]); };
+    const toolbar = actions(button('导出进度', 'export'), button('导入文件', 'import'), button('返回', 'back'));
+    const undo = previewUndo(snapshot, 'import');
+    page.replaceChildren(...title('本周目', shelf.label(snapshot), '已领取 ' + total + ' 组奖励'),
+      toolbar, picker, showReview());
+    if (undo.receipt && undo.restore.length) {
+      page.append(button('撤销上次导入', 'undo-import', null, 'link'));
+      if (undo.protectedEdits.length)
+        page.append(node('p', '撤销时会保留之后又改过的 ' + undo.protectedEdits.length + ' 项。'));
+    }
+    if (shelf.importing) return;
+    const list = node('div');
+    page.append(node('h2', '切换周目'), list,
+      node('div', '可以先输入名称，再选择重命名、新周目或新角色。', 'secondary'),
+      actions(edit, button('重命名', 'rename')), actions(button('新周目', 'new-cycle'), button('新角色', 'new-character')));
+    try {
+      const rows = await shelf.profiles();
+      if (token !== serial || !list.isConnected) return;
+      profiles = rows;
+      for (const [i, row] of rows.entries()) {
+        const control = button(row.name + (row.current ? ' · 当前' : ''), 'switch', i, 'row');
+        control.disabled = row.current;
+        list.append(control);
+      }
+    } catch {
+      list.append(node('p', '无法读取周目列表，可以先导出当前记录。'));
+    }
+  }
+
+  async function perform(action, id) {
+    const current = progress.store.state.view;
+    const name = page.querySelector('#cycle-label')?.value.trim();
+    try {
+      if (action === 'import') return page.querySelector('#cycle-file').click();
+      if (action === 'file') review = await shelf.prepare(id);
+      else if (action === 'merge') review = await shelf.apply(id);
+      else if (action === 'cancel-import') {
+        shelf.cancel();
+        review = null;
+      } else if (action === 'undo-import') {
+        const result = await progress.undo('import');
+        report(result.status);
+        review = null;
+      } else {
+        const next = action === 'switch' ? profiles[id].ids : {
+          characterId: action === 'new-character' ? crypto.randomUUID() : current.characterId,
+          cycleId: action === 'rename' ? current.cycleId : crypto.randomUUID(),
+        };
+        await shelf.activate(next, action === 'switch' ? undefined : name || '周目 ' + next.cycleId.slice(0, 8));
+        review = null;
+        session.invalidate();
+      }
+    } catch (error) {
+      const message = error.code === 'incompatible' ? '此文件来自其他资料版本，尚无可用的对应关系。' :
+        error instanceof RangeError ? '文件过大，请检查导出的进度文件。' :
+        progress.store.state.pending ? '本次修改尚未保存。请先重试保存。' :
+        '无法读取这份记录。请核对文件格式、版本和浏览器存储空间。';
+      review = {status: 'error', message};
+    }
+    if (session.current.location.page === 'cycle') await render(session.current);
+  }
+  return {show, perform};
+}

@@ -48,6 +48,19 @@ async function atomic(key, decode, revision, next, raw) {
   }
 }
 
+export async function savedCycles() {
+  const db = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(tableName).objectStore(tableName).getAllKeys();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function openProgressStore({program, scope, accepts, beforeWrite}) {
   const empty = program.createProgress(scope);
   const {characterId, cycleId, dataVersion} = empty;

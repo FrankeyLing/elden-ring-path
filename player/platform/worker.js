@@ -5,6 +5,7 @@ import {createCatalog} from '../../core/dist/catalog/index.js';
 import {indexFeatured, listPlaces, localAccess} from './places.js';
 
 let edition, guide, catalog, network, book;
+const pickups = new Map();
 const requests = new Map();
 
 async function open({root, pin}, signal) {
@@ -23,6 +24,7 @@ async function loadIndex(signal) {
     for (const site of row.sites) {
       claims.add(site.claimId);
       sites.push(site.siteId);
+      pickups.set(site.siteId, site.access);
     }
   }
   return {graces: data.graces, items: data.items.map(row => row.id), claims: [...claims], sites,
@@ -121,8 +123,36 @@ async function plan(data, signal) {
     origin: origin && catalog.grace(origin), available, revision};
 }
 
+async function verifyArrivals(records, signal) {
+  const graph = await networkForEdition(signal);
+  const requested = new Map();
+  for (const {id, history} of records) {
+    const pickup = pickups.get(id);
+    for (const {value} of history) {
+      if (!value) continue;
+      const [routeId, part, point, ...position] = JSON.parse(value);
+      const from = routeId === pickup?.routeId ? pickup.origin : graph.byId(routeId)?.from;
+      if (!from) throw new Error('Unknown landmark');
+      const group = requested.get(routeId) ?? {from, marks: []};
+      group.marks.push({part, point, position});
+      requested.set(routeId, group);
+    }
+  }
+  for (const [id, {from, marks}] of requested) {
+    const route = await edition.route(id, from, signal);
+    const indices = new Set(route.guide.steps.map(([p, i]) => p + '/' + i));
+    for (const {part, point, position} of marks) {
+      const xyz = route.parts[part]?.points[point];
+      if (!indices.has(part + '/' + point) || !xyz || !xyz.every((x, i) => x === position[i]))
+        throw new Error('Unverified landmark');
+    }
+  }
+  return true;
+}
+
 async function query(action, data, signal) {
   switch (action) {
+    case 'verify-arrivals': return verifyArrivals(data, signal);
     case 'open': return open(data, signal);
     case 'catalog': return loadIndex(signal);
     case 'plane': return edition.resource('maps/' + guide.assets[data][0].slice('/assets/maps/'.length), signal);
