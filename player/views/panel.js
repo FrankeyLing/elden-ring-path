@@ -4,6 +4,7 @@ import {nextButton, todo} from './continuation.js';
 import {sharePanel, sharedNotice} from './share.js';
 import {prepare, receipt, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
+import {approaches} from './comparison.js';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
@@ -27,7 +28,8 @@ export function results(page, response, hint) {
   for (const {entry, field, label} of rows) {
     const info = entry.kind === 'grace' ? [hint(entry)] :
       [entry.en, field === 'alias' ? '别名 · ' + label : ''];
-    page.append(row(entry.name, kinds[entry.kind], info.filter(Boolean).join(' · '), 'item', entry.id));
+    page.append(row(entry.name, field === 'category' ? label : kinds[entry.kind],
+      info.filter(Boolean).join(' · '), 'item', entry.id));
   }
   const turns = [];
   if (offset) turns.push(button('上一页', 'offset', Math.max(0, offset - 30)));
@@ -144,44 +146,6 @@ export function march(page, detail, walk, active) {
   if (active == null) stepList(page, steps);
 }
 
-const reasons = {
-  'unlit-arrival': '请确认落点赐福已点亮',
-  'unlit-departure': '请确认出发赐福已点亮',
-  'departure': '尚未核实此处可传送出发',
-  'arrival': '尚未核实此处可传送落地',
-  'condition': '请确认游戏当前允许传送',
-  'missing-approach': '缺少完整前段，可以改看当地攻略',
-  'no-transfer': '未找到可用传送',
-  same: '已在当地出发赐福',
-  rules: '当前资料缺少传送规则',
-  budget: '尚未算完，请重试',
-};
-
-function approaches(page, plan) {
-  const group = node('div', '', 'comparison');
-  page.append(node('h2', '从「' + plan.origin.name + '」出发'), group);
-  for (const [mode, label] of [['walk', '步行'], ['travel', '快速旅行']]) {
-    const result = plan.answers[mode];
-    const card = button('', 'mode', mode, 'option');
-    card.setAttribute('aria-pressed', String(plan.mode === mode));
-    card.disabled = result.state !== 'available';
-    card.append(node('strong', label));
-    if (card.disabled) card.append(node('small', reasons[result.reason] ?? '暂时无法连接'));
-    else {
-      const path = result.path;
-      card.append(node('div', path.walkingMeters + ' 米'));
-      const transfer = path.sections.filter(s => s.kind === 'travel');
-      const subtitle = transfer.length ? transfer.map(s => s.action).join('，') : '全程步行';
-      card.append(node('small', subtitle), node('small', '传送 ' + path.transfers + ' 次'));
-    }
-    group.append(card);
-  }
-  const declaration = button(plan.available ? '本次允许传送 · 取消' : '游戏当前允许传送', 'availability');
-  declaration.setAttribute('aria-pressed', String(plan.available));
-  page.append(actions(declaration, button('当地攻略', 'mode', 'local')));
-  if (plan.mode === 'local') page.append(node('p', '下方显示当地攻略。选中走法后即可查看完整行程。', 'secondary'));
-}
-
 function confirmAt(page, steps, active, run, view) {
   const current = steps[active];
   const here = node('div', '正在查看 · ' + (current.label || current.title), 'eyebrow');
@@ -274,24 +238,26 @@ export function guide(page, detail, walk, active, progress, view) {
     navigateStep(page, steps, active, run);
     if (!preview) confirmAt(page, steps, active, run, view);
   } else {
-    if (walk.plan.origin && !detail.shared) approaches(page, walk.plan);
+    const gaps = steps.filter(step => step.crossing);
+    const count = gaps.reduce((n, step) => n + (!opened(step.gate) && step.gate?.keys || 0), 0);
+    const keys = count ? node('strong', '准备 ' + count + ' 把石剑钥匙', 'key-count') : null;
+    const compare = walk.plan.origin && !detail.shared;
+    if (compare) approaches(page, walk.plan, {steps, opened, planes, keys});
     page.append(node('p', '从「' + (walk.origin ?? origin).name + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
     if (!detail.shared) page.append(button('从其他赐福出发', 'graces', null, 'link'));
     prepare(page, grant, detail.reward);
-    const gaps = steps.filter(step => step.crossing);
     if (gaps.length) {
       page.append(node('h2', '出发前确认'));
       for (const step of gaps) {
-        const part = node('div', '', opened(step.gate) ? 'callout' : 'callout warn');
+        const part = node('div', '', opened(step.gate) ? 'callout confirmed' : 'callout warn');
         part.append(node('strong', step.title), node('span', step.hint));
         if (step.gate && !preview) part.append(button(opened(step.gate) ? '撤销开门记录' : '本周目已打开',
           'gate', step.gate.id, 'link'));
         page.append(part);
       }
     }
-    const keys = gaps.reduce((n, step) => n + (!opened(step.gate) && step.gate?.keys || 0), 0);
-    if (keys) page.append(node('strong', '准备 ' + keys + ' 把石剑钥匙', 'key-count'));
+    if (keys && !compare) page.append(keys);
     if (grant.details.warning) page.append(node('p', grant.details.warning, 'callout warn'));
     if (!preview) startGuide(page, steps, run);
   }

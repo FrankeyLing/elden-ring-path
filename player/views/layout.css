@@ -25,7 +25,6 @@ main:has(.erm-map[data-compact]) #layerSelect { max-width: calc(100% - 172px); }
 @media (max-width: 540px) {
   header { gap: 5px; padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
   form { padding-inline: 8px; }
-  .option { grid-template-columns: auto minmax(0, 1fr); }
   #pending { column-gap: 4px; }
 }
 @media (max-width: 360px) {

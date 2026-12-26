@@ -144,18 +144,25 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 }
 .profile button[aria-current="true"] { border-color: var(--gold); color: var(--gold); background: #efd09620; }
 .landmarks .row { border-left: 2px solid var(--rim); padding: 8px 12px; }
-.comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 9px; }
-.option { text-align: left; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--rim); padding: 13px; }
+.preparation { margin-bottom: 12px; color: var(--gold); font-size: .86rem; }
+.passages { list-style: none; padding: 0; margin: 3px 0; display: flex; flex-wrap: wrap; color: var(--pale); }
+.passages li:not(:last-child)::after { content: '›'; margin-inline: .5em; color: var(--gold); }
+.confirmed, .callout.confirmed strong { color: var(--muted); }
+.callout.confirmed { background: #b7c2b809; border-color: var(--rim); }
+.comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 9px; }
+.option { text-align: left; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--rim); padding: 11px; }
 .option strong { color: var(--gold); letter-spacing: .08em; }
-.option div { font: 1.42rem/1.4 var(--serif); font-variant-numeric: tabular-nums; }
-.option small { color: var(--muted); }
+.option small { display: block; color: var(--muted); }
+.cost { margin-top: auto; padding-top: 6px; display: grid; column-gap: .65rem;
+  align-items: baseline; font-size: .86rem; font-variant-numeric: tabular-nums; color: var(--jade); }
+.cost span:first-child { font-size: 1rem; font-weight: 600; color: var(--pale); }
 .option[aria-pressed="true"] { background: #dbb8791c; border-color: var(--gold); }
 .option:disabled { opacity: 1; cursor: default; background: #0d191844; }
-@media (max-width: 540px) {
+@media (max-width: 720px), (max-height: 470px) {
   .comparison { grid-template-columns: minmax(0, 1fr); }
-  .option { display: grid; grid-template-columns: auto 1fr; align-items: center; }
-  .option div { justify-self: end; }
-  .option small { grid-column: 1 / -1; }
+  .option { display: block; padding: 9px 12px; }
+  .option small { display: inline; margin-left: .6em; }
+  .cost { display: flex; flex-wrap: wrap; padding-top: 2px; }
 }
 .option:disabled strong { color: var(--muted); }
 .callout button.link { display: block; }
