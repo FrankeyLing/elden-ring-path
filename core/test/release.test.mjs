@@ -56,7 +56,11 @@ test('registries share the bounded decompressor and reject ambiguous metadata', 
 test('connection evidence must describe the requested original route', async () => {
   const f = await fixture();
   const edition = await openEdition(f.source, f.reference);
+  const fetched = await edition.connection(id, origin);
+  fetched.routeId = 'edited';
   assert.equal((await edition.connection(id, origin)).routeId, id);
+  assert.equal(f.calls.length, 3);
+  await assert.rejects(edition.connection(id, origin, AbortSignal.abort()), {name: 'AbortError'});
   await assert.rejects(edition.connection(id, 'other'), {code: 'damaged'});
   const mismatch = await fixture({proofDigest: '0'.repeat(64)});
   const stale = await openEdition(mismatch.source, mismatch.reference);

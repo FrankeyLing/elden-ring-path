@@ -89,20 +89,39 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
 
   // Each open version owns its cache. A failed or cancelled fetch leaves no entry.
   // 缓存只属于打开的版本。读取失败或取消时不写入缓存。
-  const locations = new Map<string, Record<string, unknown>>();
+  const budget = 6 * 1024 * 1024;
+  const tables = new Map<string, {data: Record<string, unknown>; size: number}>();
+  let cached = 0;
   let lastPack: { ref: FileRef; content: Bytes } | undefined;
+
+  async function table(name: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const saved = tables.get(name);
+    if (saved) {
+      tables.delete(name);
+      tables.set(name, saved);
+      return saved.data;
+    }
+    const bytes = await resource(name, signal);
+    signal?.throwIfAborted();
+    const data = parse(bytes, name);
+    const size = bytes.byteLength;
+    if (size > budget || tables.has(name)) return data;
+    while (cached + size > budget) {
+      const [key, entry] = tables.entries().next().value!;
+      cached -= entry.size;
+      tables.delete(key);
+    }
+    tables.set(name, {data, size});
+    cached += size;
+    return data;
+  }
 
   async function routeEntry(id: string, origin: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
     check(/^[a-z][a-z0-9_-]{0,127}$/.test(id) && !!origin, 'Invalid route request');
     const prefix = (await digest(encoder.encode(id))).slice(0, 2);
-    const name = 'routes/' + prefix;
-    let bucket = locations.get(name);
-    if (!bucket) {
-      bucket = parse(await resource(name, signal), name);
-      if (locations.size >= 8) locations.delete(locations.keys().next().value!);
-      locations.set(name, bucket);
-    }
+    const bucket = await table('routes/' + prefix, signal);
     if (!Object.hasOwn(bucket, id)) throw new ResourceError('missing', id);
     const entry = object(bucket[id], id);
     check(entry.origin === origin, id);
@@ -111,12 +130,11 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
 
   async function connection(id: string, origin: string, signal?: AbortSignal) {
     const {entry, prefix} = await routeEntry(id, origin, signal);
-    const name = 'connections/' + prefix;
-    const table = parse(await resource(name, signal), name);
-    if (!Object.hasOwn(table, id)) throw new ResourceError('missing', id);
-    const proof = object(table[id], id);
+    const proofs = await table('connections/' + prefix, signal);
+    if (!Object.hasOwn(proofs, id)) throw new ResourceError('missing', id);
+    const proof = object(proofs[id], id);
     check(proof.routeId === id && isDigest(proof.digest) && proof.digest === entry.sha256, id);
-    return proof;
+    return structuredClone(proof);
   }
 
   async function route(id: string, origin: string, signal?: AbortSignal) {
