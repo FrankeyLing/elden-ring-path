@@ -16,5 +16,5 @@
     "noEmitOnError": true,
     "newLine": "lf"
   },
-  "include": ["release/**/*.ts", "catalog/**/*.ts", "journey/**/*.ts", "progress/**/*.ts", "shared/**/*.ts"]
+  "include": ["history/**/*.ts", "release/**/*.ts", "catalog/**/*.ts", "journey/**/*.ts", "progress/**/*.ts", "shared/**/*.ts"]
 }

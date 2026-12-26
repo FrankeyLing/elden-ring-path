@@ -49,6 +49,7 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
     check(Number.isSafeInteger(facts.keys) && facts.keys >= 0 && Number.isSafeInteger(budget) && budget > 0, 'budget');
     const weight = weights[preference];
     const gates = new Set<string>();
+    const blocked = new Set<string>();
     const sensitive = new Set<string>();
     const lit = rules?.graces ? Array.from(facts.lit).filter(id => rules.graces.has(id)).sort() : [];
     let examined = 0;
@@ -79,10 +80,10 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
           if (sensitive.has(edge.to) && base.route.some(s => s.from === edge.to)) return;
           const has = (id: string) => facts.fulfilled.has(id) || base.opened.includes(id);
           const condition = edge.conditions?.find(id => !has(id));
-          if (condition) { gates.add(condition); return; }
+          if (condition) { gates.add(condition); blocked.add(edge.id); return; }
           let {keys, opened} = base;
           if (edge.unlock && !has(edge.unlock.id)) {
-            if (edge.unlock.keys > keys) { gates.add(edge.unlock.id); return; }
+            if (edge.unlock.keys > keys) { gates.add(edge.unlock.id); blocked.add(edge.id); return; }
             keys -= edge.unlock.keys;
             opened = [...opened, edge.unlock.id].sort();
           }
@@ -120,7 +121,8 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
       const answer = (route: Candidate | undefined) => route ?
         {state: 'available' as const, route: route.route, score: route.score, remainingKeys: route.keys, opened: route.opened} :
         {state: examined >= budget && cycle ? 'budget' as const : state};
-      return {walk: answer(walk), travel: answer(cycle ? undefined : travel), examined, gates: [...gates].sort()};
+      return {walk: answer(walk), travel: answer(cycle ? undefined : travel), examined,
+        gates: [...gates].sort(), blockedEdges: [...blocked].sort()};
     }
   }
   function solve(query: Search) {

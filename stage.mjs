@@ -35,6 +35,7 @@ for (const folder of ['player', 'dist']) {
   const base = folder === 'player' ? source : runtime;
   for (const path of await readdir(join(base, folder), {recursive: true})) {
     if (!/\.(?:css|js)$/.test(path)) continue;
+    if (folder === 'dist' && path.split(/[\\/]/)[0] === 'history') continue;
     const relative = join(folder, path);
     await copy(base, relative, folder === 'player' ? relative : join('core', relative));
   }
