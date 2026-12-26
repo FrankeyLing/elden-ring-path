@@ -1,0 +1,43 @@
+# 交界地行路图 · 公共程序
+
+玩家网页、离线验收和制作命令通过发布的程序包读取同一份数据。当前程序包的版本为 `1.0.0-alpha.2`。使用 Node.js 22.18 或更新版本，在本目录运行以下命令。
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm pack --ignore-scripts
+```
+
+编译器会把运行模块和类型定义写入 `dist`。调用方可安装上一步生成的本地压缩包。浏览器可以直接加载同一目录下的模块。
+
+## 行程与分享
+
+`@elden-ring-path/program/journey` 会核对本次查询的目标、起点、版本和进度修订号。页面可以按[行程契约](journey/README.md)读取任意一段，也可以用原有顺序还原分享的路线。地窖封印、单向落点和黄金种子的样例见 `test/journey.test.mjs`。
+
+## 周目进度
+
+`@elden-ring-path/program/progress` 提供批量登记、导入、合并、撤销及旧档迁移。调用方应按[进度模块说明](progress/README.md)核对角色、周目和预期修订号，再提交到设备存储。测试用例在 `test/progress.test.mjs`。
+
+## 资源读取
+
+程序通过 `@elden-ring-path/program/release` 打开指定版本。入口配置包含可信清单的字节数、内容摘要、程序版本和分发范围。存放静态文件的目录地址须以斜线结尾。下面的函数在用户选定路线后才读取对应的定位表和路线包。
+
+```js
+import { openEdition, webSource } from '@elden-ring-path/program/release';
+
+export async function openWalk(directory, edition, routeId, origin, signal) {
+  const data = await openEdition(webSource(directory), edition, signal);
+  return data.route(routeId, origin, signal);
+}
+```
+
+例如，`routeId` 为 `twinblade` 时，调用方应从本版的 `player-guide` 目录取出发赐福编号。选错赐福会在下载路线包前报错。`resource` 负责按名称读取已登记的资源，`registry` 会额外核对资料和规则版本。更换版本时要重新打开清单，已打开的版本会保留自己的缓存。
+
+| 错误 | 复核位置 |
+| --- | --- |
+| `missing` | 版本清单的资源名、路线编号及数据站点的响应 |
+| `damaged` | 下载长度、内容摘要、解压后大小、路线在包内的位置与起点 |
+| `incompatible` | 程序版本和最低读取器版本 |
+| `restricted` | 本次运行环境与清单是否具有相同分发范围 |
+
+`test/release.test.mjs` 保留了缺件、串版、截断和中止操作的复现输入。

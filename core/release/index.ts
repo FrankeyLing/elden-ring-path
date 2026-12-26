@@ -1,0 +1,123 @@
+import {
+  check, digest, isDigest, object, parse, ResourceError, unpack, verify,
+  type Bytes, type FileRef, type Source,
+} from './bytes.js';
+
+export { digest, isDigest, ResourceError, webSource, type Bytes, type FileRef, type Source } from './bytes.js';
+
+const readerVersion = 1;
+const fileLimit = 64 * 1024 * 1024;
+const packLimit = 8 * 1024 * 1024;
+const encoder = new TextEncoder();
+
+export type Edition = Readonly<{
+  manifest: FileRef;
+  programVersion: string;
+  audience: 'internal' | 'public';
+}>;
+
+function positive(value: unknown, max = fileLimit): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= max;
+}
+
+function file(value: unknown, name: string): FileRef {
+  const { sha256, size } = object(value, name);
+  check(isDigest(sha256) && positive(size), name);
+  return { sha256, size };
+}
+
+function label(value: unknown, name: string): string {
+  check(typeof value === 'string' && value.trim().length > 0, name);
+  return value;
+}
+
+export async function openEdition(source: Source, expected: Edition, signal?: AbortSignal) {
+  const manifest = file(expected.manifest, 'manifest');
+  check(manifest.size <= 1024 * 1024, 'Manifest too large');
+  const bytes = await source('manifest.json', manifest.size, signal);
+  await verify(bytes, manifest, 'manifest');
+  const data = parse(bytes, 'manifest');
+  if (data.formatVersion !== readerVersion || !positive(data.minReaderVersion, readerVersion)
+      || data.programVersion !== expected.programVersion) {
+    throw new ResourceError('incompatible', 'Unsupported program or data version');
+  }
+  if (!['public', 'internal'].includes(expected.audience) || data.audience !== expected.audience)
+    throw new ResourceError('restricted', 'Wrong distribution scope');
+  check(isDigest(data.snapshotId), 'Invalid snapshot');
+  const version = Object.freeze({
+    manifest: manifest.sha256, snapshotId: data.snapshotId, rulesVersion: label(data.rulesVersion, 'rulesVersion'),
+    programVersion: label(data.programVersion, 'programVersion'), toolVersion: label(data.toolVersion, 'toolVersion'),
+  });
+  const resources = new Map<string, FileRef>();
+  for (const [name, value] of Object.entries(object(data.resources, 'resources'))) {
+    check(/^[\w.-]+(?:\/[\w.-]+)*$/.test(name) && !name.split('/').some(k => k === '.' || k === '..'), name);
+    resources.set(name, file(value, name));
+  }
+  check(resources.size > 0, 'Empty resource directory');
+
+  async function read(ref: FileRef, signal?: AbortSignal): Promise<Bytes> {
+    signal?.throwIfAborted();
+    const path = `objects/${ref.sha256}.bin`;
+    const content = await source(path, ref.size, signal);
+    await verify(content, ref, path);
+    signal?.throwIfAborted();
+    return content;
+  }
+
+  async function resource(name: string, signal?: AbortSignal): Promise<Bytes> {
+    const ref = resources.get(name);
+    if (!ref) throw new ResourceError('missing', name);
+    return read(ref, signal);
+  }
+
+  async function registry(name: string, signal?: AbortSignal) {
+    const value = parse(await resource(name, signal), name);
+    check(value.snapshotId === version.snapshotId, name);
+    if (name !== 'walk-index') check(value.rulesVersion === version.rulesVersion, name);
+    return value;
+  }
+
+  // Each open version owns its cache. A failed or cancelled fetch leaves no entry.
+  // 缓存只属于打开的版本。读取失败或取消时不写入缓存。
+  const locations = new Map<string, Record<string, unknown>>();
+  let lastPack: { ref: FileRef; content: Bytes } | undefined;
+
+  async function route(id: string, origin: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    check(/^[a-z][a-z0-9_-]{0,127}$/.test(id) && !!origin, 'Invalid route request');
+    const prefix = (await digest(encoder.encode(id))).slice(0, 2);
+    const name = 'routes/' + prefix;
+    let bucket = locations.get(name);
+    if (!bucket) {
+      bucket = parse(await resource(name, signal), name);
+      if (locations.size >= 8) locations.delete(locations.keys().next().value!);
+      locations.set(name, bucket);
+    }
+    if (!Object.hasOwn(bucket, id)) throw new ResourceError('missing', id);
+    const entry = object(bucket[id], id);
+    const { offset, unpacked } = entry;
+    const pack = file(entry.pack, id);
+    const part = file(entry, id);
+    check(entry.origin === origin && positive(unpacked, packLimit) && pack.size <= packLimit
+      && typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0
+      && offset + part.size <= unpacked, id);
+    if (lastPack?.ref.sha256 !== pack.sha256) {
+      const content = await unpack(await read(pack, signal), unpacked);
+      signal?.throwIfAborted();
+      lastPack = { ref: pack, content };
+    }
+    check(lastPack.ref.size === pack.size && lastPack.content.length === unpacked, id);
+    const slice = lastPack.content.subarray(offset, offset + part.size);
+    await verify(slice, part, id);
+    signal?.throwIfAborted();
+    const value = parse(slice, id);
+    check(value.id === id && value.version === version.snapshotId && Array.isArray(value.parts)
+      && value.parts.length > 0 && (value.origin === origin ||
+        (value.origin === undefined && !id.startsWith('walk-') && !id.startsWith('grace-'))), id);
+    return value;
+  }
+
+  return Object.freeze({ version, resource, registry, route });
+}
+
+export type OpenEdition = Awaited<ReturnType<typeof openEdition>>;

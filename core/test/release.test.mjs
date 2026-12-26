@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { digest, openEdition, webSource } from '../dist/release/index.js';
+
+const json = value => new TextEncoder().encode(JSON.stringify(value));
+const snapshotId = '8'.repeat(64);
+const id = 'walk-fog';
+const origin = 'grace-ruins';
+const sample = { version: snapshotId, id, origin, parts: [{ gate: 'seal' }] };
+
+async function fixture({ changeIndex, changeManifest, changePack, changeRoute } = {}) {
+  const files = new Map();
+  const calls = [];
+  const make = async bytes => ({ size: bytes.length, sha256: await digest(bytes) });
+  async function store(bytes) {
+    const ref = await make(bytes);
+    files.set('objects/' + ref.sha256 + '.bin', bytes);
+    return ref;
+  }
+  const prefix = (await digest(new TextEncoder().encode(id))).slice(0, 2);
+  const route = json({ ...sample, ...changeRoute });
+  const packet = Buffer.concat([json({}), route]);
+  const pack = await store(changePack ?? gzipSync(packet));
+  const entry = { ...await make(route), origin, pack, offset: 2, unpacked: packet.length, ...changeIndex };
+  const index = await store(json({ [id]: entry }));
+  const flags = { snapshotId, rulesVersion: 'first', programVersion: '1.0', toolVersion: 'first' };
+  const manifest = json({
+    ...flags, formatVersion: 1, minReaderVersion: 1, audience: 'internal',
+    resources: { ['routes/' + prefix]: index, guide: await store(json(flags)) },
+    ...changeManifest,
+  });
+  files.set('manifest.json', manifest);
+  const reference = { manifest: await make(manifest), programVersion: flags.programVersion, audience: 'internal' };
+  const source = async name => {
+    calls.push(name);
+    assert(files.has(name), name);
+    return files.get(name);
+  };
+  return { source, files, calls, reference, packPath: 'objects/' + pack.sha256 + '.bin' };
+}
+
+test('a fresh query fetches the manifest, its index shard and one intact pack', async () => {
+  const { source, reference, calls } = await fixture();
+  const opened = await openEdition(source, reference);
+  assert.deepEqual(calls, ['manifest.json']);
+  const first = await opened.route(id, origin);
+  assert.deepEqual(first, sample);
+  first.parts.length = 0;
+  assert.deepEqual(await opened.route(id, origin), sample);
+  assert.equal(calls.length, 3);
+  assert.equal((await opened.registry('guide')).snapshotId, snapshotId);
+  await assert.rejects(opened.resource('not-listed'), { code: 'missing' });
+});
+
+test('wrong departure and cancelled requests cannot issue a pack read', async () => {
+  const { source, reference, calls } = await fixture();
+  const opened = await openEdition(source, reference);
+  await assert.rejects(opened.route(id, origin, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(calls.length, 1);
+  await assert.rejects(opened.route(id, 'another-grace'), { code: 'damaged' });
+  assert.equal(calls.length, 2);
+});
+
+test('a truncated download is retried without fetching a second index', async () => {
+  const { source, reference, files, calls, packPath } = await fixture();
+  const opened = await openEdition(source, reference);
+  const complete = files.get(packPath);
+  files.set(packPath, complete.slice(0, -1));
+  await assert.rejects(opened.route(id, origin), { code: 'damaged' });
+  files.set(packPath, complete);
+  assert.deepEqual(await opened.route(id, origin), sample);
+  assert.deepEqual(calls.slice(2), [packPath, packPath]);
+});
+
+test('deployment scope, format and program versions are enforced before map access', async () => {
+  const { source, reference } = await fixture();
+  await assert.rejects(openEdition(source, { ...reference, audience: 'public' }), { code: 'restricted' });
+  await assert.rejects(openEdition(source, { ...reference, programVersion: 'older' }), { code: 'incompatible' });
+  for (const changeManifest of [{ minReaderVersion: 2 }, { formatVersion: 0 }]) {
+    const f = await fixture({ changeManifest });
+    await assert.rejects(openEdition(f.source, f.reference), { code: 'incompatible' });
+  }
+});
+
+test('manifest and location corruption cannot reach a different resource', async () => {
+  const { source, reference, files } = await fixture();
+  files.get('manifest.json')[0] = 0;
+  await assert.rejects(openEdition(source, reference), { code: 'damaged' });
+  const bad = await fixture({ changeManifest: { resources: { '../data': reference.manifest } } });
+  await assert.rejects(openEdition(bad.source, bad.reference), { code: 'damaged' });
+  await assert.rejects(webSource(new URL('https://example.invalid/releases/a/'))('../b/map', 1), { code: 'damaged' });
+});
+
+test('validate unpacked size, slice, identity, version and origin even in correctly hashed packages', async () => {
+  for (const changes of [
+    { changePack: new Uint8Array([1, 2]) },
+    ...[{ unpacked: 3 }, { unpacked: 10000 }, { offset: -1 }, { offset: 1 },
+      { offset: 3 }, { sha256: '1'.repeat(64) }].map(changeIndex => ({ changeIndex })),
+    ...[{ version: '2'.repeat(64) }, { id: 'other' }, { origin: 'other' },
+      { origin: undefined }, { parts: [] }].map(changeRoute => ({ changeRoute })),
+  ]) {
+    const { source, reference } = await fixture(changes);
+    const opened = await openEdition(source, reference);
+    await assert.rejects(opened.route(id, origin), { code: 'damaged' });
+  }
+});

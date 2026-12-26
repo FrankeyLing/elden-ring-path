@@ -1,0 +1,34 @@
+# 浏览器周目存储
+
+`openProgressStore({program, scope, accepts})` 打开一个角色的一个周目。调用方传入安装包的进度模块、当前角色和周目编号、数据版本以及目录校验函数。浏览器将角色与周目组成存储键。遇到不兼容的数据版本，读取器会保留原记录并返回错误。
+
+```js
+import * as program from '@elden-ring-path/program/progress';
+import {openProgressStore} from './progress.js';
+
+const store = await openProgressStore({program, scope, accepts});
+const current = store.state.view;
+const operation = program.editProgress(current, {
+  operationId: crypto.randomUUID(),
+  expectedRevision: current.revision,
+  changes: [{kind: 'claim', id: claimId, value: true}],
+}, accepts);
+const result = await store.save(operation);
+```
+
+## 页面状态
+
+`store.state.saved` 是最后读到的持久记录。设备拒绝首次读取时，该字段为 `null`，页面可读取 `state.error` 向玩家说明原因。页面使用 `state.view` 展示当前记录。存在未保存操作时，这个视图包含玩家刚才的修改。
+
+- `save` 在同一笔浏览器数据库事务中核对修订号并写入整份快照。事务完成后才返回 `saved`。页面应在 `state.busy` 期间暂缓提交新操作。
+- 遇到 `unsaved` 时，页面应保留原位置，持续显示“尚未保存”，并提供重试与导出。后续编辑以 `state.view` 为基础。调用 `retry()` 会把所有暂存操作一起重试。调用 `exportText()` 可以取得包含这些操作的完整进度文件。
+- 其他页面先写入同一周目时，调用方会收到 `stale`、`duplicate` 或 `occupied`。灵庙冲突的返回值包含实际使用地点和追忆。若重试时出现冲突，暂存内容会继续保留。页面可调用公共模块的 `previewImport` 和 `mergeProgress`，把暂存内容合入最新的 `state.saved`。确定后调用 `save(transaction, {resolvePending: true})`。
+- `store.events` 在读写结束后发出 `change`。其他标签页提交相同角色和周目的修改后，浏览器会发出 `invalidate`。页面可在空闲时调用 `refresh()` 读回最新记录。浏览器禁用跨页通知时，页面重新获得焦点也会触发失效检查。
+
+玩家切换周目前，页面应先确认暂存操作已经写入或导出。关闭旧实例时调用 `close()`。浏览器禁止存储时，未导出的暂存操作会随页面关闭而丢失。
+
+## 浏览器复验
+
+先按[双源试装说明](../../docs/PACKED-BROWSER-TRIAL.md)安装程序包，然后从程序仓根目录运行 `node scripts/test-progress-browser.mjs "$INSTALL_ROOT"`。测试使用独立的浏览器环境和临时回环端口。
+
+测试在写入时注入配额异常，并在读回、提交及撤销时分别制造中断。另一浏览器环境从实际下载的文件恢复记录。两个标签页同时领取同一奖励、选择同一座灵庙时，测试会核对最终记录和失效通知。隔离用例还覆盖禁止存储、不同角色和周目以及不兼容的数据版本。
