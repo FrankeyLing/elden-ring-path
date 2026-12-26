@@ -36,6 +36,10 @@ function labels(record: Named): Label[] {
   put(record.name, 'name');
   put(record.en, 'en');
   for (const alias of record.aliases) put(alias, 'alias');
+  // The older map used a different family name. Keep the region suffix for exact searches.
+  // 旧地图沿用“地图残片”一名。保留地区后缀，便于精确查找。
+  if (record.kind === 'item' && record.name.startsWith('地图碎片：'))
+    put(record.name.replace('地图碎片', '地图残片'), 'alias');
   return result;
 }
 

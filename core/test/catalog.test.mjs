@@ -19,6 +19,19 @@ const data = {
 };
 const open = (doc = data) => createCatalog(doc, snapshot, 'internal');
 
+test('a historic map name retains its region and never rewrites unrelated items', () => {
+  const doc = structuredClone(data);
+  doc.items[0].name = '地图碎片：谷底';
+  doc.items[1].name = '旧地图碎片：谷底';
+  const directory = open(doc);
+  const matches = directory.search('地图残片');
+  assert.equal(matches.total, 1);
+  assert.equal(matches.rows[0].field, 'alias');
+  assert.equal(matches.rows[0].label, '地图残片：谷底');
+  assert.equal(directory.search('地图残片:谷底').rows[0].id, 'normal');
+  assert.equal(directory.search('地图碎片：谷底').rows[0].field, 'name');
+});
+
 test('a reward available at only one site cannot leak through a grouped source', () => {
   const doc = structuredClone(data);
   doc.sources[0].sites[1].eligibleItems = ['somber'];
