@@ -169,7 +169,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     close.focus({preventScroll: true});
   }
 
-  async function setPlane({id, width, height, bytes}) {
+  async function setPlane({id, width, height, bytes, signal}) {
     if (closed || typeof id !== 'string' || !id || !positive(width) || !positive(height) || !bytes?.byteLength)
       throw new TypeError('Invalid map plane');
     const token = ++generation;
@@ -186,10 +186,10 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
       await image.decode();
     } catch (error) {
       URL.revokeObjectURL(url);
-      if (token !== generation) return false;
+      if (token !== generation || signal?.aborted) return false;
       throw error;
     }
-    if (token !== generation) {
+    if (token !== generation || signal?.aborted) {
       URL.revokeObjectURL(url);
       return false;
     }

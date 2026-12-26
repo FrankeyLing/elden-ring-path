@@ -21,7 +21,7 @@ let session, sheet, progress, directory, current, lastWalk, graces;
 let graceById, cycles, nearby, continuation;
 let travelAvailable = false;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
-let plane, loadingPlane = 0;
+let plane, loadingPlane;
 const map = createMap($('map'), {
   onHover(id) {
     page.querySelector('[data-hover]')?.removeAttribute('data-hover');
@@ -63,16 +63,48 @@ function visit(location, view = {}, replace = false) {
   return render(entry);
 }
 
-async function setPlane(id, task) {
+// Keep a surface download alive when only the search text changes.
+// 只改搜索词时，沿用正在下载的同一张底图。
+async function setPlane(id) {
+  if (loadingPlane?.id !== id) loadingPlane?.controller.abort();
   if (plane === id) return;
+  if (loadingPlane?.id === id && !loadingPlane.controller.signal.aborted) return loadingPlane.ready;
   const [, width, height] = directory.assets[id];
-  const key = ++loadingPlane;
-  const bytes = await session.load('map/' + id, signal => request('plane', id, signal));
-  if (task !== revision || key !== loadingPlane) return;
-  if (!await map.setPlane({id, width, height, bytes})) return;
-  plane = id;
-  $('layerSelect').value = id;
-  for (const node of $('layers').children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
+  const controller = new AbortController();
+  const {signal} = controller;
+  const ready = request('plane', id, signal).then(async bytes => {
+    signal.throwIfAborted();
+    if (!await map.setPlane({id, width, height, bytes, signal})) return;
+    plane = id;
+    $('layerSelect').value = id;
+    for (const node of $('layers').children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
+  });
+  loadingPlane = {id, controller, ready};
+  try {
+    await ready;
+  } finally {
+    if (loadingPlane?.controller === controller) loadingPlane = null;
+  }
+}
+
+async function explore(location, view, layer, task) {
+  void setPlane(layer).then(() => {
+    if (task !== revision) return;
+    map.setLines([]);
+    map.setPins(gracePins());
+    if (view.camera?.plane === plane) map.restore(view.camera);
+  }).catch(error => {
+    if (task === revision && error.name !== 'AbortError') {
+      toast('底图未能载入，可继续搜索。点选图层可重试。');
+    }
+  });
+  if (!view.query) {
+    ui.explore(page, directory.featured, graceById.get(location.origin));
+    resume(page, progress.lastTrip(), progress.name);
+  } else {
+    const results = await request('search', {text: view.query, offset: view.step ?? 0});
+    if (task === revision) ui.results(page, results, graces.hint);
+  }
 }
 
 function gracePins() {
@@ -203,7 +235,8 @@ async function showEntry({location, view}, task) {
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
   const position = preview?.site.position ?? detail?.site?.position ?? detail?.item?.position;
   const layer = position?.layer ?? view.camera?.plane ?? detail?.choices?.[0]?.site.position.layer ?? plane ?? 'M00';
-  await setPlane(layer, task);
+  if (!itemId && location.page === 'explore') return explore(location, view, layer, task);
+  await setPlane(layer);
   if (task !== revision) return;
   map.setLines([]);
   map.setPins([]);
@@ -220,16 +253,6 @@ async function showEntry({location, view}, task) {
     unavailable(page, detail);
   } else if (detail?.state === 'terrain') {
     ui.terrain(page, detail);
-  } else if (!itemId && location.page === 'explore') {
-    map.setPins(gracePins());
-    if (!view.query) {
-      ui.explore(page, directory.featured, graceById.get(location.origin));
-      resume(page, progress.lastTrip(), progress.name);
-    } else {
-      const results = await request('search', {text: view.query, offset: view.step ?? 0});
-      if (task !== revision) return;
-      ui.results(page, results, graces.hint);
-    }
   } else if (!detail?.item) {
     page.replaceChildren(ui.node('p', '此目标已撤回，请重新搜索。'), ui.button('回到地图', 'home'));
   } else if (detail.state === 'grace') {
@@ -490,7 +513,7 @@ async function act(action, id, element) {
     case 'plane': {
       const entry = session.remember({camera: undefined});
       const task = ++revision;
-      await setPlane(id, task);
+      await setPlane(id);
       if (task !== revision) return;
       map.setLines([]);
       if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, section);
@@ -628,7 +651,7 @@ async function start() {
   graces = graceDirectory({page, progress, graces: directory.graces, map, request, session, report: reportSave,
     async locate(grace) {
       const task = revision;
-      await setPlane(grace.position.layer, task);
+      await setPlane(grace.position.layer);
       if (task !== revision) return;
       graces.syncMap();
       map.focus(grace.position.point, 1.3);

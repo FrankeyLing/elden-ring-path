@@ -67,15 +67,15 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
   const key = [characterId, cycleId];
   const events = new EventTarget();
   let saved = null, pending = null, error = null;
-  let status = 'loading', busy = false, closed = false, notifications = 0, seen = 0;
-  let channel;
+  let status = 'loading', queued = 0, closed = false, notifications = 0, seen = 0;
+  let channel, tail = Promise.resolve();
 
-  const state = () => Object.freeze({status, busy, saved, pending, error,
+  const state = () => Object.freeze({status, busy: queued > 0, saved, pending, error,
     view: pending?.after ?? saved ?? empty, invalidated: notifications !== seen});
 
   function invalidate() {
     notifications++;
-    events.dispatchEvent(new Event('invalidate'));
+    if (!queued) events.dispatchEvent(new Event('invalidate'));
   }
   try {
     channel = new BroadcastChannel(databaseName);
@@ -97,23 +97,30 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
     return raw === undefined ? empty : checkScope(program.decodeProgress(raw, dataVersion, accepts));
   }
 
-  async function run(action) {
-    if (closed || busy) throw new DOMException('Progress store is closed or busy', 'InvalidStateError');
-    busy = true;
-    const start = notifications;
-    try {
-      const result = await action();
-      status = result.status;
-      error = result.error ?? null;
-      if (result.saved && !result.pending && result.status !== 'unchanged') {
-        saved = result.saved;
-        seen = start;
+  // Preserve click order across background reads. A write keeps the revision the player saw.
+  // 后台读取期间保留操作顺序，每次写入都要核对玩家操作时看到的修订号。
+  function run(action) {
+    if (closed) throw new DOMException('Progress store is closed', 'InvalidStateError');
+    queued++;
+    const result = tail.then(async () => {
+      const start = notifications;
+      try {
+        const outcome = await action();
+        status = outcome.status;
+        error = outcome.error ?? null;
+        if (outcome.saved && !outcome.pending && status !== 'unchanged') {
+          saved = outcome.saved;
+          seen = start;
+        }
+        return outcome;
+      } finally {
+        queued--;
+        events.dispatchEvent(new Event('change'));
+        if (!queued && start !== notifications) events.dispatchEvent(new Event('invalidate'));
       }
-      return result;
-    } finally {
-      busy = false;
-      events.dispatchEvent(new Event('change'));
-    }
+    });
+    tail = result.then(() => undefined, () => undefined);
+    return result;
   }
 
   function refresh() {
@@ -133,35 +140,34 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
     return atomic(key, decode, revision, next, raw);
   }
 
-  function commit(transaction) {
-    return run(async () => {
-      const result = await program.commitProgress(transaction, persist);
-      if (result.status === 'unsaved') pending = result.pending;
-      if (pending && ['stale', 'occupied'].includes(result.status)) pending = transaction;
-      if (['saved', 'duplicate'].includes(result.status)) pending = null;
-      if (result.status === 'saved') {
-        try {
-          channel?.postMessage({characterId, cycleId, dataVersion, revision: result.saved.revision});
-        } catch {
-          // The write has committed. A closed channel cannot turn it into a pending save.
-          // 数据已经提交，通知通道失效时仍应确认保存成功。
-          invalidate();
-        }
+  async function commit(transaction) {
+    const result = await program.commitProgress(transaction, persist);
+    if (result.status === 'unsaved') pending = result.pending;
+    if (pending && ['stale', 'occupied'].includes(result.status)) pending = transaction;
+    if (['saved', 'duplicate'].includes(result.status)) pending = null;
+    if (result.status === 'saved') {
+      try {
+        channel?.postMessage({characterId, cycleId, dataVersion, revision: result.saved.revision});
+      } catch {
+        // A failed notification cannot undo a durable write.
+        // 通知失败不会撤销已落盘的修改。
+        invalidate();
       }
-      return result;
-    });
+    }
+    return result;
   }
 
   function save(transaction, {resolvePending = false} = {}) {
     checkScope(transaction.before);
     checkScope(transaction.after);
-    const base = resolvePending ? saved : state().view;
-    if (!base || transaction.before.revision !== base.revision)
-      throw new RangeError('Recompute the operation against the current progress');
-    if (!pending || resolvePending) return commit(transaction);
-    // An export must include every unsaved edit. Retry the final snapshot against the original revision.
-    // 导出时保留所有未保存的修改。重试时按首次写入前的修订号提交最终快照。
-    return commit({before: pending.before, after: transaction.after, changes: [...pending.changes, ...transaction.changes]});
+    return run(() => {
+      const base = resolvePending ? saved : state().view;
+      if (!base || transaction.before.revision !== base.revision) return {status: 'stale', saved, pending};
+      if (!pending || resolvePending) return commit(transaction);
+      // Keep all pending edits together for export or retry.
+      // 导出或重试时保留全部未写入的修改。
+      return commit({before: pending.before, after: transaction.after, changes: [...pending.changes, ...transaction.changes]});
+    });
   }
 
   await refresh();
@@ -170,11 +176,12 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
     get state() { return state(); },
     retry() {
       if (!pending) throw new DOMException('No pending operation', 'InvalidStateError');
-      return commit(pending);
+      const original = pending;
+      return run(() => original === pending ? commit(original) : {status: 'stale', saved, pending});
     },
     exportText() { return program.encodeProgress(state().view); },
     close() {
-      if (busy) throw new DOMException('Progress transaction is active', 'InvalidStateError');
+      if (queued) throw new DOMException('Progress transaction is active', 'InvalidStateError');
       closed = true;
       channel?.close();
       globalThis.removeEventListener('focus', invalidate);

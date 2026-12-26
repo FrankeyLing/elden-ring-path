@@ -24,7 +24,7 @@ const result = await store.save(operation);
 
 `store.state.saved` 是最后读到的持久记录。设备拒绝首次读取时，该字段为 `null`，页面可读取 `state.error` 向玩家说明原因。页面使用 `state.view` 展示当前记录。存在未保存操作时，这个视图包含玩家刚才的修改。
 
-- `save` 在同一笔浏览器数据库事务中核对修订号并写入整份快照。事务完成后才返回 `saved`。页面应在 `state.busy` 期间暂缓提交新操作。
+- `save` 在同一笔浏览器数据库事务中核对修订号并写入整份快照。事务完成后才返回 `saved`。如果刷新与登记同时发生，存储模块会按提交顺序处理。排队期间原记录已变化时，页面会提示玩家核对后再试。切换角色前应等待 `state.busy` 恢复为假。
 - 遇到 `unsaved` 时，页面应保留原位置，持续显示“尚未保存”，并提供重试与导出。后续编辑以 `state.view` 为基础。调用 `retry()` 会把所有暂存操作一起重试。调用 `exportText()` 可以取得包含这些操作的完整进度文件。
 - 其他页面先写入同一周目时，调用方会收到 `stale`、`duplicate` 或 `occupied`。灵庙冲突的返回值包含实际使用地点和追忆。若重试时出现冲突，暂存内容会继续保留。页面可调用公共模块的 `previewImport` 和 `mergeProgress`，把暂存内容合入最新的 `state.saved`。确定后调用 `save(transaction, {resolvePending: true})`。
 - `store.events` 在读写结束后发出 `change`。其他标签页提交相同角色和周目的修改后，浏览器会发出 `invalidate`。页面可在空闲时调用 `refresh()` 读回最新记录。浏览器禁用跨页通知时，页面重新获得焦点也会触发失效检查。
