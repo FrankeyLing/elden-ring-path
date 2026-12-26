@@ -117,7 +117,7 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     return value;
   }
 
-  return Object.freeze({ version, resource, registry, route });
+  return Object.freeze({ version, audience: expected.audience, resource, registry, route });
 }
 
 export type OpenEdition = Awaited<ReturnType<typeof openEdition>>;

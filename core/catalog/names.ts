@@ -1,0 +1,66 @@
+export type Named = Readonly<{
+  id: string;
+  name: string;
+  en: string;
+  aliases: readonly string[];
+  kind: string;
+}>;
+
+type Label = { value: string; key: string; field: 'name' | 'en' | 'alias' };
+export type Hit = Readonly<{
+  id: string;
+  label: string;
+  field: Label['field'];
+  rank: 'exact' | 'prefix' | 'contains';
+}>;
+
+// Preserve the length of a grade. Smithing Stone [1] must not match Smithing Stone [10].
+// 等级保留完整边界。搜锻造石【1】时不能命中锻造石【10】。
+export function nameKey(raw: string): string {
+  return raw.normalize('NFKC').toLowerCase().trim()
+    .replace(/(?:\(\s*(\d+)\s*\)|\[\s*(\d+)\s*\]|【\s*(\d+)\s*】)\s*$/u,
+      (_, round, square, wide) => '[' + (round ?? square ?? wide) + ']')
+    .replace(/[\s·'’‐‑-]+/gu, '');
+}
+
+function labels(record: Named): Label[] {
+  const seen = new Set<string>();
+  const result: Label[] = [];
+  function put(value: string, field: Label['field']) {
+    const key = nameKey(value);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      result.push({ value, field, key });
+    }
+  }
+  put(record.name, 'name');
+  put(record.en, 'en');
+  for (const alias of record.aliases) put(alias, 'alias');
+  return result;
+}
+
+const rank = { exact: 0, prefix: 1, contains: 2 };
+
+export function indexNames(rows: Iterable<Named>) {
+  const entries = Array.from(rows, record => ({ id: record.id, labels: labels(record) }));
+  return (raw: string): Hit[] => {
+    const key = nameKey(raw);
+    if (!key) return [];
+    const hits: Hit[] = [];
+    for (const row of entries) {
+      let best: Hit | undefined;
+      for (const label of row.labels) {
+        const pos = label.key.indexOf(key);
+        if (pos < 0) continue;
+        const match = label.key === key ? 'exact' : pos === 0 ? 'prefix' : 'contains';
+        if (!best || rank[match] < rank[best.rank]) {
+          best = { id: row.id, field: label.field, label: label.value, rank: match };
+        }
+        if (match === 'exact') break;
+      }
+      if (best) hits.push(best);
+    }
+    return hits.sort((a, b) => rank[a.rank] - rank[b.rank] || a.label.length - b.label.length
+      || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1));
+  };
+}

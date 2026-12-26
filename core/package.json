@@ -1,9 +1,10 @@
 {
   "name": "@elden-ring-path/program",
-  "version": "1.0.0-alpha.3",
+  "version": "1.0.0-alpha.4",
   "private": true,
   "type": "module",
   "exports": {
+    "./catalog": "./dist/catalog/index.js",
     "./release": "./dist/release/index.js",
     "./journey": "./dist/journey/index.js",
     "./progress": "./dist/progress/index.js"
