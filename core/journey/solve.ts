@@ -1,0 +1,125 @@
+import {check, label} from './contract.js';
+import {Frontier} from './frontier.js';
+import {indexPassages, travelBlock, type Facts, type Passage, type Step, type TravelRules} from './passage.js';
+
+const weights = {balanced: 2, fast: .35, safe: 5.5};
+export type Search = Readonly<{
+  from: string;
+  to: string;
+  preference: keyof typeof weights;
+  facts: Facts;
+  budget: number;
+}>;
+
+type Candidate = {
+  node: string;
+  score: number;
+  keys: number;
+  opened: string[];
+  route: Step[];
+  used: boolean;
+  tie: string;
+};
+
+function better(a: Candidate, b: Candidate) {
+  return a.score < b.score || (a.score === b.score && (a.route.length < b.route.length ||
+    (a.route.length === b.route.length && a.tie < b.tie)));
+}
+
+function state(c: Candidate, sensitive: Set<string>) {
+  const visited = sensitive.size ? c.route.map(s => s.from).filter(id => sensitive.has(id)).sort() : [];
+  return JSON.stringify([c.node, c.used, c.keys, c.opened, visited]);
+}
+
+function repeated(path: Candidate) {
+  const seen = new Set<string>();
+  for (const edge of path.route) {
+    seen.add(edge.from);
+    if (seen.has(edge.to)) return edge.to;
+  }
+  return null;
+}
+
+export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | null) {
+  const links = indexPassages(edges);
+
+  function solve({from, to, preference, facts, budget}: Search) {
+    check(label(from) && label(to) && Object.hasOwn(weights, preference), 'planning query');
+    check(Number.isSafeInteger(facts.keys) && facts.keys >= 0 && Number.isSafeInteger(budget) && budget > 0, 'budget');
+    const weight = weights[preference];
+    const gates = new Set<string>();
+    const sensitive = new Set<string>();
+    const lit = rules?.graces ? Array.from(facts.lit).filter(id => rules.graces.has(id)).sort() : [];
+    let examined = 0;
+    let walk: Candidate | undefined;
+
+    function search() {
+      const best = new Map<string, Candidate>();
+      const pending = new Frontier(better);
+      function offer(item: Candidate) {
+        const key = state(item, sensitive);
+        const prior = best.get(key);
+        if (prior && !better(item, prior)) return;
+        best.set(key, item);
+        pending.add(item);
+      }
+      offer({node: from, score: 0, keys: facts.keys, opened: [], route: [], used: false, tie: ''});
+      let travel: Candidate | undefined;
+      for (let c = pending.take(); c; c = pending.take()) {
+        if (best.get(state(c, sensitive)) !== c) continue;
+        if (c.node === to) {
+          if (!c.used) walk ??= c;
+          else travel ??= c;
+          if (walk && travel) break;
+          continue;
+        }
+        function extend(base: Candidate, edge: Step) {
+          if (sensitive.has(edge.to) && base.route.some(s => s.from === edge.to)) return;
+          const has = (id: string) => facts.fulfilled.has(id) || base.opened.includes(id);
+          const condition = edge.conditions?.find(id => !has(id));
+          if (condition) { gates.add(condition); return; }
+          let {keys, opened} = base;
+          if (edge.unlock && !has(edge.unlock.id)) {
+            if (edge.unlock.keys > keys) { gates.add(edge.unlock.id); return; }
+            keys -= edge.unlock.keys;
+            opened = [...opened, edge.unlock.id].sort();
+          }
+          const score = base.score + edge.cost + edge.risk * weight;
+          check(Number.isFinite(score), 'route cost');
+          offer({node: edge.to, keys, opened, score, used: base.used || edge.kind === 'travel',
+            route: [...base.route, edge], tie: base.tie + JSON.stringify([edge.to, edge.id])});
+        }
+        for (const edge of links.get(c.node) ?? []) {
+          if (examined >= budget) return {state: 'budget', travel} as const;
+          examined++;
+          extend(c, edge);
+        }
+        if (!facts.lit.has(c.node) || !rules || travel || !facts.fulfilled.has(rules.rule)) continue;
+        for (const landing of lit) {
+          if (examined >= budget) return {state: 'budget', travel} as const;
+          examined++;
+          if (travelBlock(rules, facts, c.node, landing)) continue;
+          extend(c, {id: 'dynamic-fast-travel:' + c.node + ':' + landing, from: c.node, to: landing,
+            cost: 1, risk: 0, kind: 'travel'});
+        }
+      }
+      return {state: 'blocked', travel} as const;
+    }
+
+    // A transfer loop can mask a valid but dearer approach. Split only the offending node and resume.
+    // 传送绕圈可能挤掉另一条可行路线。仅对重复地点区分访问历史，再沿用剩余预算查找。
+    while (true) {
+      const {travel, state} = search();
+      const cycle = travel && repeated(travel);
+      if (cycle) {
+        sensitive.add(cycle);
+        if (examined < budget) continue;
+      }
+      const answer = (route: Candidate | undefined) => route ?
+        {state: 'available' as const, route: route.route, score: route.score, remainingKeys: route.keys, opened: route.opened} :
+        {state: examined >= budget && cycle ? 'budget' as const : state};
+      return {walk: answer(walk), travel: answer(cycle ? undefined : travel), examined, gates: [...gates].sort()};
+    }
+  }
+  return {solve};
+}
