@@ -48,6 +48,19 @@ function toast(message) {
   noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 4200);
 }
 
+// Announce just the changed selection or heading, even when the entire list is redrawn.
+// 重绘整个列表时，读屏也只播报新选中的地点或标题。
+function announce() {
+  const row = page.querySelector('.row[aria-current="true"]');
+  const label = row?.querySelector('strong')?.textContent;
+  const note = row?.querySelector('i')?.textContent;
+  const heading = page.querySelector('h1')?.textContent;
+  const message = label ? ['已选', label, note].filter(Boolean).join(' · ') :
+    [heading, page.querySelector('.subtitle')?.textContent].filter(Boolean).join(' · ');
+  const region = $('announcement');
+  if (region.textContent !== message) region.textContent = message;
+}
+
 function saveReading() {
   if (!session) return;
   const camera = map.camera();
@@ -183,6 +196,7 @@ function junction(key) {
   if (!nearby?.rows.some(entry => next.keyOf(entry) === key)) return;
   session.remember({previewId: key, camera: undefined});
   drawCandidates(key);
+  announce();
   page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
 }
 
@@ -329,6 +343,7 @@ async function render(entry) {
       page.prepend(ui.node('div', '为' + view.parentItem + '找钥匙', 'eyebrow'),
         ui.button('回到' + view.parentItem, 'back', null, 'link'));
     }
+    announce();
     page.scrollTop = view.scrollTop ?? 0;
     if (view.previewId && !view.scrollTop)
       page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
@@ -339,6 +354,7 @@ async function render(entry) {
     page.replaceChildren(...ui.title(current?.item?.name || '地图', '读取中断', '已保留当前位置。'),
       ui.node('p', error.code === 'damaged' ? '文件校验失败，请重新下载这段路线。' : '无法打开资料，请检查连接后重试。'),
       ui.actions(ui.button('原地重试', 'retry', null, 'primary')));
+    announce();
   }
 }
 
