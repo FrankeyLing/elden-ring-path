@@ -20,7 +20,8 @@ RESPONSE_SCHEMA = "formal-route-response@1"
 
 # ---------------------------------------------------------------------------
 # Error codes.  Transport/format-level codes (400 class) plus the
-# orchestration-level codes mapped by server.py (契约 §2.2).
+# request-level codes retained for historical records.
+# 历史请求保留原有错误编号。
 # ---------------------------------------------------------------------------
 
 ERROR_INVALID_SCHEMA = "invalid_schema"

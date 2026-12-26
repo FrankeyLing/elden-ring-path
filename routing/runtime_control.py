@@ -135,7 +135,7 @@ class _RootControlLock:
 
 
 class LocalRuntimeControlServer:
-    """Authenticated loopback RPC server owned by one ``server.py`` process."""
+    """Authenticate maintenance commands for one root. 验证指定目录的维护命令。"""
 
     def __init__(self, manager: Any, root: Any):
         self.manager = manager

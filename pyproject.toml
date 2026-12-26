@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elden-ring-path-runtime"
-version = "1.0.0a3"
+version = "1.0.0a4"
 description = "Read and verify an installed route generation for Elden Ring Path"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -12,5 +12,5 @@ license-files = ["LICENSE"]
 
 [tool.setuptools]
 packages = ["routing", "scripts"]
-py-modules = ["condition_contract", "player_delivery", "player_entity_read_model", "server"]
+py-modules = ["condition_contract", "player_delivery", "player_entity_read_model"]
 include-package-data = false

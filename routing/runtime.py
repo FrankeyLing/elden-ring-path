@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from routing.graph import RouteGraph
-from scripts.snapshot_reader import active_artifact_path_from_manifest, load_active_artifact_manifest
+from routing.generation import load_generation
+from scripts.snapshot_reader import load_active_artifact_manifest
 
 try:  # pragma: no cover - exercised on Linux/WSL
     import fcntl  # type: ignore[import-not-found]
@@ -80,15 +81,8 @@ def _contract_code(name: str, fallback: str) -> str:
 
 
 class VersionConflict(Exception):
-    """A request's expected version triple does not match the live context.
-
-    ``status_code == 409`` and ``error_code == "version_conflict"``, so
-    ``server.py`` can serialise it exactly like a contract error envelope.
-
-    This deliberately does **not** inherit ``routing.contract.RouteRequestError``:
-    ``routing.contract`` is imported *by* ``routing.service``, and sharing a base
-    class across the two domains would create an import cycle (《契约 2 号》§1).
-    The attribute surface mirrors that error class instead.
+    """Reject a request pinned to a different generation.
+    请求所指的版本与当前版本不同时，拒绝读取。
     """
 
     status_code = 409
@@ -189,11 +183,7 @@ def _utc_now() -> str:
 
 
 def _first(source: Any, *names: str, default: Any = None) -> Any:
-    """First present, non-``None`` attribute (or mapping key) among ``names``.
-
-    Mirrors ``routing.service._pick`` so the context may be a plain object, a
-    mapping-shaped stub or the T-series ``Scenario`` data bag.
-    """
+    """Read a field from an object or a serialized record. 从对象或序列化记录读取字段。"""
     if source is None:
         return default
     for name in names:
@@ -356,12 +346,6 @@ class RuntimeContext:
     def fast_travel_rule_id(self, value: Any) -> None:
         self.travel_rule_id = value
 
-    # -- acquisition relations channel -------------------------------------
-    # ``routing.service`` reads ``context.acquisition_relations`` first and then
-    # ``context.scenario["acquisitionRelations"]``.  The T-series ``Scenario``
-    # supports item access, but a *plain* scenario data bag does not, so the
-    # context forwards the key itself as well: the relations stay reachable
-    # whichever channel the service tries first (T10).
     @property
     def acquisitionRelations(self) -> Any:  # noqa: N802 - fixture key spelling
         value = _first(self.scenario, "acquisitionRelations", "acquisition_relations")
@@ -403,10 +387,6 @@ class RuntimeContext:
              expected_activation_sequence),
             (self.snapshot_id, self.rules_version, self.activation_sequence))
 
-    # -- mapping-style access ---------------------------------------------
-    # ``routing.service`` also probes ``context.get(...)`` for graph / scenario
-    # / relations, so supporting it keeps one contract for object-shaped and
-    # mapping-shaped contexts alike.
     def get(self, key: str, default: Any = None) -> Any:
         return getattr(self, key, default)
 
@@ -431,13 +411,8 @@ class RuntimeContext:
 
 
 class _ContextView:
-    """Read-only alias view over a *foreign* context object.
-
-    ``routing.service`` resolves some fields through alias names
-    (``snapshotId``, ``acquisitionRelations``, ``mapDisplay``).  Rather than
-    duplicating state on a context this module does not own, the view resolves
-    *through* the wrapped object and then through its scenario, and forwards
-    attribute writes so the manager's own bookkeeping still lands.
+    """Resolve aliases on externally supplied records without copying mutable state.
+    在外部提供的记录上解析别名，避免复制可变状态。
     """
 
     __slots__ = ("_local",)
@@ -920,8 +895,7 @@ class RuntimeManager:
         if self._context_loader is not None:
             data = self._context_loader(pointer, self)
         else:
-            graph = active_artifact_path_from_manifest(Path(self.root), pointer, "data/v1/graph-v1.json")
-            data = {"graph": _read_json(graph)}
+            data = load_generation(Path(self.root), pointer)
         if not isinstance(data, Mapping) or data.get("graph") is None:
             raise RuntimeActivationError("Missing prepared graph", stage="prepare", field="graph")
         for key in ("snapshotId", "rulesVersion"):

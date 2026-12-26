@@ -5,24 +5,11 @@ import re
 from pathlib import Path
 
 from scripts.snapshot_reader import (
-    CANDIDATE_NAME, active_artifact_path_from_manifest, load_active_artifact_manifest, within,
+    active_artifact_path_from_manifest, load_active_artifact_manifest, within,
 )
 from scripts.walk_index import site_levels
 
 MAP_PREFIX = "/assets/maps/"
-PLAYER_ASSETS = frozenset({
-    "player.js", "player-progress.js", "navigation.js", "player.css",
-    "finds.js", "source-view.js", "grace-view.js",
-})
-# Include only runtime modules. Adding a tracked experiment must never publish it.
-# 只登记运行时模块，新增的实验文件不会随版本库自动发布。
-PLAYER_CODE = PLAYER_ASSETS | {
-    "index.html", "server.py", "player_delivery.py", "player_entity_read_model.py",
-    "condition_contract.py", "scripts/snapshot_reader.py", "scripts/walk_index.py",
-    "routing/__init__.py", "routing/contract.py", "routing/explanation.py", "routing/graph.py",
-    "routing/planner.py", "routing/runtime.py", "routing/runtime_control.py", "routing/service.py",
-    "start.bat", "启动离线导航.bat", "LICENSE",
-}
 SECTIONS = {"player-search": ("labels",), "player-sources": ("items", "sites", "sources")}
 REGISTRIES = {
     "player-guide": ("guides", r"[a-z]{1,32}"),
@@ -140,7 +127,7 @@ def player_files(root: Path, *, snapshot: dict | None = None) -> frozenset[str]:
     registries, starts = read_registries(root, snapshot)
     names = {f"data/{stem}.json" for stem in SECTIONS.keys() | registries.keys()}
     names.update(f"data/route-{key}.json" for key in starts)
-    return PLAYER_ASSETS | names
+    return frozenset(names)
 
 
 def read_walk(root: Path, key: str, origin: str, snapshot: str, guides: dict) -> bytes:
@@ -156,26 +143,6 @@ def read_walk(root: Path, key: str, origin: str, snapshot: str, guides: dict) ->
     if row.get("origin", origin if key in guides else None) != origin:
         raise ValueError(f"{name}: route origin changed")
     return body
-
-
-def delivery_data(root: Path, snapshot: dict):
-    """Yield the files used by local staging and its audit.
-    本机装配和逐文件核查共用同一份清单。
-    """
-    for name in sorted(player_files(root, snapshot=snapshot) - PLAYER_ASSETS):
-        yield Path(name), within(root, name)
-    for url in sorted(map_urls(root)):
-        relative = url.removeprefix(MAP_PREFIX)
-        yield Path("assets/maps") / relative, within(map_root(root), relative)
-    generation = Path(snapshot["generationPath"])
-    for name in sorted(snapshot["files"]):
-        yield generation / name, active_artifact_path_from_manifest(root, snapshot, name)
-    if "candidateDigest" in snapshot:
-        yield generation / CANDIDATE_NAME, within(root, generation / CANDIDATE_NAME)
-    pointer = Path(".local-work/artifact-snapshots/active.json")
-    if load_active_artifact_manifest(root) != snapshot:
-        raise RuntimeError("Release source changed during copy")
-    yield pointer, within(root, pointer)
 
 
 def verify_stage(stage_root: Path) -> None:
@@ -198,10 +165,6 @@ def verify_stage(stage_root: Path) -> None:
         raise ValueError("player-guide: unregistered map image")
 
     registries, starts = read_registries(root, active)
-    for path in sorted(PLAYER_ASSETS | {"index.html"}):
-        file = within(root, path)
-        if not file.is_file() or not file.stat().st_size:
-            raise FileNotFoundError(file)
     for key, origin in sorted(starts.items()):
         read_walk(root, key, origin, active["snapshotId"], registries["player-guide"]["guides"])
     if load_active_artifact_manifest(root) != active:

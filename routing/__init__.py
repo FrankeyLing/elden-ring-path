@@ -1,6 +1,3 @@
-"""Formal routing package.
-
-Hard import boundary (contract §1): modules in this package may import the
-workspace-root ``condition_contract`` and each other, but must never import
-``server.py``, the browser page layer, the builders or ``data_maintenance``.
+"""Verify the active generation without importing page or build code.
+核对当前版本时不依赖页面和制作代码。
 """
