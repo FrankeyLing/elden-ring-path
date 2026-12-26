@@ -19,6 +19,30 @@ const data = {
 };
 const open = (doc = data) => createCatalog(doc, snapshot, 'internal');
 
+test('a reward available at only one site cannot leak through a grouped source', () => {
+  const doc = structuredClone(data);
+  doc.sources[0].sites[1].eligibleItems = ['somber'];
+  const c = open(doc);
+  assert.deepEqual(c.itemsAt('south'), ['somber']);
+  assert.equal(c.getBySite('normal', 'south'), undefined);
+  assert.equal(c.bookmark('chests~south~normal').state, 'missing');
+  assert.equal(c.resolve({itemId: 'normal'}).value.target.siteId, 'north');
+  doc.sources[0].sites[0].eligibleItems = ['somber'];
+  assert.throws(() => open(doc), /availability/);
+});
+
+test('recovery counts relax one filter on the same pickup, including off-screen rows', () => {
+  const c = open();
+  const availability = {excludeClaims: new Set(['award-north']), guided: s => s.siteId !== 'south'};
+  const result = c.choicePage('normal', {}, 0, 1, availability);
+  assert.equal(result.total, 0);
+  assert.deepEqual(result.recovered, {unclaimed: 1, origins: 0, guided: 1});
+  assert.deepEqual(c.choicePage('normal', {}, 0, 1, {...availability, origins: new Set()}).recovered,
+    {unclaimed: 0, origins: 0, guided: 0});
+  assert.equal(c.graceList('熏火教堂').length, 2);
+  assert.equal(c.graceList('', '盖利德', new Set(['church'])).length, 1);
+});
+
 test('normalized grades retain exact and partial matches without merging names', () => {
   const directory = open();
   for (const text of ['锻造石(4)', '锻造石【4】', '锻造石【４】', '锻造石（４）']) {

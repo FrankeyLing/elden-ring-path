@@ -12,6 +12,7 @@ export type Access = Readonly<{
 }>;
 export type Site = Readonly<{
   siteId: string;
+  eligibleItems?: readonly string[];
   claimId: string;
   name: string;
   area: string;
@@ -94,15 +95,21 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
       && array(source.requirements, text), key + '.action');
     valid(Array.isArray(source.sites) && (source.sites.length ? source.taskClaimId === null :
       id(source.taskClaimId)), key + '.sites');
+    const offered = new Set<string>();
     for (const site of source.sites) {
       valid(site && id(site.siteId) && !sites.has(site.siteId) && id(site.claimId)
         && text(site.name) && text(site.area) && spot(site.position), key + '.site');
+      const offers = site.eligibleItems ?? source.items;
+      valid(array(offers, item => source.items.includes(item)) && offers.length > 0
+        && new Set(offers).size === offers.length, key + '.eligibleItems');
+      for (const item of offers) offered.add(item);
       sites.add(site.siteId);
       const a = site.access;
       valid(a && graces.has(a.origin) && Number.isFinite(a.meters) && a.meters >= 0 &&
         (a.level === 'here' ? a.routeId === null && a.meters === 0 :
           ['walk', 'recorded'].includes(a.level) && id(a.routeId)), site.siteId + '.access');
     }
+    valid(!source.sites.length || offered.size === source.items.length, key + '.availability');
   }
   valid(data.withdrawn && !Array.isArray(data.withdrawn) && typeof data.withdrawn === 'object', 'withdrawn');
   for (const [site, key] of Object.entries(data.withdrawn)) {

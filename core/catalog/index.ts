@@ -7,6 +7,11 @@ export {nameKey, indexNames, type Named, type Hit} from './names.js';
 export {checkCatalog, type Document, type Grace, type Site, type Source, type Layer, type Spot} from './schema.js';
 
 export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string}>;
+export type Availability = Readonly<{
+  excludeClaims?: ReadonlySet<string>;
+  origins?: ReadonlySet<string>;
+  guided?: (site: Site) => boolean;
+}>;
 export type Reference = Readonly<{itemId: string; sourceId?: string; siteId?: string; claimId?: string}>;
 export type Choice = Readonly<{target: Target; site: Site; source: Source}>;
 
@@ -15,6 +20,10 @@ function matches(site: Site, filters: Filters) {
 }
 
 type Location = Pick<Choice, 'site' | 'source'>;
+
+function offers({site, source}: Location) {
+  return site.eligibleItems ?? source.items;
+}
 
 function byDistance({site: a}: Location, {site: b}: Location) {
   return a.access.meters - b.access.meters || (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0);
@@ -53,7 +62,9 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       bucket.push(source);
       sources.set(item, bucket);
       const rows = ordered.get(item) ?? [];
-      for (const location of bindings) rows.push(location);
+      for (const location of bindings) {
+        if (offers(location).includes(item)) rows.push(location);
+      }
       ordered.set(item, rows);
     }
   }
@@ -68,9 +79,8 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     const grace = graces.get(id);
     if (grace) return !filters.method && (!filters.area || filters.area === grace.area) &&
       (!filters.layer || grace.position?.layer === filters.layer);
-    return !!sources.get(id)?.some(source =>
-      (!filters.method || filters.method === source.method) &&
-      ((!filters.area && !filters.layer) || source.sites.some(site => matches(site, filters))));
+    if (filters.layer || filters.area) return locations(id, filters).length > 0;
+    return !!sources.get(id)?.some(source => !filters.method || filters.method === source.method);
   }
 
   function search(text: string, filters: Filters = {}, offset = 0, limit = 30) {
@@ -95,19 +105,38 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       (!filters.method || filters.method === source.method) && matches(site, filters));
   }
 
+  function graceList(text = '', area = '', connected?: ReadonlySet<string>) {
+    const pool = text.trim() ? find(text).flatMap(hit => graces.get(hit.id) ?? []) : [...graces.values()];
+    return pool.filter(row => (!area || row.area === area) && (!connected || connected.has(row.id)));
+  }
+
   function choices(itemId: string, filters: Filters = {}) {
     return locations(itemId, filters).map(row => choice(itemId, row));
   }
 
-  function choicePage(itemId: string, filters: Filters = {}, offset = 0, limit = 30) {
+  function choicePage(itemId: string, filters: Filters = {}, offset = 0, limit = 30, availability: Availability = {}) {
     checkPage(offset, limit);
-    const rows = locations(itemId, filters);
-    return {offset, total: rows.length, rows: rows.slice(offset, offset + limit).map(row => choice(itemId, row))};
+    const all = locations(itemId, filters);
+    const {excludeClaims, origins, guided} = availability;
+    const recovered = {unclaimed: 0, origins: 0, guided: 0};
+    const filtered = !!(excludeClaims || origins || guided);
+    const rows = !filtered ? all : all.filter(({site}) => {
+      const claimed = excludeClaims?.has(site.claimId);
+      const outside = origins && !origins.has(site.access.origin);
+      const incomplete = guided && !guided(site);
+      if (!claimed && !outside && !incomplete) return true;
+      if (claimed && !outside && !incomplete) recovered.unclaimed++;
+      if (outside && !claimed && !incomplete) recovered.origins++;
+      if (incomplete && !claimed && !outside) recovered.guided++;
+      return false;
+    });
+    return {offset, total: rows.length, ...(filtered && {recovered}),
+      rows: rows.slice(offset, offset + limit).map(row => choice(itemId, row))};
   }
 
   function getBySite(itemId: string, siteId: string) {
     const row = sites.get(siteId);
-    if (row?.source.items.includes(itemId)) return choice(itemId, row);
+    if (row && offers(row).includes(itemId)) return choice(itemId, row);
     return undefined;
   }
 
@@ -138,9 +167,14 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     return resolve({sourceId, siteId, itemId});
   }
 
-  return Object.freeze({search, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
+  function itemsAt(siteId: string) {
+    const row = sites.get(siteId);
+    return row ? offers(row) : [];
+  }
+
+  return Object.freeze({search, graceList, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
     sources: (itemId: string): readonly Source[] => sources.get(itemId) ?? [],
-    grace: (id: string) => graces.get(id), itemsAt: (siteId: string) => sites.get(siteId)?.source.items ?? [],
+    grace: (id: string) => graces.get(id), itemsAt,
     hasClaim: (id: string) => claims.has(id)});
 }
 
