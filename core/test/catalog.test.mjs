@@ -56,3 +56,52 @@ test('reject cross-version, duplicate sites and unknown origins before querying'
   assert.throws(() => open(copy), /site/);
   assert.throws(() => open({...data, graces: []}), /access/);
 });
+
+test('a site must grant the requested item and match the exact bookmark', () => {
+  const c = open();
+  const normal = c.getBySite('normal', 'south');
+  const somber = c.getBySite('somber', 'south');
+  assert.deepEqual(normal, c.bookmark('chests~south~normal').value);
+  assert.equal(normal.target.claimId, somber.target.claimId);
+  assert.notEqual(normal.target.itemId, somber.target.itemId);
+  assert.equal(c.getBySite('unavailable', 'south'), undefined);
+  assert.equal(c.getBySite('normal', 'old'), undefined);
+  for (const mismatch of [{sourceId: 'wrong'}, {siteId: 'gone'}, {claimId: 'award-north'}]) {
+    const result = c.resolve({...normal.target, ...mismatch});
+    assert.equal(result.state, 'missing');
+    assert.deepEqual(result.candidates, c.choices('normal'));
+  }
+  assert.deepEqual(c.resolve({itemId: 'normal', claimId: 'award-south'}).value, normal);
+});
+
+test('location pages use one distance order across sources and preserve ties after filtering', () => {
+  const extra = {...data.sources[0], sourceId: 'drops', items: ['normal'], method: '掉落',
+    sites: [site('west', 114), {...site('east', 114), area: '宁姆格福'}]};
+  const c = open({...data, sources: [...data.sources, extra]});
+  const choices = c.choices('normal');
+  assert.deepEqual(choices.map(row => row.site.siteId), ['east', 'south', 'west', 'north']);
+  const page = c.choicePage('normal', {}, 1, 2);
+  assert.deepEqual(page, {offset: 1, total: 4, rows: choices.slice(1, 3)});
+  assert.deepEqual(c.choicePage('normal', {area: '盖利德'}, 1, 1), {offset: 1, total: 3, rows: [choices[2]]});
+  assert.deepEqual(c.choicePage('normal', {method: '拾取', layer: 'M00'}).rows, [choices[1], choices[3]]);
+  assert.deepEqual(c.choicePage('normal', {kind: 'weapon'}).rows, []);
+  assert.deepEqual(c.choicePage('normal', {}, 4, 1), {offset: 4, total: 4, rows: []});
+  assert.deepEqual(c.choicePage('missing'), {offset: 0, total: 0, rows: []});
+  for (const [offset, limit] of [[-1, 1], [0, 0], [0, 201], [1.5, 1], [0, Infinity]]) {
+    assert.throws(() => c.choicePage('normal', {}, offset, limit), RangeError);
+  }
+});
+
+test('opening a deep bookmark or requesting one row does not rescan unrelated sites', () => {
+  const entries = Array.from({length: 501}, (_, i) => site('site-' + i, i));
+  let reads = 0;
+  for (const row of entries) {
+    const value = row.access;
+    Object.defineProperty(row, 'access', {get() { reads++; return value; }});
+  }
+  const c = open({...data, sources: [{...data.sources[0], sites: entries.reverse()}]});
+  reads = 0;
+  assert.equal(c.choicePage('normal', {}, 499, 1).rows[0].target.siteId, 'site-499');
+  assert.equal(c.bookmark('chests~site-500~normal').value.target.siteId, 'site-500');
+  assert.equal(reads, 0);
+});

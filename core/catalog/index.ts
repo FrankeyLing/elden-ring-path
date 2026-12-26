@@ -14,8 +14,20 @@ function matches(site: Site, filters: Filters) {
   return (!filters.layer || filters.layer === site.position.layer) && (!filters.area || filters.area === site.area);
 }
 
-function compare(a: string, b: string) {
-  return a < b ? -1 : a === b ? 0 : 1;
+type Location = Pick<Choice, 'site' | 'source'>;
+
+function byDistance({site: a}: Location, {site: b}: Location) {
+  return a.access.meters - b.access.meters || (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0);
+}
+
+function choice(itemId: string, {site, source}: Location): Choice {
+  const target = {itemId, sourceId: source.sourceId, siteId: site.siteId, claimId: site.claimId};
+  return {target, site, source};
+}
+
+function checkPage(offset: number, limit: number) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+    throw new RangeError('Invalid catalog page');
 }
 
 export function createCatalog(data: Document, snapshot: string, audience: Document['audience']) {
@@ -23,20 +35,29 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   const items = new Map(data.items.map(row => [row.id, row]));
   const graces = new Map(data.graces.map(row => [row.id, row]));
   const sources = new Map<string, Source[]>();
-  const sites = new Map<string, Source>();
+  const sites = new Map<string, Location>();
+  const ordered = new Map<string, Location[]>();
   const claims = new Set<string>();
   for (const source of data.sources) {
+    if (source.taskClaimId) claims.add(source.taskClaimId);
+    // All rewards at a site share one location. Only the requested page needs target objects.
+    // 同一地点的奖励共用位置记录，只为本页结果生成领取目标。
+    const bindings = source.sites.map(site => {
+      const location = {site, source};
+      sites.set(site.siteId, location);
+      claims.add(site.claimId);
+      return location;
+    });
     for (const item of source.items) {
       const bucket = sources.get(item) ?? [];
       bucket.push(source);
       sources.set(item, bucket);
-    }
-    if (source.taskClaimId) claims.add(source.taskClaimId);
-    for (const site of source.sites) {
-      sites.set(site.siteId, source);
-      claims.add(site.claimId);
+      const rows = ordered.get(item) ?? [];
+      for (const location of bindings) rows.push(location);
+      ordered.set(item, rows);
     }
   }
+  for (const rows of ordered.values()) rows.sort(byDistance);
   const named = new Map<string, Named | Grace>(graces);
   for (const id of sources.keys()) named.set(id, items.get(id)!);
   const find = indexNames(named.values());
@@ -53,8 +74,7 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   }
 
   function search(text: string, filters: Filters = {}, offset = 0, limit = 30) {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200)
-      throw new RangeError('Invalid catalog page');
+    checkPage(offset, limit);
     const hits = find(text);
     const visible = hits.filter(hit => accepts(hit.id, filters));
     const recovered: Record<string, number> = {};
@@ -67,31 +87,46 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       rows: visible.slice(offset, offset + limit).map(hit => ({...hit, entry: named.get(hit.id)!}))};
   }
 
-  function choices(itemId: string, filters: Filters = {}) {
-    const result: Choice[] = [];
-    if (filters.kind && filters.kind !== items.get(itemId)?.kind) return result;
-    for (const source of sources.get(itemId) ?? []) {
-      if (filters.method && filters.method !== source.method) continue;
-      for (const site of source.sites) {
-        if (!matches(site, filters)) continue;
-        const target = {itemId, sourceId: source.sourceId, siteId: site.siteId, claimId: site.claimId};
-        result.push({target, source, site});
-      }
-    }
-    return result.sort((a, b) => a.site.access.meters - b.site.access.meters ||
-      compare(a.site.siteId, b.site.siteId));
+  function locations(itemId: string, filters: Filters): readonly Location[] {
+    if (filters.kind && filters.kind !== items.get(itemId)?.kind) return [];
+    const rows = ordered.get(itemId) ?? [];
+    if (!filters.method && !filters.layer && !filters.area) return rows;
+    return rows.filter(({source, site}) =>
+      (!filters.method || filters.method === source.method) && matches(site, filters));
   }
 
-  // An obsolete bookmark may suggest alternatives, but it may never select a different chest.
-  // 旧书签可以列出备选地点，但不能擅自把目标换成另一个宝箱。
+  function choices(itemId: string, filters: Filters = {}) {
+    return locations(itemId, filters).map(row => choice(itemId, row));
+  }
+
+  function choicePage(itemId: string, filters: Filters = {}, offset = 0, limit = 30) {
+    checkPage(offset, limit);
+    const rows = locations(itemId, filters);
+    return {offset, total: rows.length, rows: rows.slice(offset, offset + limit).map(row => choice(itemId, row))};
+  }
+
+  function getBySite(itemId: string, siteId: string) {
+    const row = sites.get(siteId);
+    if (row?.source.items.includes(itemId)) return choice(itemId, row);
+    return undefined;
+  }
+
+  // A known site needs a single lookup. Never substitute an alternative for a stale bookmark.
+  // 已指定地点时直接查索引。旧书签失效时只列出备选地点，不能自动换点。
   function resolve(ref: Reference) {
-    const rows = choices(ref.itemId);
-    const candidates = rows.filter(({target}) =>
+    const agrees = ({target}: Choice) =>
       (ref.sourceId === undefined || ref.sourceId === target.sourceId) &&
-      (ref.siteId === undefined || ref.siteId === target.siteId) &&
-      (ref.claimId === undefined || ref.claimId === target.claimId));
-    if (candidates.length === 1) return {state: 'resolved', value: candidates[0]!} as const;
-    if (candidates.length) return {state: 'choose', candidates} as const;
+      (ref.claimId === undefined || ref.claimId === target.claimId);
+    if (ref.siteId !== undefined) {
+      const value = getBySite(ref.itemId, ref.siteId);
+      if (value && agrees(value)) return {state: 'resolved', value} as const;
+    }
+    const rows = choices(ref.itemId);
+    if (ref.siteId === undefined) {
+      const candidates = rows.filter(agrees);
+      if (candidates.length === 1) return {state: 'resolved', value: candidates[0]!} as const;
+      if (candidates.length) return {state: 'choose', candidates} as const;
+    }
     const retired = ref.siteId && Object.hasOwn(data.withdrawn, ref.siteId)
       && data.withdrawn[ref.siteId] === ref.sourceId;
     return {state: retired ? 'withdrawn' : 'missing', candidates: rows} as const;
@@ -103,9 +138,9 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     return resolve({sourceId, siteId, itemId});
   }
 
-  return Object.freeze({search, choices, resolve, bookmark, named: (id: string) => named.get(id),
+  return Object.freeze({search, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
     sources: (itemId: string): readonly Source[] => sources.get(itemId) ?? [],
-    grace: (id: string) => graces.get(id), itemsAt: (siteId: string) => sites.get(siteId)?.items ?? [],
+    grace: (id: string) => graces.get(id), itemsAt: (siteId: string) => sites.get(siteId)?.source.items ?? [],
     hasClaim: (id: string) => claims.has(id)});
 }
 
