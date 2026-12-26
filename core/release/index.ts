@@ -31,6 +31,32 @@ function label(value: unknown, name: string): string {
   return value;
 }
 
+// Each open edition owns its own entries. Only verified, fully decoded content may enter a cache.
+// 每一版单独缓存，内容全部解码并校验通过后才能写入。
+function byteCache<T>(budget: number) {
+  const entries = new Map<string, {data: T; size: number}>();
+  let used = 0;
+  return {
+    get(key: string) {
+      const entry = entries.get(key);
+      if (!entry) return;
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry.data;
+    },
+    put(key: string, data: T, size: number) {
+      if (size > budget || entries.has(key)) return;
+      while (used + size > budget) {
+        const [first, entry] = entries.entries().next().value!;
+        used -= entry.size;
+        entries.delete(first);
+      }
+      entries.set(key, {data, size});
+      used += size;
+    },
+  };
+}
+
 export async function openEdition(source: Source, expected: Edition, signal?: AbortSignal) {
   const manifest = file(expected.manifest, 'manifest');
   check(manifest.size <= 1024 * 1024, 'Manifest too large');
@@ -87,33 +113,17 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     return value;
   }
 
-  // Each open version owns its cache. A failed or cancelled fetch leaves no entry.
-  // 缓存只属于打开的版本。读取失败或取消时不写入缓存。
-  const budget = 6 * 1024 * 1024;
-  const tables = new Map<string, {data: Record<string, unknown>; size: number}>();
-  let cached = 0;
-  let lastPack: { ref: FileRef; content: Bytes } | undefined;
+  const tables = byteCache<Record<string, unknown>>(6 * 1024 * 1024);
+  const packs = byteCache<{ref: FileRef; content: Bytes}>(packLimit);
 
   async function table(name: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const saved = tables.get(name);
-    if (saved) {
-      tables.delete(name);
-      tables.set(name, saved);
-      return saved.data;
-    }
+    if (saved) return saved;
     const bytes = await resource(name, signal);
     signal?.throwIfAborted();
     const data = parse(bytes, name);
-    const size = bytes.byteLength;
-    if (size > budget || tables.has(name)) return data;
-    while (cached + size > budget) {
-      const [key, entry] = tables.entries().next().value!;
-      cached -= entry.size;
-      tables.delete(key);
-    }
-    tables.set(name, {data, size});
-    cached += size;
+    tables.put(name, data, bytes.byteLength);
     return data;
   }
 
@@ -145,19 +155,18 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     check(positive(unpacked, packLimit) && pack.size <= packLimit
       && typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0
       && offset + part.size <= unpacked, id);
-    if (lastPack?.ref.sha256 !== pack.sha256) {
-      const content = await unpack(await read(pack, signal), unpacked);
-      signal?.throwIfAborted();
-      lastPack = { ref: pack, content };
-    }
-    check(lastPack.ref.size === pack.size && lastPack.content.length === unpacked, id);
-    const slice = lastPack.content.subarray(offset, offset + part.size);
+    const cached = packs.get(pack.sha256);
+    const content = cached?.content ?? await unpack(await read(pack, signal), unpacked);
+    signal?.throwIfAborted();
+    check((!cached || cached.ref.size === pack.size) && content.length === unpacked, id);
+    const slice = content.subarray(offset, offset + part.size);
     await verify(slice, part, id);
     signal?.throwIfAborted();
     const value = parse(slice, id);
     check(value.id === id && value.version === version.snapshotId && Array.isArray(value.parts)
       && value.parts.length > 0 && (value.origin === origin ||
         (value.origin === undefined && !id.startsWith('walk-') && !id.startsWith('grace-'))), id);
+    if (!cached) packs.put(pack.sha256, {ref: pack, content}, content.byteLength);
     return value;
   }
 

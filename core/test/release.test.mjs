@@ -80,6 +80,29 @@ test('a fresh query fetches the manifest, its index shard and one intact pack', 
   await assert.rejects(opened.resource('not-listed'), { code: 'missing' });
 });
 
+test('switching between a connector and its last mile retains both verified packs', async () => {
+  const {source, reference, files, calls, packPath} = await fixture();
+  const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')));
+  const store = async bytes => {
+    const sha256 = await digest(bytes);
+    files.set('objects/' + sha256 + '.bin', bytes);
+    return {size: bytes.length, sha256};
+  };
+  const next = {...sample, id: 'walk-door'};
+  const route = json(next), pack = await store(gzipSync(route));
+  const prefix = (await digest(new TextEncoder().encode(next.id))).slice(0, 2);
+  manifest.resources['routes/' + prefix] = await store(json({
+    [next.id]: {...await store(route), origin, pack, offset: 0, unpacked: route.length},
+  }));
+  const bytes = json(manifest);
+  files.set('manifest.json', bytes);
+  const edition = await openEdition(source, {...reference, manifest: {size: bytes.length, sha256: await digest(bytes)}});
+  for (const expected of [sample, next, sample, next])
+    assert.deepEqual(await edition.route(expected.id, origin), expected);
+  for (const key of [packPath, 'objects/' + pack.sha256 + '.bin'])
+    assert.equal(calls.filter(path => path === key).length, 1);
+});
+
 test('wrong departure and cancelled requests cannot issue a pack read', async () => {
   const { source, reference, calls } = await fixture();
   const opened = await openEdition(source, reference);
