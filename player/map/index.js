@@ -22,7 +22,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   host.append(root);
 
   let plane, bitmap, imageUrl;
-  let generation = 0, frame = 0, closed = false;
+  let generation = 0, frame = 0, closed = false, extent;
   let features = [], spans = [], selected = null, opener, refocus;
   let inset = {top: 0, right: 0, bottom: 0, left: 0};
   let location = [0, 0], scale = 1, manual = false, notify = false;
@@ -31,9 +31,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   function visible() {
     const right = Math.max(inset.left + 1, root.clientWidth - inset.right);
     const bottom = Math.max(inset.top + 1, root.clientHeight - inset.bottom);
-    const reserved = controls ? [
-      {x: right - 34, y: inset.top + 34, w: 24, h: 24}, {x: right - 35, y: bottom - 81, w: 24, h: 69},
-    ] : null;
+    const height = bottom - inset.top;
+    const reserved = [];
+    if (controls && height >= 214) reserved.push({x: right - 34, y: inset.top + 34, w: 24, h: 24});
+    if (controls && !(height < 156 && !inset.left))
+      reserved.push({x: right - 35, y: bottom - 81, w: 24, h: 69});
     return {left: inset.left, top: inset.top, bottom, right, width: right - inset.left,
       height: bottom - inset.top, controls: reserved};
   }
@@ -46,6 +48,9 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     frame = 0;
     if (!plane || !root.clientWidth || !root.clientHeight) return;
     const b = visible(), [cx, cy] = center(b);
+    root.toggleAttribute('data-short', b.height < 214);
+    root.toggleAttribute('data-compact', b.height < 156 && !inset.left);
+    if (extent) scale = fittedScale(extent, b);
     const x = cx - location[0] * scale, y = cy - location[1] * scale;
     const project = p => [x + p[0] * scale, y + p[1] * scale];
     bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
@@ -58,7 +63,12 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     ctx.setTransform(density, 0, 0, density, 0, 0);
     ctx.clearRect(0, 0, root.clientWidth, root.clientHeight);
     const segments = drawLines(ctx, spans, project);
+    const focused = layer.contains(document.activeElement) && document.activeElement;
     drawPins(ctx, layer, features, selected, project, b, scale, segments);
+    if (focused && !focused.isConnected) {
+      const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));
+      (pin ?? root).focus({preventScroll: true});
+    }
     if (refocus) {
       layer.querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
       refocus = false;
@@ -84,29 +94,34 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     scale = limit(z);
     location = [clamp(x, 0, plane.width), clamp(y, 0, plane.height)];
     manual = byHand;
+    extent = undefined;
     notify = true;
     paint();
+  }
+
+  // Only an automatic overview reflows. A manual camera keeps its center and zoom across rotation.
+  // 只有自动取景需要随布局变化重算。手动视野在转屏时保持中心和比例。
+  function fittedScale({width, height, padding, maxZoom}, b) {
+    const px = Math.min(padding, b.width * .22), py = Math.min(padding, b.height * .22);
+    return limit(Math.min(maxZoom, (b.width - 2 * px) / width, (b.height - 2 * py) / height), b);
   }
 
   function fit(points, {padding = 46, maxZoom = 30} = {}) {
     if (!plane) return;
     if (!positive(maxZoom) || !Number.isFinite(padding) || padding < 0) throw new RangeError('Invalid map fit');
-    const b = visible();
-    if (!points?.length) {
-      move([plane.width / 2, plane.height / 2], Math.min(b.width / plane.width, b.height / plane.height), false);
-      return;
-    }
+    const whole = !points?.length;
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    for (const pair of points) {
+    for (const pair of whole ? [[0, 0], [plane.width, plane.height]] : points) {
       const [x, y] = point(pair);
       left = Math.min(x, left);
       right = Math.max(x, right);
       top = Math.min(y, top);
       bottom = Math.max(y, bottom);
     }
-    const z = Math.min(maxZoom, Math.max(1, b.width - 2 * padding) / Math.max(1, right - left),
-      Math.max(1, b.height - 2 * padding) / Math.max(1, bottom - top));
-    move([(left + right) / 2, (top + bottom) / 2], z, false);
+    const box = {width: Math.max(1, right - left), height: Math.max(1, bottom - top),
+      padding: whole ? 0 : padding, maxZoom: whole ? 128 : maxZoom};
+    move([(left + right) / 2, (top + bottom) / 2], fittedScale(box, visible()), false);
+    extent = box;
   }
 
   // Zoom about the pointer or pinch midpoint, keeping its map position under the gesture.
@@ -124,7 +139,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   function closeList() {
     list.hidden = true;
     list.replaceChildren();
-    if (opener?.isConnected) opener.focus({preventScroll: true});
+    if (opener) (opener.isConnected ? opener : root).focus({preventScroll: true});
     opener = null;
   }
 
@@ -230,6 +245,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   };
   root.onkeydown = e => {
     const key = e.key;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (key === 'Escape' && !list.hidden) {
       closeList();
       e.stopPropagation();
@@ -280,6 +296,15 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
       paint();
     },
     highlight(id) { selected = id; paint(); },
+    focusPin(id) {
+      const feature = features.find(pin => pin.id === id);
+      if (!feature) return false;
+      selected = id;
+      refocus = true;
+      if ([...layer.children].some(pin => pin.ids.includes(id))) paint();
+      else move(feature.anchor, scale, true);
+      return true;
+    },
     focus(p, z = scale) { move(p, z, true); },
     restore(view) {
       if (!plane || plane.id !== view.plane) throw new RangeError('Wrong map plane');

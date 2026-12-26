@@ -1,0 +1,47 @@
+/* The visible viewport shrinks above an on-screen keyboard independently of the layout viewport. */
+/* 屏幕键盘弹出时，页面可见高度会单独缩小。 */
+body { height: var(--surface-height, 100dvh); }
+header { padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }
+header button, #handle button, .grace-row button, #layerSelect, #page summary { min-width: 44px; min-height: 44px; }
+.brand { justify-content: center; }
+#handle button { flex: none; }
+#handle { flex: none; }
+#page { min-height: 0; flex: 1; scroll-padding-block: 10px; }
+#page :is(button, summary, select, input, textarea) { max-width: 100%; scroll-margin-block: 4px; }
+#page :is(input, textarea, select):focus-visible { box-shadow: inset 0 0 0 2px var(--gold); }
+#page:focus-visible { box-shadow: inset 0 0 0 1px var(--rim); }
+.grace-row button:disabled { cursor: default; opacity: .76; }
+.grace-row [data-action="origin"]:disabled { opacity: 1; }
+.grace-row button:focus-visible { background: #dbf7ec18; }
+#pending { padding-inline: 4px; }
+#pending strong { font-size: .9rem; }
+#pending button { font-size: .86rem; padding: 4px 8px; }
+#layerSelect { padding-inline: 8px; }
+main:has(.erm-map[data-compact]) #layerSelect { max-width: calc(100% - 172px); }
+
+@media (min-width: 961px) {
+  header { padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right)); }
+}
+@media (max-width: 540px) {
+  header { gap: 5px; padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
+  form { padding-inline: 8px; }
+  .option { grid-template-columns: auto minmax(0, 1fr); }
+  #pending { column-gap: 4px; }
+}
+@media (max-width: 360px) {
+  form > svg { display: none; }
+  #pending button { padding-inline: 4px; }
+}
+@media (max-height: 470px) {
+  #handle [data-action="expand"] { display: none; }
+  #handle { cursor: default; }
+  #page { padding-block: 8px max(18px, env(safe-area-inset-bottom)); }
+}
+@media (orientation: portrait), (max-width: 720px) {
+  body[data-keyboard] #panel:not([hidden]) { height: 90%; }
+  body[data-keyboard] #handle { padding-top: 2px; }
+  body[data-keyboard] #handle::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #panel *, #panel, #map * { animation: none; transition: none; scroll-behavior: auto; }
+}

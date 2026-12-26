@@ -112,7 +112,7 @@ function arrange(items, selected, project, bounds, local) {
     const [tx, ty] = project(pin.anchor);
     if (tx < left || tx > right || ty < top || ty > bottom) continue;
     const y = clamp(ty, top + 22, bottom - 22);
-    const overTools = bounds.controls && (y < top + 81 || y > bottom - 172);
+    const overTools = bounds.controls?.some(control => Math.abs(y - control.y) < control.h + 22);
     const x = clamp(tx, left + 22, right - (overTools ? 82 : 22));
     const origin = {x, y, w: 22, h: 22};
     const close = slots.find(other => overlaps(origin, other));
@@ -198,15 +198,17 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     const active = ids.includes(selected);
     const group = ids.length > 1;
     const number = group ? ids.length : zoom >= 0.65 && pin.count > 1 ? pin.count : 0;
-    const title = group ? ids.length + ' 处地点' : titles[pin.kind] + ' · ' + pin.label;
+    const endpoint = pin.kind === 'start' || pin.kind === 'end';
+    const title = group ? (endpoint ? pin.label + '等 ' : '') + ids.length + ' 处地点' :
+      titles[pin.kind] + ' · ' + pin.label;
     el.setAttribute('aria-label', title + (!group && number ? '，' + number + ' 组来源' : ''));
     el.setAttribute('aria-pressed', String(active));
     el.title = title;
     const face = el.firstElementChild;
-    const icon = number ? String(number) : pin.kind;
+    const icon = number && !endpoint ? String(number) : pin.kind;
     if (face.dataset.icon !== icon) {
       face.dataset.icon = icon;
-      face.innerHTML = number ? String(number) : '<svg viewBox="0 0 32 32">' + icons[pin.kind] + '</svg>';
+      face.innerHTML = number && !endpoint ? String(number) : '<svg viewBox="0 0 32 32">' + icons[pin.kind] + '</svg>';
     }
     const label = el.lastElementChild;
     const text = group ? title : pin.label;

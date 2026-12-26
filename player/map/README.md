@@ -26,6 +26,10 @@ if (await map.setPlane({id, width, height, bytes})) {
 
 ## 视野与操作
 
+The map recalculates the automatic route overview when the usable area changes. A manual view retains its center and scale. On an eligible candidate row, press Right Arrow to focus its map pin. Escape closes an open group first, then returns to the row.
+
+可用区域改变时，地图会重新调整路线总览的比例。如果玩家已手动调整视野，转屏后会保留原来的中心和比例。在当前图层上已有对应标记的候选行中，按右方向键可将焦点移到地图标记。退出键会先收起已展开的地点列表，再按一次就会回到原来的候选行。
+
 - `setInsets({left, right, top, bottom})` 接收遮挡地图的面板边距，单位为屏幕像素。页面应先设置边距，再调用 `fit(points, options)`。省略点列可显示全图。
 - `camera()` 返回图层 `plane`、逻辑中心 `center`、缩放倍率 `zoom` 和手动操作标记 `manual`。转屏和面板变动会保留逻辑中心。关闭临时查询后可以用 `restore(camera)` 恢复同一图层的视野。
 - `focus(point, zoom)` 定位到指定点，省略倍率就沿用当前倍率。`zoom(factor)` 可按比例缩放。更新标记或折线时，地图会保留玩家手动调整过的视野。

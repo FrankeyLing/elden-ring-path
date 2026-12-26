@@ -1,9 +1,33 @@
-import {node, button, actions, title} from './panel.js';
+import {node, button, actions, title} from './elements.js';
 
 const stateText = value => value == null ? '未登记' : value ? '已点亮' : '已取消';
+const planes = {M00: '地表', M01: '地下', M10: '幽影之地'};
+
+// Keep labels stable across search pages, filters and grouped map pins.
+// 搜索翻页、切换筛选和展开聚合标记时，同名赐福的说明保持一致。
+function descriptions(graces) {
+  const groups = new Map(), labels = new Map();
+  for (const g of graces) {
+    const key = JSON.stringify([g.name, g.area, g.position?.layer]);
+    const rows = groups.get(key) ?? [];
+    rows.push(g);
+    groups.set(key, rows);
+  }
+  for (const rows of groups.values()) {
+    rows.sort((a, b) => (a.position?.point[1] - b.position?.point[1]) ||
+      (a.position?.point[0] - b.position?.point[0]) || a.id.localeCompare(b.id));
+    for (const [i, g] of rows.entries()) {
+      const order = rows.length === 1 ? '' : g.position ? '从北数第 ' + (i + 1) + ' 处' : '记录 ' + (i + 1);
+      const layer = g.position ? planes[g.position.layer] : '位置待核对';
+      labels.set(g.id, [g.area, layer, order].filter(Boolean).join(' · '));
+    }
+  }
+  return g => labels.get(g.id);
+}
 
 export function graceDirectory({page, progress, graces, map, request, session, locate, report}) {
   const byId = new Map(graces.map(g => [g.id, g]));
+  const hint = descriptions(graces);
   const areas = [...new Set(graces.map(g => g.area).filter(Boolean))].sort(new Intl.Collator('zh-CN').compare);
   const term = node('input');
   term.type = 'search';
@@ -49,15 +73,23 @@ export function graceDirectory({page, progress, graces, map, request, session, l
     for (const {id, connected} of rows) {
       const g = byId.get(id);
       const el = node('div', '', 'grace-row');
+      const label = g.name + '，' + hint(g);
       const mark = button('', 'lit', id);
       mark.setAttribute('role', 'checkbox');
-      mark.setAttribute('aria-label', g.name + '，' + g.area + '，点亮状态');
+      mark.setAttribute('aria-label', label + '，点亮状态');
       const primary = button('', query.from ? 'destination' : 'origin', id);
-      primary.append(node('strong', g.name), node('small', g.area + (g.position ? '' : ' · 位置待核对')));
+      primary.disabled = !g.position;
+      if (!query.from && g.position) primary.setAttribute('aria-keyshortcuts', 'ArrowRight');
+      primary.append(node('strong', g.name), node('small', hint(g)));
       const pin = button('定位', 'locate', id);
+      pin.setAttribute('aria-label', '定位' + label);
       pin.disabled = !g.position;
       el.append(mark, primary, pin);
-      if (connected && !query.from) el.append(button('步行到…', 'depart', id));
+      if (connected && !query.from) {
+        const walk = button('步行到…', 'depart', id);
+        walk.setAttribute('aria-label', '从' + label + '步行到其他赐福');
+        el.append(walk);
+      }
       fragment.append(el);
     }
     list.replaceChildren(fragment);
@@ -71,7 +103,8 @@ export function graceDirectory({page, progress, graces, map, request, session, l
     const pins = rows.map(row => byId.get(row.id)).filter(g => g.position?.layer === layer)
       .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point}));
     map.setPins(pins);
-    map.highlight(session.current.view.focusId ?? null);
+    const selected = session.current.view.focusId;
+    map.highlight(pins.some(pin => pin.id === selected) ? selected : null);
   }
 
   async function show({view, location}) {
@@ -93,6 +126,13 @@ export function graceDirectory({page, progress, graces, map, request, session, l
     return load();
   }
   area.addEventListener('change', () => filter());
+  list.addEventListener('focusin', event => {
+    const id = event.target.dataset.id;
+    if (id && byId.get(id)?.position?.layer === map.camera()?.plane) map.highlight(id);
+  });
+  list.addEventListener('focusout', event => {
+    if (!event.relatedTarget?.closest('.erm-pin')) map.highlight(session.current.view.focusId ?? null);
+  });
   term.addEventListener('input', e => {
     clearTimeout(typing);
     ++revision;
@@ -122,5 +162,5 @@ export function graceDirectory({page, progress, graces, map, request, session, l
     }
     updateMarks();
   }
-  return {show, act, syncMap, updateMarks};
+  return {show, act, syncMap, updateMarks, hint};
 }

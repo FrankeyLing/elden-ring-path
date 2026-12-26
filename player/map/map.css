@@ -138,7 +138,10 @@
   clip-path: polygon(50% 0,100% 100%,50% 76%,0 100%);
 }
 .erm-tools { bottom: calc(var(--erm-bottom) + 14px); }
+.erm-map[data-short] .erm-compass { display: none; }
+.erm-map[data-compact] .erm-tools { top: 6px; bottom: auto; display: flex; }
 .erm-tools button + button { border-top: 1px solid #86714d91; }
+.erm-map[data-compact] .erm-tools button + button { border-top: 0; border-left: 1px solid #86714d91; }
 .erm-tools button:not(:last-child) { font-size: 24px; }
 .erm-tools button:last-child { font-size: 13px; }
 .erm-tools button:hover, .erm-list button:hover { background: #b4975e33; }
@@ -147,7 +150,7 @@
   position: absolute;
   left: calc(var(--erm-left) + 12px);
   bottom: calc(var(--erm-bottom) + 12px);
-  max-height: min(50%, 300px);
+  max-height: min(calc(100% - var(--erm-bottom) - var(--erm-top) - 16px), 300px);
   max-width: min(320px, calc(100% - var(--erm-left) - var(--erm-right) - 28px));
   overflow: auto;
   overscroll-behavior: contain;
