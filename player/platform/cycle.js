@@ -1,3 +1,5 @@
+import {validAnchor} from '../views/landmarks.js';
+import {gateIds} from '../../core/dist/journey/index.js';
 import * as progress from '../../core/dist/progress/index.js';
 import {openProgressStore} from './progress.js';
 
@@ -35,9 +37,9 @@ async function identity() {
   }
 }
 
-export async function cycle({items, graces, claims}, dataVersion) {
-  const keys = {claim: new Set(claims), grace: new Set(graces.map(grace => grace.id)), todo: new Set(items)};
-  const accepts = mark => keys[mark.kind]?.has(mark.id) === true;
+export async function cycle({items, graces, claims, sites}, dataVersion) {
+  const keys = {journey: new Set(sites), mechanism: new Set(gateIds()), claim: new Set(claims), grace: new Set(graces.map(grace => grace.id)), todo: new Set(items)};
+  const accepts = mark => keys[mark.kind]?.has(mark.id) === true && (mark.kind !== 'journey' || validAnchor(mark.value));
   const {ids, beforeWrite} = await locked(identity);
   const scope = {...ids, dataVersion};
   const store = await openProgressStore({program: progress, scope, accepts, beforeWrite});
@@ -47,8 +49,8 @@ export async function cycle({items, graces, claims}, dataVersion) {
     return {operationId: crypto.randomUUID(), expectedRevision: store.state.view.revision};
   }
 
-  function change(kind, id) {
-    const edit = {...stamp(), changes: [{kind, id, value: !value(kind, id)}]};
+  function change(kind, id, next = !value(kind, id)) {
+    const edit = {...stamp(), changes: [{kind, id, value: next}]};
     return store.save(progress.editProgress(store.state.view, edit, accepts));
   }
 

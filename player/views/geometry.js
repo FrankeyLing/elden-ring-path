@@ -1,3 +1,6 @@
+import {anchor} from './landmarks.js';
+import {gateFor} from '../../core/dist/journey/index.js';
+
 // Each span has its own point list. The gap between spans has no drawable geometry.
 // 每段都有独立的点列，段与段之间的缺口不画线。
 export function walkView(route, selection) {
@@ -13,9 +16,25 @@ export function walkView(route, selection) {
   const steps = guide.steps.map(([part, point, level, title, hint, next, lost, marker], i) => {
     const here = parts[part]?.points[point];
     if (!here || !title) throw new Error('Invalid step');
-    return {part, title, hint, next, lost, level: guide.levels[level], label: guide.labels[i],
+    const gate = marker === '衔接' && gateFor(receipt?.gaps?.[part]);
+    return {gate, anchor: anchor(route.id, part, point, here), height: here[1],
+      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label: guide.labels[i],
       point: coherent ? project(here) : null, crossing: marker === '衔接'};
   });
-  const keys = receipt?.gaps?.some(gap => gap.mechanism?.stoneswordKeys > 0);
-  return {steps, lines, keys};
+  return {steps, lines};
+}
+
+export function pathView(plan, detail) {
+  const lines = [], steps = [];
+  for (const {trace, origin, arrival, section} of plan.parts) {
+    if (section.kind === 'travel') {
+      steps.push({title: '在地图上快速旅行', hint: section.action, label: arrival.name, crossing: true,
+        routeId: section.ref.routeId, part: 0, pointId: 0, level: arrival.area, point: arrival.position?.point});
+      continue;
+    }
+    const part = walkView(trace, {origin, site: arrival ?? detail.site});
+    lines.push(...part.lines);
+    steps.push(...part.steps);
+  }
+  return {steps, lines, plan, origin: plan.parts[0]?.origin};
 }

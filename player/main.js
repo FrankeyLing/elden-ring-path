@@ -2,7 +2,8 @@ import {createSession} from './session/index.js';
 import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
-import {walkView} from './views/geometry.js';
+import {walkView, pathView} from './views/geometry.js';
+import {guidance} from './views/landmarks.js';
 import {graceDirectory} from './views/graces.js';
 import {bindPanel} from './views/layout.js';
 import * as ui from './views/panel.js';
@@ -13,6 +14,7 @@ const request = startClient();
 const home = {page: 'explore'};
 let session, sheet, progress, directory, current, lastWalk, graces;
 let graceById;
+let travelAvailable = false;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane = 0;
 const map = createMap($('map'), {
@@ -73,7 +75,8 @@ function gracePins() {
 }
 
 function drawWalk(selection, walk, active, restore) {
-  const {site, origin, item} = selection;
+  const {site, item} = selection;
+  const origin = walk.origin ?? selection.origin;
   const pins = [{id: 'end', kind: 'end', label: item.name, point: site.position.point}];
   if (origin.position?.layer === plane) {
     pins.push({id: origin.id, kind: 'start', label: origin.name, point: origin.position.point});
@@ -92,15 +95,15 @@ function drawWalk(selection, walk, active, restore) {
 
 function showGuide(section) {
   if (current.state === 'march') return ui.march(page, current, lastWalk, section);
-  const {site} = current;
-  ui.guide(page, current, lastWalk, section, progress.value('claim', site.claimId), !!progress.store.state.pending);
+  ui.guide(page, current, lastWalk, section, progress, session.current.view);
 }
 
 function step(index) {
   if (!lastWalk || !current) return;
   if (index != null && !lastWalk.steps[index]) return;
   const target = {...session.current.location, ...current.target, section: index};
-  session.replace(target, {panel: 'reading'});
+  const {frequency, folded} = session.current.view;
+  session.replace(target, {panel: 'reading', frequency, folded});
   sheet.layout('reading');
   showGuide(index);
   drawWalk(current, lastWalk, index);
@@ -132,7 +135,7 @@ function showCycle() {
 }
 
 async function showEntry({location, view}, task) {
-  const {itemId, siteId, sourceId, claimId, section} = location;
+  const {itemId, siteId, sourceId, claimId} = location;
   const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
   const detail = location.page === 'march'
     ? await session.load('march', signal => request('march', location, signal))
@@ -185,15 +188,29 @@ async function showEntry({location, view}, task) {
     $('caption').textContent = detail.item.name;
     page.replaceChildren(...ui.title(detail.item.name, detail.site.area ?? detail.item.area, '正在读取当地路线…'));
     const before = map.camera();
-    const route = await session.load('route/' + detail.site.access.routeId,
-      signal => detail.edge ? request('link', detail.edge, signal) : request('walk', detail.target, signal));
-    if (task !== revision) return;
-    lastWalk = walkView(route, detail);
-    showGuide(section);
+    if (detail.edge) {
+      const route = await session.load('route/' + detail.edge.id, signal => request('link', detail.edge, signal));
+      if (task !== revision) return;
+      lastWalk = walkView(route, detail);
+    } else {
+      const params = {origin: location.origin ?? null, mode: location.mode ?? 'local', target: detail.target,
+        revision: progress.store.state.view.revision, lit: progress.marked('grace'), available: travelAvailable,
+        world: location.world, sequence: task};
+      const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
+      if (task !== revision) return;
+      if (plan.revision !== progress.store.state.view.revision) return render(session.current);
+      lastWalk = pathView(plan, detail);
+    }
+    if (location.mode && lastWalk.plan && location.mode !== lastWalk.plan.mode) {
+      session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
+      toast('原走法当前不可用，已打开同一地点的当地攻略。');
+    }
+    const reading = session.current.location.section;
+    showGuide(reading);
     const after = map.camera();
     const moved = after.manual && (after.zoom !== before.zoom ||
       after.center.some((x, i) => x !== before.center[i]));
-    drawWalk(detail, lastWalk, section, restore || moved);
+    drawWalk(detail, lastWalk, reading, restore || moved);
   }
 }
 
@@ -212,6 +229,10 @@ async function render(entry) {
   try {
     await showEntry(entry, task);
     if (task !== revision) return;
+    if (view.parentItem && session.canGoBack) {
+      page.prepend(ui.node('div', '为' + view.parentItem + '找钥匙', 'eyebrow'),
+        ui.button('回到' + view.parentItem, 'back', null, 'link'));
+    }
     page.scrollTop = view.scrollTop ?? 0;
     if (view.previewId && !view.scrollTop)
       page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
@@ -247,12 +268,44 @@ async function act(action, id) {
   if (!session) return;
   const {location: target, view} = session.current;
   switch (action) {
+    case 'guide': {
+      const run = guidance(lastWalk.steps, progress.value('journey', current.site.siteId), id);
+      session.remember({frequency: id});
+      return step(run.next);
+    }
+    case 'stop-guide':
+      session.remember({frequency: undefined});
+      return step(target.section);
+    case 'arrive': {
+      const active = lastWalk?.steps[target.section];
+      if (!view.frequency || !active?.anchor || active.anchor !== id) return;
+      const task = revision;
+      const {status} = await progress.change('journey', current.site.siteId, id);
+      reportSave(status);
+      if (task === revision && target.section === session.current.location.section && status === 'saved' && target.section < lastWalk.steps.length - 1)
+        step(guidance(lastWalk.steps, id, view.frequency).next);
+      return;
+    }
+    case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {}, true);
+    case 'availability':
+      travelAvailable = !travelAvailable;
+      return render(session.current);
+    case 'gate':
+      if (lastWalk?.steps.some(s => s.gate?.id === id)) {
+        const task = revision;
+        const {status} = await progress.change('mechanism', id);
+        if (task !== revision) return;
+        saveReading();
+        await render(session.current);
+        reportSave(status);
+      }
+      return;
     case 'graces': return visit({page: 'graces', ...current?.target, origin: target.origin});
     case 'walks': return visit({page: 'graces'}, {walkable: true});
     case 'origin': {
       const next = target.page === 'graces' && target.itemId ?
         {...target, page: 'guide', origin: id, depart: undefined} : {...home, origin: id};
-      return visit(next, {camera: map.camera()}, target.page === 'graces');
+      return visit(next, next.itemId ? {} : {camera: map.camera()}, target.page === 'graces');
     }
     case 'reset-origin': return visit(home, {camera: map.camera()}, true);
     case 'toggle-grace':
@@ -291,6 +344,7 @@ async function act(action, id) {
       else map.setPins(gracePins());
       break;
     }
+    case 'prepare': return visit({page: 'guide', itemId: id, origin: target.origin}, {parentItem: current.item.name});
     case 'item': return visit({page: 'guide', itemId: id, origin: target.origin});
     case 'step': return step(Number(id));
     case 'all': return step();
@@ -320,6 +374,15 @@ function indicateLocation(event) {
   const id = row?.dataset.id ?? session.current.view.previewId;
   map.highlight(id ? 'site:' + id : null);
 }
+page.addEventListener('toggle', event => {
+  const panel = event.target;
+  if (!panel.isConnected || !panel.matches('details.profile')) return;
+  if (panel.open || panel.dataset.touched) session.remember({folded: panel.open ? undefined : panel.dataset.anchor});
+}, true);
+page.addEventListener('click', event => {
+  const profile = event.target.closest('details.profile');
+  if (profile) profile.dataset.touched = 'true';
+});
 page.addEventListener('focusin', indicateLocation);
 page.addEventListener('pointerover', indicateLocation);
 
@@ -383,7 +446,10 @@ async function start() {
   progress.store.events.addEventListener('invalidate', async () => {
     if (progress.store.state.pending || progress.store.state.busy) return;
     await progress.store.refresh();
-    if (current?.target && lastWalk) showGuide(session.current.location.section);
+    if (current?.target && lastWalk) {
+      saveReading();
+      await render(session.current);
+    }
     else if (session.current.location.page === 'cycle') showCycle();
     else if (session.current.location.page === 'graces') graces.updateMarks();
   });

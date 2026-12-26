@@ -1,5 +1,5 @@
 import {openEdition, webSource} from '../../core/dist/release/index.js';
-import {graceNetwork} from '../../core/dist/journey/index.js';
+import {graceNetwork, loadPath, planPickup} from '../../core/dist/journey/index.js';
 import {createCatalog} from '../../core/dist/catalog/index.js';
 
 let edition, guide, catalog, network;
@@ -15,12 +15,15 @@ async function open({root, pin}, signal) {
 async function loadIndex(signal) {
   const data = await edition.registry('catalog', signal);
   catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
-  const claims = new Set();
+  const claims = new Set(), sites = [];
   for (const row of data.sources) {
     if (row.taskClaimId) claims.add(row.taskClaimId);
-    for (const site of row.sites) claims.add(site.claimId);
+    for (const site of row.sites) {
+      claims.add(site.claimId);
+      sites.push(site.siteId);
+    }
   }
-  return {graces: data.graces, items: data.items.map(row => row.id), claims: [...claims]};
+  return {graces: data.graces, items: data.items.map(row => row.id), claims: [...claims], sites};
 }
 
 function detail({itemId, offset, ...requested}) {
@@ -51,7 +54,7 @@ function detail({itemId, offset, ...requested}) {
 async function networkForEdition(signal) {
   if (!network) {
     const walks = await edition.registry('grace-walks', signal);
-    network = graceNetwork(walks, edition.version, Object.keys(guide.graces), null);
+    network = graceNetwork(walks, edition.version, Object.keys(guide.graces), guide.travelPolicy ?? null);
   }
   return network;
 }
@@ -78,6 +81,29 @@ async function march({routeId, depart, destination, world, then}, signal) {
   return {state: 'march', origin, item, site, edge, then, continuation};
 }
 
+async function plan(data, signal) {
+  const graph = await networkForEdition(signal);
+  const {version} = edition;
+  const {origin, revision, target, sequence, lit, available, world, mode} = data;
+  const fulfilled = available && graph.rules ? [graph.rules.rule] : [];
+  const facts = {version: version.rulesVersion, lit: new Set(lit), fulfilled: new Set(fulfilled), keys: 0};
+  const query = {origin, revision, target, sequence, preference: 'balanced', version};
+  const options = {facts, world, budget: 200000};
+  const result = planPickup(query, edition, catalog, graph, options);
+  const chosen = result.answers[mode];
+  const active = chosen?.state === 'available' ? chosen :
+    result.answers.local ?? planPickup({...query, origin: null}, edition, catalog, graph, options).answers.local;
+  const path = active.path;
+  const loaded = await loadPath(path, edition, signal);
+  const parts = loaded.map(({section, trace}) => ({
+    section, origin: catalog.grace(section.from.nodeId), arrival: catalog.grace(section.to.nodeId),
+    trace: trace && {id: trace.id, parts: trace.parts.map(({points}) => ({points})),
+      guide: trace.guide, receipt: trace.receipt},
+  }));
+  return {mode: path.mode, parts, meters: path.walkingMeters, answers: result.answers,
+    origin: origin && catalog.grace(origin), available, revision};
+}
+
 async function query(action, data, signal) {
   switch (action) {
     case 'open': return open(data, signal);
@@ -92,10 +118,7 @@ async function query(action, data, signal) {
       return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
-    case 'approach': {
-      const graph = await networkForEdition(signal);
-      return graph.solve(data.query, data.world);
-    }
+    case 'plan': return plan(data, signal);
     case 'link': {
       const graph = await networkForEdition(signal);
       const edge = graph.byId(data.id);
@@ -103,12 +126,6 @@ async function query(action, data, signal) {
       return edition.route(edge.id, edge.from, signal);
     }
     case 'detail': return detail(data);
-    case 'walk': {
-      const selection = catalog.resolve(data);
-      if (selection.state !== 'resolved') throw new Error('Invalid pickup');
-      const {routeId, origin} = selection.value.site.access;
-      return routeId ? edition.route(routeId, origin, signal) : null;
-    }
     default: throw new TypeError('Unknown request');
   }
 }

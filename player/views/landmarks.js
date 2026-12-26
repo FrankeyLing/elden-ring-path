@@ -1,0 +1,61 @@
+// Keep a step tied to its forward trace and landing, even if the text or the approach changes.
+// 以正向路线和落脚点标识步骤，修改文案或接入前段不会改变原来的位置。
+export function anchor(route, part, point, coordinates) {
+  return JSON.stringify([route, part, point, ...coordinates]);
+}
+
+export function validAnchor(value) {
+  if (value === null || value === false) return true;
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed) || parsed.length !== 6 || JSON.stringify(parsed) !== value) return false;
+    const [route, part, point, ...coordinates] = parsed;
+    return typeof route === 'string' && /^(?:walk-|grace-)[a-z0-9_-]+$/.test(route) &&
+      [part, point].every(n => Number.isSafeInteger(n) && n >= 0) && coordinates.every(Number.isFinite);
+  } catch {
+    return false;
+  }
+}
+
+export function landmarks(steps) {
+  return steps.flatMap((s, i) => {
+    const next = steps[i + 1];
+    return s.anchor && (s.crossing || !next || next.routeId !== s.routeId) ? [i] : [];
+  });
+}
+
+export function guidance(steps, previous, frequency) {
+  const keys = landmarks(steps);
+  const last = previous ? steps.findIndex(s => s.anchor === previous) : -1;
+  const each = frequency === 'each';
+  const upcoming = each ? steps.findIndex((s, i) => i > last && s.anchor) : keys.find(i => i > last);
+  const next = upcoming >= 0 ? upcoming : keys.at(-1);
+  return {keys, last, next, frequency};
+}
+
+// Draw measured heights on either side of a change. No interpolated line crosses a gap.
+// 只标出换层两侧的实测高度，断口之间不画插值线。
+export function profile(steps, active) {
+  const end = [active, active + 1, active - 1].find(i => steps[i]?.crossing && steps[i + 1]);
+  if (end == null) return;
+  const before = steps[end], after = steps[end + 1];
+  if (!before.anchor || !after.anchor || before.routeId !== after.routeId) return;
+  const dy = after.height - before.height;
+  const view = document.createElement('details');
+  view.className = 'profile';
+  const caption = document.createElement('summary');
+  caption.textContent = Math.abs(dy) < .05 ? '通行位置 · 两端同高' :
+    '换层位置 · ' + (dy < 0 ? '下行 ' : '上行 ') + Math.abs(dy).toFixed(1) + ' 米';
+  view.append(caption);
+  for (const i of [end, end + 1]) {
+    const point = document.createElement('button');
+    point.type = 'button';
+    point.dataset.action = 'step';
+    point.dataset.id = i;
+    point.setAttribute('aria-current', String(active === i));
+    point.style.setProperty('--height', (steps[i].height < Math.max(before.height, after.height) ? 34 : 0) + 'px');
+    point.textContent = (i + 1) + ' · ' + (steps[i].label || steps[i].title);
+    view.append(point);
+  }
+  return {end, view};
+}

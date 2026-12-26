@@ -58,6 +58,7 @@ function reading(value) {
     panel: panel => ['closed', 'summary', 'reading'].includes(panel),
     scrollTop: y => Number.isFinite(y) && y >= 0,
     term: text, area: text, walkable: v => typeof v === 'boolean',
+    frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
     focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
