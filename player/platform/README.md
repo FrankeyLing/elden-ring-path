@@ -37,6 +37,6 @@ const result = await store.save(operation);
 
 ## 浏览器复验
 
-先按[双源试装说明](../../docs/PACKED-BROWSER-TRIAL.md)安装程序包，然后从程序仓根目录运行 `node scripts/test-progress-browser.mjs "$INSTALL_ROOT"`。测试使用独立的浏览器环境和临时回环端口。
+先按[网页试装说明](../README.md#试装)准备同版程序包。验收仓安装该版本后，将 `PROGRESS_JS` 设为本目录下 `progress.js` 的绝对路径，再从验收仓根目录运行 `npm run audit:progress -- "$PROGRESS_JS"`。测试使用独立的浏览器环境和临时回环端口。
 
 测试在写入时注入配额异常，并在读回、提交及撤销时分别制造中断。另一浏览器环境从实际下载的文件恢复记录。两个标签页同时领取同一奖励、选择同一座灵庙时，测试会核对最终记录和失效通知。隔离用例还覆盖禁止存储、不同角色和周目以及不兼容的数据版本。

@@ -45,7 +45,6 @@ __all__ = [
 ]
 
 
-#: ``GET /api/runtime/state`` envelope schema (《契约》§5).
 RUNTIME_STATE_SCHEMA = "runtime-state@1"
 
 # Maintenance and readers resolve the same pointer under the data root.
@@ -59,7 +58,6 @@ DEFAULT_ACTIVATION_LOCK_RELPATH = os.path.join(
     DATA_MAINTENANCE_SUBDIR, "activation.lock")
 DEFAULT_RETENTION_SECONDS = 300.0
 
-#: Version-triple attribute names, in the order the context resolves them.
 _SNAPSHOT_KEYS = ("snapshot_id", "snapshotId")
 _RULES_KEYS = ("rules_version", "rulesVersion")
 _SEQUENCE_KEYS = ("activation_sequence", "activationSequence")
@@ -71,12 +69,10 @@ class _Missing:
 _MISSING = _Missing()
 
 
-# ==========================================================================
-# Errors
-# ==========================================================================
-
 def _contract_code(name: str, fallback: str) -> str:
-    """A ``routing.contract`` error code by name, with a literal fallback."""
+    """Use the literal error code if the contract omits its name.
+    约定中缺少对应名称时使用备用错误编号。
+    """
     return getattr(_contract, name, fallback)
 
 
@@ -129,11 +125,8 @@ class VersionConflict(Exception):
 
 
 class RuntimeActivationError(Exception):
-    """Activation could not be completed; the active version is unchanged.
-
-    ``stage`` names the coordination step that refused, so an operator can tell
-    "the baseline moved" (``recheck``) from "the disk did not accept the write"
-    (``persist-*``) from "the sequence was rolled back" (``sequence``).
+    """Identify which step refused activation without replacing the active version.
+    记录拒绝启用的步骤，保留当前版本。
     """
 
     status_code = 409
@@ -164,11 +157,8 @@ class RuntimeActivationError(Exception):
 
 
 class LockUnavailableError(RuntimeActivationError):
-    """KI-5: ``fcntl`` is missing, so *no* write path may proceed.
-
-    Running the activation steps unlocked would let a second process interleave
-    with the pointer replacement and hand out a torn version, so the only
-    correct behaviour is to refuse loudly.
+    """Refuse activation when the host cannot lock the shared pointer.
+    主机无法锁定共享指针时拒绝启用，以免并发写入。
     """
 
     status_code = 503
@@ -201,7 +191,9 @@ def _first(source: Any, *names: str, default: Any = None) -> Any:
 
 
 def _note(target: Any, name: str, value: Any) -> None:
-    """Best-effort attribute write on a possibly foreign context object."""
+    """Set an optional field when the supplied context permits writes.
+    外部上下文允许写入时才补充可选字段。
+    """
     try:
         setattr(target, name, value)
     except Exception:  # pragma: no cover - frozen/foreign context
@@ -209,7 +201,9 @@ def _note(target: Any, name: str, value: Any) -> None:
 
 
 def _match(expected: Any, actual: Any) -> bool:
-    """Tolerant scalar equality (``1`` and ``"1"`` are the same sequence)."""
+    """Accept numeric sequences and their decimal spelling.
+    序号可用整数或对应的十进制字符串表示。
+    """
     if isinstance(expected, bool) or isinstance(actual, bool):
         return expected is actual
     if expected == actual:
@@ -234,7 +228,9 @@ def _triple_matches(expected: tuple[Any, Any, Any],
     return all(_match(left, right) for left, right in zip(expected, actual))
 
 def _json_safe(value: Any) -> Any:
-    """Best-effort JSON projection for diagnostics and receipts (no raise)."""
+    """Keep diagnostics readable when values cannot be serialized directly.
+    遇到无法直接序列化的字段时，为诊断记录保留可读表示。
+    """
     if isinstance(value, Mapping):
         return {str(key): _json_safe(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -245,31 +241,8 @@ def _json_safe(value: Any) -> Any:
 
 
 class RuntimeContext:
-    """A pinned view of one running version (《契约 2 号》§5).
-
-    **Plain class, on purpose.**  The T-series harness builds it with the frozen
-    keyword surface and then ``setattr(ctx, "graph", <RouteGraph>)``, so:
-
-    * no ``@dataclass`` (no ``__dataclass_fields__``) and no ``__slots__``;
-    * ``graph`` is an ordinary writable attribute;
-    * construction accepts every documented keyword and silently absorbs the
-      rest through ``**kwargs`` - construction must never raise ``TypeError``
-      for an unknown keyword, because the harness reads ``TypeError`` as "this
-      keyword shape is unsupported" and would skip the whole suite;
-    * construction performs **no** type validation: ``graph`` is routinely a
-      test fixture (``Scenario``) rather than a ``RouteGraph``.
-
-    Frozen keyword surface: ``graph``, ``snapshot_id``, ``rules_version``,
-    ``activation_sequence``, ``scenario``, ``acquisition_relations``,
-    ``conditions``.  Optional writable configuration: ``travel_rule_id`` (and
-    its alias ``fast_travel_rule_id``), ``forbidden_source_ids``,
-    ``forbidden_target_ids``, ``definitions``, ``config``, ``read_model_path``,
-    ``display_manifest``.
-
-    Scalars that were not supplied stay ``None`` when the workflow asks for them
-    (``scenario``) and ``[]`` when the workflow treats them as collections
-    (``acquisition_relations``, ``forbidden_*``, ``conditions``) - never a
-    shared mutable class default.
+    """Pin one version per request. Each context owns its mutable collections and accepts extra fields for compatibility.
+    每次请求固定使用一个版本。每个上下文单独持有可变集合，并兼容额外字段。
     """
 
     def __init__(
@@ -316,9 +289,8 @@ class RuntimeContext:
         self.forbidden_target_ids = (
             list(forbidden_target_ids) if forbidden_target_ids is not None else [])
 
-        # Manager bookkeeping.  Underscored so it can never collide with a
-        # workflow attribute, and assigned unconditionally so the manager's
-        # private reads never depend on a default.
+        # Keep manager state separate from fields provided by callers.
+        # 管理器的内部状态与调用方传入的字段分开保存。
         self._runtime_root = None
         self._activation_lock_path = activation_lock_path
         self._active_pointer_path = None
@@ -331,15 +303,14 @@ class RuntimeContext:
         self._released_at = None
         self._batch_id = None
 
-        # Anything else on the frozen surface is absorbed silently: the harness
-        # must be able to pass keywords this revision does not know yet.
         for key, value in kwargs.items():
             _note(self, key, value)
 
-    # -- aliases the workflow reads under both spellings -------------------
     @property
     def fast_travel_rule_id(self) -> Any:
-        """Alias of :attr:`travel_rule_id`; both spellings share one value."""
+        """Share one value across both names for the travel rule.
+        旅行规则的两个名称指向同一个值。
+        """
         return self.travel_rule_id
 
     @fast_travel_rule_id.setter
@@ -359,7 +330,9 @@ class RuntimeContext:
 
     @property
     def acquisition_relations_list(self) -> list[Any]:
-        """Relations as a list, whichever channel carried them."""
+        """Return the acquisition relations as a list.
+        将获取关系统一为列表。
+        """
         value = self.acquisitionRelations
         if value is None:
             return []
@@ -372,7 +345,6 @@ class RuntimeContext:
     def acquisition_relations_or_empty(self) -> list[Any]:
         return self.acquisition_relations_list
 
-    # -- version triple ----------------------------------------------------
     def version_triple(self) -> dict[str, Any]:
         return {
             "snapshotId": self.snapshot_id,
@@ -466,12 +438,8 @@ class _ContextView:
 
 
 def _coerce_context(value: Any) -> Any:
-    """Return the context as-is, tagging it for this manager.
-
-    Our own :class:`RuntimeContext` (and any context object that already
-    behaves like it) is returned unchanged - the harness asserts on the object
-    it built.  Foreign objects get an alias view so the legacy spellings the
-    service resolves still work.
+    """Preserve the supplied object and adapt legacy field names when necessary.
+    保留调用方传入的对象，必要时为旧字段名提供别名。
     """
     if value is None:
         return None
@@ -484,9 +452,6 @@ def _coerce_context(value: Any) -> Any:
     return _ContextView(value)
 
 
-# ==========================================================================
-# Durable filesystem primitives
-# ==========================================================================
 def _read_json(path: str) -> Any:
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
@@ -503,12 +468,8 @@ def _require_lock_capability(action: str) -> None:
 
 
 class ActivationBarrier:
-    """``fcntl.flock`` or ``msvcrt.locking`` advisory lock on ``<root>/.local-work/.../activation.lock``.
-
-    ``flock`` is per open-file-description and is not re-entrant across two
-    descriptors, so nesting inside one manager is handled by a depth counter
-    instead of opening the file twice (a second ``open`` in the same process
-    would deadlock against the first ``LOCK_EX``).
+    """Reuse the same file descriptor for nested locks to avoid blocking the owner.
+    嵌套加锁时复用文件描述符，避免持锁线程被自己阻塞。
     """
 
     def __init__(self, path: str, *, timeout: float | None = 30.0):
@@ -648,7 +609,9 @@ class RuntimeManager:
 
     @staticmethod
     def _load_config(config: Any) -> tuple[Any, str | None]:
-        """Normalise ``config``; a path-like argument is read as a JSON file."""
+        """Accept configuration data or the path to its file.
+        接受配置内容或配置文件路径。
+        """
         if config is None:
             return {}, None
         if isinstance(config, (str, os.PathLike)):
@@ -657,7 +620,9 @@ class RuntimeManager:
         return config, None
 
     def _config_get(self, *names: str, default: Any = None) -> Any:
-        """Nested config lookup: ``"a.b"`` walks ``config["a"]["b"]``."""
+        """Resolve a dotted name through nested configuration fields.
+        按点号分隔的名称逐层读取配置。
+        """
         for name in names:
             cursor: Any = self._config
             for part in name.split("."):
@@ -668,13 +633,14 @@ class RuntimeManager:
                 return cursor
         return default
 
-    # -- paths -----------------------------------------------------------
     @property
     def root(self) -> str | None:
         return self._root
 
     def path_for(self, relative: str) -> str:
-        """Absolute path of a root-relative path (root defaults to cwd)."""
+        """Resolve relative paths against the configured root or the working directory.
+        以配置的根目录为基准解析相对路径，未指定时使用工作目录。
+        """
         base = self._root if self._root is not None else os.getcwd()
         return os.path.abspath(os.path.join(base, relative))
 
@@ -687,10 +653,8 @@ class RuntimeManager:
         return self._activation_lock.path
 
     def require_active_pointer_match(self, enabled: bool = True) -> None:
-        """Require served contexts to match the durable pointer on every new read.
-
-        The HTTP service enables this at startup. Synthetic managers used by
-        focused tests can retain their in-memory-only behavior.
+        """Require every new read to match the durable pointer.
+        启用检查后，每次新读取都必须与磁盘指针一致。
         """
         with self._lock:
             self._require_active_pointer_match = bool(enabled)
@@ -703,7 +667,9 @@ class RuntimeManager:
         return nullcontext()
 
     def _check_active_pointer_match_locked(self) -> str | None:
-        """Fail closed if a service context and its durable version diverge."""
+        """Refuse a read when the durable version differs from the loaded one.
+        磁盘版本与已加载版本不一致时拒绝读取。
+        """
         if not self._require_active_pointer_match:
             return None
         context = self._context
@@ -748,11 +714,10 @@ class RuntimeManager:
         except (TypeError, ValueError):
             return DEFAULT_RETENTION_SECONDS
 
-    # ------------------------------------------------------------------
-    # Request holding
-    # ------------------------------------------------------------------
     def current(self) -> Any:
-        """The context a *new* request must be pinned to (``None`` if none)."""
+        """Return the active context for new requests, if available.
+        返回可供新请求使用的活动上下文，未启用时返回空值。
+        """
         with self._request_activation_guard():
             with self._lock:
                 self._recycle_locked()
@@ -766,11 +731,8 @@ class RuntimeManager:
     def acquire(self, expected_snapshot_id: Any = None,
                 expected_rules_version: Any = None,
                 expected_activation_sequence: Any = None) -> Any:
-        """Pin the caller to the active context, or refuse with 409.
-
-        Any one of the three components mismatching is a ``VersionConflict``:
-        the triple exists precisely so that "same data, new rules" and "same
-        data re-activated" stay distinguishable (《开发文档》7.4).
+        """Pin the request only when its snapshot, rules and activation sequence all match.
+        快照、规则版本和启用序号都匹配时，才允许请求使用当前版本。
         """
         with self._request_activation_guard():
             with self._lock:
@@ -826,12 +788,8 @@ class RuntimeManager:
                 return context
 
     def release(self, context: Any) -> None:
-        """Drop one hold on ``context``; recycle only once nobody holds it.
-
-        Recycling is *logical*: the manager forgets its last strong reference to
-        the retired version after the retention window.  It never deletes files
-        and never touches another instance's service or artifacts
-        (《契约 2 号》§5, 《开发文档》4.2).
+        """Release one reader and retain a retired version until the last reader leaves.
+        释放一次读取引用。旧版本会保留到最后一个读取者退出。
         """
         if context is None:
             return
@@ -850,7 +808,9 @@ class RuntimeManager:
             self._recycle_locked()
 
     def reference_count(self, context: Any = None) -> int:
-        """Holds on ``context`` (defaults to the active context)."""
+        """Count readers holding the specified context or the active one by default.
+        统计指定上下文的读取引用数，默认查询当前版本。
+        """
         with self._lock:
             target = self._context if context is None else context
             if target is None:
@@ -868,7 +828,9 @@ class RuntimeManager:
             return [context for context, _ in self._retired]
 
     def _recycle_locked(self) -> None:
-        """Forget retired contexts whose retention window has passed."""
+        """Release retired contexts once their retention period expires.
+        保留期结束后释放已停用的上下文。
+        """
         if not self._retired:
             return
         cutoff = _now() - self.retention_seconds
@@ -997,16 +959,8 @@ class RuntimeManager:
                 self._retired.append((previous, _now()))
 
     def state(self) -> dict[str, Any]:
-        """``runtime-state@1`` envelope for the status endpoint.
-
-        ``ready`` means "a **complete** prepared version is active" (development
-        document §7.4).  A version whose run-version triple is incomplete is not
-        complete: a client could not pin a request to it, because
-        `expectedSnapshotId` / `expectedRulesVersion` / `expectedActivationSequence`
-        must each be non-empty and the sequence must be >= 1.  Reporting
-        ``ready: true`` for such a version would advertise a service that rejects
-        every plan request -- so readiness requires the whole triple, and the gap
-        is reported in ``incomplete`` instead of being hidden behind a green flag.
+        """Report readiness only with a snapshot, rules version and positive activation sequence.
+        快照和规则版本齐全且启用序号为正时，才报告版本就绪。
         """
         with self._request_activation_guard():
             with self._lock:
@@ -1019,7 +973,8 @@ class RuntimeManager:
                 rules_version = _first(context, *_RULES_KEYS) if context else None
                 sequence = (_first(context, *_SEQUENCE_KEYS)
                             if context else None)
-                # 0 is not a valid activation sequence, so it counts as missing.
+                # Zero means the activation sequence is missing.
+                # 零表示缺少启用序号。
                 if isinstance(sequence, int) and sequence <= 0:
                     sequence = None
                 incomplete: list[str] = []
@@ -1036,8 +991,8 @@ class RuntimeManager:
                     "activationSequence": sequence,
                     "rulesVersion": rules_version,
                     "ready": context is not None and not revoked and not incomplete,
-                    # Named explicitly so an operator sees WHY a loaded version is not
-                    # being served, rather than a bare `ready: false`.
+                    # Explain which field prevents the version from serving requests.
+                    # 标明阻止版本接收请求的缺失字段。
                     "incomplete": incomplete,
                     "capabilities": self.capabilities(),
                     "preparing": dict(self._preparing),
@@ -1064,7 +1019,9 @@ class RuntimeManager:
 
     def register_preparing(self, batch_id: str, stage: str = "preparing",
                            detail: Any = None) -> None:
-        """Publish a not-yet-active batch in ``state()["preparing"]``."""
+        """Expose the batch being prepared in the status report.
+        在状态报告中列出正在准备的批次。
+        """
         with self._lock:
             self._preparing[str(batch_id)] = {
                 "stage": stage,
@@ -1080,10 +1037,8 @@ class RuntimeManager:
                 self._preparing.pop(str(batch_id), None)
 
     def revoke(self, reason: str = "") -> dict[str, Any]:
-        """Stop *new* requests for the running version (紧急撤销).
-
-        Requests already holding the context keep it and finish against the
-        original version; only new acquisitions are refused (《开发文档》4.2).
+        """Block new requests while existing readers finish on their pinned version.
+        停止接收新请求，已有请求继续使用各自固定的版本。
         """
         with self._lock:
             context = self._context
@@ -1100,7 +1055,9 @@ class RuntimeManager:
         return dict(self._last_activation) if self._last_activation else None
 
     def close(self) -> None:
-        """Drop the in-memory active reference (shutdown / tests)."""
+        """Release the active in-memory reference at shutdown.
+        关闭服务时释放内存中的活动版本引用。
+        """
         with self._lock:
             self._context = None
             self._refcounts.clear()

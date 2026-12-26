@@ -1,9 +1,5 @@
-"""Request/response contract for the formal routing service (契约 §2).
-
-Pure standard library.  Every rejection is expressed by raising
-:class:`RouteRequestError` at the earliest possible point (fail-fast, no
-silently defaulted input), so a malformed request can never reach the
-planner as a half-validated object.
+"""Validate historical routing requests and response envelopes.
+校验历史寻路请求和响应格式。
 """
 from __future__ import annotations
 
@@ -11,18 +7,12 @@ import json
 import math
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# Versioned schemas
-# ---------------------------------------------------------------------------
 
 REQUEST_SCHEMA = "formal-route-request@1"
 RESPONSE_SCHEMA = "formal-route-response@1"
 
-# ---------------------------------------------------------------------------
-# Error codes.  Transport/format-level codes (400 class) plus the
-# request-level codes retained for historical records.
-# 历史请求保留原有错误编号。
-# ---------------------------------------------------------------------------
+# Preserve transport and request error codes for historical records.
+# 历史记录沿用传输和请求错误编号。
 
 ERROR_INVALID_SCHEMA = "invalid_schema"
 ERROR_INVALID_FIELD = "invalid_field"
@@ -50,9 +40,6 @@ ERROR_CODES: frozenset[str] = frozenset({
     ERROR_NO_READY_VERSION,
 })
 
-# ---------------------------------------------------------------------------
-# Enumerated states of the response envelope (契约 §2.2).
-# ---------------------------------------------------------------------------
 
 NAVIGATION_STATES: frozenset[str] = frozenset({"reachable", "unreachable", "unknown", "not_evaluated"})
 ACQUISITION_STATES: frozenset[str] = frozenset({
@@ -68,7 +55,6 @@ EXPLANATION_CATEGORIES: frozenset[str] = frozenset({
     "budget_exhausted",
 })
 
-# Top-level ``status`` of a successful (HTTP 200) response.
 TOP_LEVEL_STATUS: frozenset[str] = frozenset({
     "ok",
     "acquisition_blocked",
@@ -81,9 +67,8 @@ TOP_LEVEL_STATUS: frozenset[str] = frozenset({
     "revoked",
 })
 
-# (navigation.state, acquisition.state) -> top-level status (契约 §2.2 映射).
-# ``None`` on the acquisition side means the mapping ignores that state
-# (node targets and not-evaluated navigation).
+# A missing acquisition state lets navigation alone determine the result.
+# 无需判断获取状态时，直接采用导航结果。
 STATUS_MAPPING: dict[tuple[str, str | None], str] = {
     ("reachable", "satisfied"): "ok",
     ("reachable", "unsatisfied"): "acquisition_blocked",
@@ -94,9 +79,6 @@ STATUS_MAPPING: dict[tuple[str, str | None], str] = {
     ("not_evaluated", None): "not_evaluated",
 }
 
-# ---------------------------------------------------------------------------
-# Preference weights and travel profiles (契约 §2.1 / §4).
-# ---------------------------------------------------------------------------
 
 PREFERENCE_WEIGHTS: dict[str, float] = {
     "balanced": 2.0,
@@ -106,9 +88,6 @@ PREFERENCE_WEIGHTS: dict[str, float] = {
 
 PROFILE_IDS: frozenset[str] = frozenset({"physical_no_fast_travel", "normal_fast_travel"})
 
-# ---------------------------------------------------------------------------
-# Hard transport limits (契约 §2.1).
-# ---------------------------------------------------------------------------
 
 DEFAULT_MAX_BYTES = 1_048_576
 DEFAULT_MAX_LIST_ITEMS = 10_000
@@ -129,11 +108,8 @@ _ACQUISITION_TARGET_FIELDS: tuple[str, ...] = ("entityId", "relationId", "endpoi
 
 
 class RouteRequestError(Exception):
-    """One rejected formal-route request.
-
-    ``status_code`` is the HTTP status the server must answer with,
-    ``error_code`` is one of the contract error codes and ``field`` names the
-    offending request field (dot path) when one exists.
+    """Carry the rejection code and description together for historical clients.
+    一并保留历史客户端所用的拒绝编号与说明。
     """
 
     def __init__(self, status_code: int, error_code: str, field: str | None = None, message: str = ""):
@@ -145,10 +121,6 @@ class RouteRequestError(Exception):
             f"[{self.status_code}/{self.error_code}] field={field!r} {message}".rstrip()
         )
 
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 def _reject(status_code: int, error_code: str, field: str | None, message: str) -> None:
     raise RouteRequestError(status_code, error_code, field, message)
@@ -177,7 +149,9 @@ class _DuplicateKey(Exception):
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """object_pairs_hook that refuses repeated keys instead of last-write-wins."""
+    """Reject duplicate fields before one value can overwrite another.
+    解码时拒绝重复字段，避免后写入的值覆盖原值。
+    """
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -195,28 +169,15 @@ def _check_string_list(value: Any, field: str, max_list_items: int) -> None:
             _reject_invalid_value(f"{field}[{index}]", "list items must be strings")
 
 
-# ---------------------------------------------------------------------------
-# Request parsing (契约 §2.1)
-# ---------------------------------------------------------------------------
-
 def parse_request(
     raw_bytes: bytes,
     *,
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_list_items: int = DEFAULT_MAX_LIST_ITEMS,
 ) -> dict[str, Any]:
-    """Validate and normalize one ``formal-route-request@1`` body.
-
-    Transport concerns (size, encoding, JSON syntax, repeated object keys)
-    are handled here; everything after decoding is delegated to
-    :func:`_normalise_request_object`, which :func:`validate_request_mapping`
-    shares, so the bytes path and the mapping path cannot drift apart.
-
-    Returns the normalized request dict (missing optional world-state keys
-    filled with their contracted defaults).  Raises :class:`RouteRequestError`
-    on every contract violation.
+    """Check byte limits and duplicate fields before validating the decoded request.
+    先检查字节数和重复字段，再校验解码后的请求。
     """
-    # -- transport layer: size ------------------------------------------------
     if not isinstance(raw_bytes, (bytes, bytearray)):
         _reject_invalid_field(None, "request body must be bytes")
     if len(raw_bytes) > max_bytes:
@@ -225,7 +186,6 @@ def parse_request(
     if not raw_bytes:
         _reject(400, ERROR_MALFORMED_JSON, None, "request body is empty")
 
-    # -- transport layer: JSON + duplicate keys ------------------------------
     try:
         request = json.loads(
             bytes(raw_bytes),
@@ -243,32 +203,22 @@ def parse_request(
 
 
 def _normalise_request_object(request: dict[str, Any], max_list_items: int) -> dict[str, Any]:
-    """Validate and normalize one already-decoded request object.
-
-    Shared by :func:`parse_request` (after decoding bytes) and
-    :func:`validate_request_mapping` (given a mapping directly), so both
-    entry points accept, reject and normalize identically.
-
-    Normalization is applied in place to ``request`` -- and to the nested
-    ``worldState`` / ``travel`` objects -- and the same dict is returned.
+    """Apply one set of field rules to both request entry points.
+    两种请求入口共用字段校验规则。
     """
-    # -- schema ---------------------------------------------------------------
     if request.get("schema") != REQUEST_SCHEMA:
         _reject(400, ERROR_INVALID_SCHEMA, "schema",
                 f"must be {REQUEST_SCHEMA!r}, got {request.get('schema')!r}")
 
-    # -- unknown top-level fields ---------------------------------------------
     known_fields = {"schema", *_REQUIRED_TOP_LEVEL_FIELDS}
     for key in request:
         if key not in known_fields:
             _reject_invalid_field(str(key), "unknown top-level field")
 
-    # -- required top-level fields ---------------------------------------------
     for name in _REQUIRED_TOP_LEVEL_FIELDS:
         if name not in request:
             _reject_invalid_field(name, "required field is missing")
 
-    # -- scalar required fields -------------------------------------------------
     request_id = request["requestId"]
     if not isinstance(request_id, str) or not request_id:
         _reject_invalid_value("requestId", "must be a non-empty string")
@@ -285,7 +235,6 @@ def _normalise_request_object(request: dict[str, Any], max_list_items: int) -> d
         _reject_invalid_value("preferenceId",
                               f"must be one of {sorted(PREFERENCE_WEIGHTS)!r}")
 
-    # -- target shape ------------------------------------------------------------
     target = request["target"]
     if not isinstance(target, dict):
         _reject_invalid_field("target", "must be a JSON object")
@@ -307,7 +256,6 @@ def _normalise_request_object(request: dict[str, Any], max_list_items: int) -> d
         _reject_invalid_value("target.kind",
                               'must be "node" or "acquisition"')
 
-    # -- worldState ----------------------------------------------------------------
     world_state = request["worldState"]
     if not isinstance(world_state, dict):
         _reject_invalid_field("worldState", "must be a JSON object")
@@ -338,21 +286,14 @@ def _normalise_request_object(request: dict[str, Any], max_list_items: int) -> d
         if not isinstance(value, str) or not value:
             _reject_invalid_value("worldState.phases",
                                   f"phase group {key!r} must be a non-empty string")
-    # knownEntityIds (开发文档 7.2): an absent key and an explicit ``null`` both
-    # mean "the set of entities the player owns is unknown", while ``[]`` is a
-    # confirmed empty set.  The two must never be conflated, so:
-    #   * absent key  -> left unwritten (callers read ``.get(...)`` -> None);
-    #   * explicit null -> accepted and preserved verbatim as ``None``, never
-    #     rewritten to ``[]``;
-    #   * ``[]`` -> preserved as a confirmed empty list;
-    #   * ``list[str]`` -> every item a string, at most ``max_list_items``;
-    #   * anything else (number, string, bool, object) -> 400 invalid_value.
+    # Missing or null ownership data means unknown. Only an empty list confirms no possessions.
+    # 缺少持有记录或值为空时，持有情况未知。只有空列表表示已确认什么都没有。
     if "knownEntityIds" in world_state:
         known_ids = world_state["knownEntityIds"]
         if known_ids is not None:
             _check_string_list(known_ids, "worldState.knownEntityIds", max_list_items)
-    # legacyBaseConditionIds: absence and explicit ``null`` both mean "no legacy
-    # base conditions" and normalize to an empty list (unchanged behaviour).
+    # Missing legacy conditions normalize to an empty list.
+    # 旧版基础条件缺失时按空列表处理。
     legacy_ids = world_state.get("legacyBaseConditionIds")
     if legacy_ids is None:
         world_state["legacyBaseConditionIds"] = []
@@ -363,7 +304,6 @@ def _normalise_request_object(request: dict[str, Any], max_list_items: int) -> d
         if key not in {"facts", "phases", "knownEntityIds", "legacyBaseConditionIds"}:
             _reject_invalid_field(f"worldState.{key}", "unknown worldState field")
 
-    # -- travel -----------------------------------------------------------------
     travel = request["travel"]
     if not isinstance(travel, dict):
         _reject_invalid_field("travel", "must be a JSON object")
@@ -391,22 +331,8 @@ def validate_request_mapping(
     *,
     max_list_items: int = DEFAULT_MAX_LIST_ITEMS,
 ) -> dict[str, Any]:
-    """Validate and normalize an already-decoded request mapping.
-
-    Same contract as :func:`parse_request` minus the transport layer: the
-    caller has already decoded the body (typical for in-process callers and
-    tests that build the request dict directly), so there is nothing to check
-    for size, JSON syntax or repeated keys.  Everything else -- schema,
-    unknown/required top-level fields, target shape, ``worldState`` and
-    ``travel`` normalization -- runs through the very same
-    :func:`_normalise_request_object`, so this function and
-    :func:`parse_request` accept, reject and normalize identically.
-
-    Normalization happens in place: ``request`` itself (and its nested
-    ``worldState`` / ``travel`` objects) is completed with the contracted
-    defaults, and the same object is returned.  Raises
-    :class:`RouteRequestError` on every contract violation, with the same
-    ``status_code`` / ``error_code`` / ``field`` as the bytes path.
+    """Validate a decoded mapping using the same field rules as serialized requests.
+    已解码的映射沿用原始请求的字段校验规则。
     """
     if not isinstance(request, dict):
         _reject_invalid_field(None, "request must be a JSON object")
@@ -419,21 +345,8 @@ def parse_request_mapping_or_bytes(
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_list_items: int = DEFAULT_MAX_LIST_ITEMS,
 ) -> dict[str, Any]:
-    """Validate and normalize a request supplied as mapping, bytes or text.
-
-    Convenience dispatcher for callers that may hold either form (notably the
-    routing service, which receives dicts from tests and bytes from the HTTP
-    server):
-
-    * ``dict`` -> :func:`validate_request_mapping`;
-    * ``bytes`` / ``bytearray`` -> :func:`parse_request`;
-    * ``str`` -> encoded as UTF-8, then :func:`parse_request`;
-    * anything else -> ``400 invalid_field``.
-
-    All four routes converge on :func:`_normalise_request_object`, so a request
-    expressed as a dict, as its JSON bytes or as its JSON text yields the very
-    same normalized result.  Raises :class:`RouteRequestError` on every
-    contract violation.
+    """Dispatch mappings, text and bytes to one request normalizer.
+    映射、文本和字节输入共用同一套请求规范化规则。
     """
     if isinstance(body, dict):
         return validate_request_mapping(body, max_list_items=max_list_items)
@@ -452,15 +365,9 @@ def parse_request_mapping_or_bytes(
     return parse_request(raw, max_bytes=max_bytes, max_list_items=max_list_items)
 
 
-# ---------------------------------------------------------------------------
-# Response envelope check (契约 §2.2)
-# ---------------------------------------------------------------------------
-
 def validate_response_envelope(response: dict[str, Any]) -> list[str]:
-    """Check one planned response against the §2.2 envelope.
-
-    Returns a list of contract-violation descriptions; an empty list means the
-    envelope is consistent.  Never raises.
+    """Return all violations found in a planned response.
+    列出路线响应中违反格式约定的各处问题。
     """
     problems: list[str] = []
     if not isinstance(response, dict):
@@ -498,9 +405,8 @@ def validate_response_envelope(response: dict[str, Any]) -> list[str]:
         if not isinstance(explanation.get("items"), list):
             problems.append("explanation.items must be a list")
 
-    # status-mapping consistency.  The explicit terminal statuses that are not
-    # derived from navigation/acquisition (budget_exceeded, revoked) skip this
-    # check; every other status must equal the mapping of its own sub-states.
+    # Terminal errors bypass the navigation and acquisition status table.
+    # 终止错误有独立状态，跳过导航和获取状态的映射表。
     if status in {"budget_exceeded", "revoked"}:
         return problems
     if nav_state == "reachable" and isinstance(acquisition, dict) and acq_state is not None:

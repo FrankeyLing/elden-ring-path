@@ -1,9 +1,5 @@
-"""Immutable route graph (契约 §4).
-
-Built once from a snapshot ``graph-v1`` payload; validated fail-fast at build
-time (invalid weights, dangling endpoints, duplicate ids are refused instead
-of silently repaired).  The instance exposes read-only views only - there is
-no mutation interface, so a planner can never corrupt shared graph state.
+"""Validate a directed graph at load time and retain its original edge order.
+载入时校验有向路网，并保留原始边顺序。
 """
 from __future__ import annotations
 
@@ -15,7 +11,9 @@ import condition_contract
 
 
 class RouteGraphError(Exception):
-    """One refused graph input (contract §4 fail-fast validation)."""
+    """A graph input failed validation.
+    路网输入未通过校验。
+    """
 
     def __init__(self, field: str, message: str):
         self.field = str(field)
@@ -32,7 +30,9 @@ def _is_finite_weight(value: Any) -> bool:
 
 
 class _NodeView(Mapping[str, Mapping[str, Any]]):
-    """Read-only ``nodeId -> record`` view (no mutation surface)."""
+    """Read-only node lookup by identifier.
+    按编号只读查询节点。
+    """
 
     __slots__ = ("_data",)
 
@@ -53,7 +53,9 @@ class _NodeView(Mapping[str, Mapping[str, Any]]):
 
 
 class RouteGraph:
-    """Validated, immutable snapshot graph with an out-edge index."""
+    """A validated snapshot indexed by outgoing edge.
+    已校验的路网快照包含出边索引。
+    """
 
     __slots__ = (
         "_nodes", "_edges", "_by_id", "_conditions", "_outgoing", "_grace_ids",
@@ -66,7 +68,6 @@ class RouteGraph:
         edges: Sequence[Mapping[str, Any]],
         conditions: Mapping[str, Mapping[str, Any]] | None = None,
     ):
-        # -- nodes ------------------------------------------------------------
         node_map: dict[str, dict[str, Any]] = {}
         for index, record in enumerate(nodes):
             if not isinstance(record, Mapping):
@@ -78,15 +79,14 @@ class RouteGraph:
                 raise RouteGraphError("nodes", f"duplicate node id: {node_id!r}")
             node_map[node_id] = dict(record)
 
-        # -- edges: fail-fast input checks, routeable:false excluded ----------
         by_id: dict[str, dict[str, Any]] = {}
         excluded_unrouteable = 0
         for index, record in enumerate(edges):
             if not isinstance(record, Mapping):
                 raise RouteGraphError(f"edges[{index}]", "edge record must be a JSON object")
             if record.get("routeable") is False:
-                # Contract §4: a non-routeable edge never enters the formal
-                # graph; it is counted, not silently repaired.
+                # Count excluded edges without making them traversable.
+                # 不可通行的边只计入排除统计。
                 excluded_unrouteable += 1
                 continue
             edge_id = record.get("id")
@@ -128,7 +128,6 @@ class RouteGraph:
                                       f"edge {edge_id!r} risk must be a finite non-negative number, got {risk!r}")
             by_id[edge_id] = dict(record)
 
-        # -- conditions --------------------------------------------------------
         condition_map: dict[str, dict[str, Any]] = {}
         if conditions:
             for condition_id, record in conditions.items():
@@ -139,7 +138,8 @@ class RouteGraph:
                                           "condition record must be a JSON object")
                 condition_map[condition_id] = dict(record)
 
-        # -- out-edge index, in file order (contract §4: no reversal) ----------
+        # Keep the original order and direction of outgoing edges.
+        # 保留出边的原始顺序与方向。
         outgoing: dict[str, tuple[dict[str, Any], ...]] = {
             node_id: () for node_id in node_map
         }
@@ -157,13 +157,12 @@ class RouteGraph:
         )
         object.__setattr__(self, "excluded_unrouteable", excluded_unrouteable)
 
-    # ------------------------------------------------------------------
-    # Construction
-    # ------------------------------------------------------------------
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any]) -> "RouteGraph":
-        """Build from a ``graph-v1`` shaped mapping (nodes/edges/conditions)."""
+        """Build a graph from the snapshot records.
+        根据快照记录构建路网。
+        """
         if not isinstance(payload, Mapping):
             raise RouteGraphError("payload", "graph payload must be a JSON object")
         nodes = payload.get("nodes")
@@ -176,7 +175,6 @@ class RouteGraph:
         if conditions is None:
             conditions = {}
         if isinstance(conditions, list):
-            # list-of-records form: index by id
             conditions = {
                 record.get("id"): record
                 for record in conditions
@@ -186,85 +184,88 @@ class RouteGraph:
             raise RouteGraphError("conditions", "conditions must be an object or a list")
         return cls(nodes, edges, conditions)
 
-    # ------------------------------------------------------------------
-    # Read-only access
-    # ------------------------------------------------------------------
 
     @property
     def nodes(self) -> Mapping[str, Mapping[str, Any]]:
-        """Read-only ``nodeId -> node record`` view."""
+        """Read-only node records by identifier.
+        按编号索引的只读节点记录。
+        """
         return _NodeView(self._nodes)
 
     @property
     def edges(self) -> tuple[Mapping[str, Any], ...]:
-        """All routeable edges, in file order."""
+        """Traversable edges in file order.
+        按原始顺序排列的可通行边。
+        """
         return self._edges
 
     @property
     def conditions(self) -> Mapping[str, Mapping[str, Any]]:
-        """Read-only ``conditionId -> condition record`` view."""
+        """Read-only condition records by identifier.
+        按编号索引的只读条件记录。
+        """
         return _NodeView(self._conditions)
 
     @property
     def grace_ids(self) -> frozenset[str]:
-        """Ids of grace nodes (``kind == 'grace'`` or ``isGraceAnchor``)."""
+        """Nodes that serve as graces or grace anchors.
+        列出赐福及其锚点的编号。
+        """
         return self._grace_ids
 
     @property
     def outgoing(self) -> Mapping[str, tuple[Mapping[str, Any], ...]]:
-        """Read-only ``nodeId -> out-edges in file order`` view."""
+        """Outgoing edges indexed by node in file order.
+        按节点查询出边，保留原始顺序。
+        """
         return _NodeView(self._outgoing)  # type: ignore[arg-type]
 
     def has_node(self, node_id: str) -> bool:
         return node_id in self._nodes
 
     def node(self, node_id: str) -> Mapping[str, Any]:
-        """One node record; raises RouteGraphError for an unknown id."""
+        """Require the node to exist.
+        节点不存在时抛出路网错误。
+        """
         try:
             return self._nodes[node_id]
         except KeyError:
             raise RouteGraphError("nodeId", f"unknown node id: {node_id!r}") from None
 
     def get_node(self, node_id: str) -> Mapping[str, Any] | None:
-        """One node record or None."""
+        """Look up a node or return None.
+        查找节点，缺失时返回空值。
+        """
         return self._nodes.get(node_id)
 
     def get_edge(self, edge_id: str) -> Mapping[str, Any] | None:
-        """One edge record by id, or None."""
+        """Look up an edge or return None.
+        查找边，缺失时返回空值。
+        """
         return self._by_id.get(edge_id)
 
     def outgoing_edges(self, node_id: str) -> tuple[Mapping[str, Any], ...]:
-        """Out-edges of one node, in file order; empty tuple for an unknown id."""
+        """Return no edges for an unknown node.
+        节点未知时返回空元组。
+        """
         return self._outgoing.get(node_id, ())
 
-    # ------------------------------------------------------------------
-    # Condition evaluation (delegates to the shared condition core)
-    # ------------------------------------------------------------------
 
     def _definition_and_table(
         self,
         condition_id: str,
         definitions: Mapping[str, Mapping[str, Any]] | None,
     ) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
-        """Resolve one condition record plus the table used for nested references.
-
-        Fail-CLOSED: when the id is defined in neither the graph's own condition
-        table nor the supplied ``definitions`` table the record is ``None`` and
-        the caller reports UNKNOWN.  The previous code passed
-        ``self._conditions.get(condition_id)`` -- i.e. ``None`` -- straight into
-        ``evaluate_condition`` whenever a ``definitions`` table was supplied,
-        and ``evaluate_condition(None)`` answers SATISFIED/no_prerequisite.  That
-        turned "the definition is missing" into "there is no prerequisite", i.e.
-        a refuted gate could be walked through, which 《开发文档》6.1 forbids
-        ("缺失定义不能被跳过后变成可通行").
+        """Resolve nested references without treating an undefined condition as active.
+        解析嵌套引用时，未定义的条件不能视为已激活。
         """
         if definitions is None:
             return self._conditions.get(condition_id), dict(self._conditions)
         table = {str(key): dict(value) for key, value in dict(definitions).items()
                  if isinstance(value, Mapping)}
         if condition_id in table:
-            # A supplied table wins for this id, but keep the graph's own
-            # conditions available for nested references.
+            # Override just the requested condition and retain nested graph definitions.
+            # 仅覆盖指定条件，保留嵌套引用需要的路网定义。
             merged = dict(self._conditions)
             merged.update(table)
             return table[condition_id], merged
@@ -314,9 +315,7 @@ class RouteGraph:
             exclusive_groups=exclusive_groups,
         )
 
-    # ------------------------------------------------------------------
     # Directed edge availability. 有向边的通行条件。
-    # ------------------------------------------------------------------
 
     def edge_is_available(
         self,
@@ -328,16 +327,8 @@ class RouteGraph:
         exclusive_groups: Sequence[Mapping[str, Any]] | None = None,
         definitions: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> bool:
-        """Check weights and every required condition. 校验权重和全部必要条件。
-
-        An edge is available only when it is routeable, its weights are finite
-        non-negative numbers, it carries no pre-marked unknown conditions, and
-        every required condition evaluates to ``satisfied``.
-
-        ``definitions`` is accepted so a graph assembled from nodes/edges alone
-        can still be gated by the snapshot's condition table (T09).  Omitting it
-        is fail-CLOSED: an undefined required condition is UNKNOWN, and UNKNOWN
-        is not ``satisfied``, so the edge stays blocked.
+        """Require a traversable edge with finite nonnegative weights and satisfied conditions.
+        只有边可通行、各项权重有限且非负、所有条件都满足时才允许通过。
         """
         if edge.get("routeable") is False:
             return False

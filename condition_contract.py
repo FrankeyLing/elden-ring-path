@@ -1,8 +1,5 @@
-"""Bounded tri-state condition contract shared by server-side projections.
-
-The contract deliberately distinguishes a false fact from an unavailable
-fact.  It also reports mutually-exclusive phase input as its own state so a
-caller cannot turn contradictory world state into a satisfied route.
+"""Evaluate route conditions, keeping missing facts and mutually exclusive phases distinct.
+核对通行条件时，分别标明事实缺失和阶段冲突。
 """
 from __future__ import annotations
 
@@ -20,7 +17,9 @@ def _result(state: str, reason: str, **extra: Any) -> dict[str, Any]:
 
 
 def _is_derived_definition(condition: dict[str, Any]) -> bool:
-    """Only an old id-only record is an explicitly activatable base fact."""
+    """Only an identifier-only legacy record can activate a base fact directly.
+    只有仅含编号的旧记录能直接激活基础事实。
+    """
     return bool(
         condition.get("derived") is True
         or condition.get("conditionType") == "derived"
@@ -129,13 +128,8 @@ def evaluate_condition(
     mode = condition.get("mode")
     if condition.get("expression") is not None:
         expression = condition["expression"]
-        # An EMPTY expression object carries no requirement at all: it is the
-        # declared "no prerequisite" case (契约 §3 空表达式 → satisfied/
-        # no_prerequisite), not an unknown operator.  Reporting
-        # ``unsupported_expression:None`` here contradicted the contract and
-        # made a record with an empty expression look like a data gap.
-        # NOTE this is distinct from an empty ``all_of`` OPERAND LIST, which
-        # stays UNKNOWN (no vacuous truth) - see the all_of branch below.
+        # An empty expression declares that no prerequisite applies.
+        # 空表达式表示没有前置条件。
         if isinstance(expression, (dict, list)) and not expression:
             return _result(SATISFIED, "no_prerequisite", mode=mode or "none")
         return _evaluate_expression(
@@ -170,10 +164,8 @@ def evaluate_condition(
         if not isinstance(raw_required, list):
             return _result(UNKNOWN, "condition_required_ids_invalid", mode=mode,
                            requiredEntityIds=raw_required)
-        # A non-string or empty entry is MALFORMED input, not an entry to skip.  Dropping
-        # it silently turned "satisfy [a, 5]" into "satisfy [a]", so a malformed record
-        # could report SATISFIED - the same fail-open family as the empty `all_of`.  Refuse
-        # the whole list as UNKNOWN instead, and name the offending entries.
+        # Reject the entire list because skipping a malformed operand could satisfy a gate.
+        # 跳过无效条目会使条件误判为满足，所以整组返回未知。
         invalid = [value for value in raw_required
                    if not (isinstance(value, str) and value)]
         if invalid:
@@ -195,15 +187,8 @@ def evaluate_condition(
                 _evaluate_expression(value, known_entity_ids, facts or {}, phases, definitions or {}, active_condition_ids or set(), exclusive_groups, _stack)
                 for value in operands
             ]
-        # An EMPTY `all_of` operand list must NOT be vacuous truth.  `all_of` over no
-        # operands is the identity for conjunction, so the old code answered SATISFIED -
-        # i.e. a gate that requires nothing, reachable from a malformed record (a missing
-        # or renamed operand key) rather than from real input.  UNKNOWN is the safe
-        # answer: it neither satisfies nor refutes, so it cannot be mistaken for
-        # "all requirements met".
-        # `any_of` deliberately keeps UNSATISFIED for an empty list, which is both the
-        # logically correct answer (a disjunction over no operands is false) and
-        # fail-closed, so it is left unchanged.
+        # An empty conjunction may hide missing requirements. An empty disjunction has no match.
+        # 合取项为空可能是条件缺失，返回未知。析取项为空时没有可满足的选项。
         if mode == "all_of" and not rows:
             empty = _result(UNKNOWN, "all_of_has_no_operands")
             empty["mode"] = mode
@@ -269,9 +254,8 @@ def _evaluate_expression(
     if isinstance(expression, str):
         if expression in definitions:
             if expression in stack:
-                # A definition id repeated on the evaluation stack is a cycle.
-                # Answer UNKNOWN with an explicit reason instead of recursing
-                # forever; the caller decides whether UNKNOWN blocks a route.
+                # A repeated identifier on this stack closes a cycle.
+                # 同一编号在当前求值栈内再次出现就形成循环引用。
                 return _result(UNKNOWN, "condition_cycle", conditionId=expression)
             return evaluate_condition(
                 definitions[expression], known_entity_ids=known_entity_ids, facts=facts,
@@ -280,29 +264,23 @@ def _evaluate_expression(
             )
         if expression in active_condition_ids:
             return _result(SATISFIED, "explicit_active_base_fact", conditionId=expression)
-        # A bare string may legitimately name a fact key the caller supplied.
+        # A string can name a fact supplied by the caller.
+        # 字符串可以直接引用调用方提供的事实。
         if expression in facts and isinstance(facts[expression], bool):
             return _fact_result(expression, facts)
-        # A reference that is neither a definition, nor an active condition,
-        # nor a supplied fact is malformed INPUT, not a missing world state.
-        # It must not be confused with "fact_not_provided", so it reports its
-        # own reason instead of inviting a satisfied-by-omission reading.
+        # Distinguish an unknown reference from a known fact with no supplied value.
+        # 未登记的引用和已登记但缺少取值的事实应分开报告。
         return _result(UNKNOWN, "condition_bad_reference", conditionId=expression)
     if not isinstance(expression, dict):
         return _result(UNKNOWN, "expression_invalid")
     if not expression:
-        # Same no-prerequisite rule as the `expression` branch of
-        # evaluate_condition, so both entry paths agree on emptiness.
+        # An empty expression has the same meaning at both entry points.
+        # 两个入口都将空表达式解释为没有前置条件。
         return _result(SATISFIED, "no_prerequisite")
     op = expression.get("op", expression.get("mode"))
     if op == "fact":
-        # A record that carries BOTH ``id`` and an explicit ``fact``/``factId``
-        # names its fact through the explicit field; ``id`` is only the
-        # condition's own identity.  The old order (``id`` first) made
-        # ``{"id": "t-cond-good", "mode": "fact", "fact": "t-fact-open"}``
-        # look up the fact key "t-cond-good", so a satisfied sibling operand
-        # reported fact_not_provided/UNKNOWN.  This mirrors the ``mode ==
-        # "fact"`` branch of evaluate_condition, so the two entry paths agree.
+        # Prefer the explicit fact key because the identifier may name the condition itself.
+        # 记录编号可能指向条件本身，所以优先使用明确声明的事实编号。
         fact_key = expression.get("fact") or expression.get("factId") \
             or expression.get("id") or ""
         return _fact_result(str(fact_key), facts)
@@ -313,11 +291,8 @@ def _evaluate_expression(
     items = expression.get("items", expression.get("conditions", []))
     if op in {"all", "all_of", "any", "any_of"} and isinstance(items, list):
         rows = [_evaluate_expression(item, known_entity_ids, facts, phases, definitions, active_condition_ids, exclusive_groups, stack) for item in items]
-        # The SAME vacuous-truth hazard as `mode: all_of` exists on the EXPRESSION path:
-        # `{"op": "all"}` over an empty item list is the identity of conjunction and used to
-        # return SATISFIED, i.e. an empty gate that is always met.  Refuse it here too, so
-        # the two paths of the contract cannot disagree about emptiness.
-        # `any`/`any_of` keeps UNSATISFIED (correct and fail-closed), mirroring `mode`.
+        # Apply the same empty-list rules to expression and mode records.
+        # 表达式与模式记录共用空列表的判定规则。
         if not rows and op in {"all", "all_of"}:
             empty = _result(UNKNOWN, "all_expression_has_no_operands")
             empty["op"] = op

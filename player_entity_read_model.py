@@ -191,19 +191,8 @@ def _json(value: str | None, fallback: Any) -> Any:
 
 
 def connect_read_only(path: Path = DEFAULT_PATH) -> sqlite3.Connection:
-    """Open the read model read-only.
-
-    ``check_same_thread=False`` is deliberate.  The connection is a pure
-    read-only view of one immutable generation, but the development server
-    serves each request on its own thread, so the default per-thread affinity
-    turned a shared pooled connection into "SQLite objects created in a thread
-    can only be used in that same thread" errors under concurrency.
-
-    Safety: the connection is only ever used for SELECT statements (the URI is
-    ``mode=ro`` and ``query_only`` is ON), and callers that share one connection
-    across threads must hold that connection's lock while querying.  The server
-    keeps one ``threading.Lock`` per pooled connection and holds it for the
-    duration of each query, so a connection is never entered concurrently.
+    """Open an immutable generation for reading. Shared connections require a lock per connection.
+    以只读方式打开固定版本。跨线程共用连接时，调用方必须逐个连接加锁。
     """
     connection = sqlite3.connect(
         f"file:{path.resolve()}?mode=ro", uri=True, timeout=5, check_same_thread=False
@@ -261,16 +250,12 @@ def _entity_from_row(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _relation_endpoint_totals(connection: sqlite3.Connection, relation_ids: list[str]) -> dict[str, int]:
-    """Endpoint totals for many relations in one grouped statement each.
-
-    The previous per-relation ``COUNT(*)`` issued one statement per relation on
-    the page (51 statements for a 50-relation page), which dominated wall time
-    on the mounted workspace.  Chunking keeps each statement within SQLite's
-    variable limit even when a caller asks for a very large relation page.
+    """Count endpoints by relation in batches to respect the parameter limit.
+    按批次统计各关系的端点数，避免超过参数上限。
     """
     totals: dict[str, int] = {}
-    # chunk=900 (below SQLite's 999-parameter default) measured much cheaper
-    # than 500 on the maximum page: 55 ms versus 303 ms for the same 4162 rows.
+    # Reserve room below the historical limit of 999 parameters.
+    # 每批用 900 个参数，兼容上限为 999 的旧版本。
     for start in range(0, len(relation_ids), 900):
         chunk = relation_ids[start:start + 900]
         placeholders = ",".join("?" for _ in chunk)
@@ -290,21 +275,8 @@ def _relation_endpoints_map(
     endpoint_page: int,
     endpoint_limit: int,
 ) -> dict[str, list[sqlite3.Row]]:
-    """Fetch one endpoint page for many relations in a bounded number of statements.
-
-    Each relation is fetched by its own ``relation_id`` seek on the
-    ``(relation_id, endpoint_index)`` covering index, then the per-relation
-    pages are concatenated with ``UNION ALL``.  Measured on this workspace this
-    stays flat for small relations and is dramatically faster than a window
-    function or a scan-plus-filter for relations holding thousands of endpoints,
-    because those plans must read every endpoint of every relation on the page.
-
-    The chunk size is bounded so a very large ``relation_limit`` cannot build a
-    statement with an unbounded number of branches.  Measured on the maximum
-    allowed page (4169 relations / 10000 endpoints, 10670 rows): 20 branches per
-    statement cost 4.5 s, while 100 branches cost 3.0 s for byte-identical rows.
-    The branch count is therefore 100 with a matching bound on the bound-parameter
-    count (SQLite's default limit is 999 parameters, and each branch uses 4).
+    """Seek each relation page through the compound index. Bound the number of branches per query.
+    按联合索引读取每个关系的一页端点，并限制每次查询合并的分支数。
     """
     if not relation_ids:
         return {}
@@ -337,11 +309,8 @@ def _relation_from_row(
     endpoint_total: int | None = None,
     endpoint_rows: list[sqlite3.Row] | None = None,
 ) -> dict[str, Any]:
-    """Materialize one relation, optionally from pre-fetched page data.
-
-    When ``endpoint_total``/``endpoint_rows`` are supplied by
-    :func:`load_entity`'s batched path the per-relation statements are skipped;
-    the produced mapping is byte-identical to the self-contained path.
+    """Use prefetched counts and rows when the caller has already loaded the page.
+    调用方预读整页后，可直接复用端点数和端点记录。
     """
     relation = _json(row["relation_json"], {})
     recipe = relation.get("craftRecipe")
@@ -372,24 +341,16 @@ def _relation_from_row(
             value.setdefault("endpointIndex", int(endpoint["endpoint_index"]))
         relation["endpointInstances"].append(value)
     if "topologyBinding" not in relation:
-        # The legacy projection exposed the aggregate binding on the relation
-        # while the normative registry stores the binding at each physical
-        # endpoint.  Reconstruct the compatibility field from the first exact
-        # endpoint binding without inventing a new topology edge.
+        # Preserve the first exact endpoint binding for readers that expect it on the relation.
+        # 旧读取器从关系取绑定，因此保留第一个精确匹配的端点绑定。
         for endpoint in relation["endpointInstances"]:
             if isinstance(endpoint, dict) and endpoint.get("topologyBinding") is not None:
                 relation["topologyBinding"] = endpoint["topologyBinding"]
                 break
     binding = relation.get("topologyBinding")
     if isinstance(binding, dict) and "endpointInstanceCount" in binding:
-        # The embedded projection count was captured upstream and can disagree
-        # with this database: 3534 relations here advertise a count that does
-        # not match their own ``relation_endpoints`` rows (e.g. Mushroom
-        # ``pickup-lot31000000`` claims 2 while exactly 1 endpoint exists).  A
-        # consumer cannot tell a stale number from a real one, so the
-        # authoritative table count replaces it.  Real binding fields — status,
-        # routeNodeIds, semanticNodeIds, map ids — are left untouched, so no
-        # relation is promoted to a route it has not actually proven.
+        # Count stored endpoints because the upstream projection may predate an edit.
+        # 上游统计可能早于端点修订，所以按当前端点表重算数量。
         binding["endpointInstanceCount"] = total
     relation["endpointPagination"] = {
         "page": endpoint_page,
@@ -421,10 +382,8 @@ def load_entity(
         "SELECT COUNT(*) FROM entity_relations WHERE entity_id = ?", (canonical_id,)
     ).fetchone()[0])
     offset = (relation_page - 1) * relation_limit
-    # Fetch the page's relation ids first, then the relation rows by those ids.
-    # The JOIN form planned a temp B-tree over the join and measured 2553 ms at
-    # the maximum page, while fetching by explicit id chunks measured 1940 ms for
-    # the same rows; ordering stays by relation_id so page order is unchanged.
+    # Page by identifier first to avoid sorting a large join in temporary storage.
+    # 先按编号分页，避免对大量联查结果做临时排序。
     relation_ids_page = [
         str(row[0]) for row in connection.execute(
             "SELECT relation_id FROM entity_relations WHERE entity_id = ? "
@@ -446,8 +405,8 @@ def load_entity(
         relation_rows.extend(
             fetched[relation_id] for relation_id in chunk if relation_id in fetched)
     entity["acquisitions"] = []
-    # Batched endpoint reads: one grouped COUNT plus one windowed page statement
-    # for the whole relation page instead of two statements per relation.
+    # Load counts and page rows in batches across relations.
+    # 一次为多条关系分批读取端点总数和当前页记录。
     relation_ids = [str(relation["relation_id"]) for relation in relation_rows]
     endpoint_totals = _relation_endpoint_totals(connection, relation_ids)
     endpoint_pages = _relation_endpoints_map(connection, relation_ids, endpoint_page, endpoint_limit)

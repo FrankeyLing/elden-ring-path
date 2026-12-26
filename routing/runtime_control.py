@@ -1,8 +1,5 @@
-"""Authenticated loopback control channel for a running routing runtime.
-
-This module deliberately exposes no HTTP write route.  The maintenance CLI is
-the only durable activator; this private channel lets it preload and swap the
-service's in-memory context while the CLI owns the shared activation lock.
+"""Authenticate local maintenance requests to preload and swap the in-memory version. The maintenance process owns the activation lock.
+验证本机维护请求后，服务可预读并切换内存版本。维护进程负责持有启用锁。
 """
 from __future__ import annotations
 
@@ -30,11 +27,15 @@ SERVICE_PROBE_TIMEOUT_SECONDS = 5.0 if os.name == "nt" else 2.0
 
 
 class RuntimeControlError(RuntimeError):
-    """The running service is present but cannot be controlled safely."""
+    """Safe control of the running service failed.
+    无法安全地控制运行中的服务。
+    """
 
 
 def runtime_root_id(root: Any) -> str:
-    """Stable, non-reversible identity for the data root on this host."""
+    """Identify the data root on this host without exposing its path.
+    用稳定的标识区分本机数据目录，避免暴露实际路径。
+    """
     resolved = os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(root))))
     return hashlib.sha256(os.fsencode(resolved)).hexdigest()
 
@@ -86,7 +87,9 @@ def _write_private_json(path: Path, payload: Mapping[str, Any]) -> None:
 
 
 class _RootControlLock:
-    """Keep only one control listener published for a data root."""
+    """Advertise a single control listener per data root.
+    每个数据目录只登记一个控制监听端口。
+    """
 
     def __init__(self, root: Any):
         self.path = _control_directory() / f"{runtime_root_id(root)}.lock"
@@ -196,7 +199,9 @@ class LocalRuntimeControlServer:
                 raise RuntimeControlError("control request must be an object")
             result = self._dispatch(request)
             connection.send({"ok": True, "result": result})
-        except Exception as exc:  # contained to this authenticated local request
+        # Confine failures to the authenticated request.
+        # 将异常限制在当前已验证的请求内。
+        except Exception as exc:
             try:
                 connection.send({"ok": False,
                                  "error": f"{type(exc).__name__}: {exc}"})
@@ -344,7 +349,9 @@ def local_runtime_control_ready(root: Any) -> bool:
 
 
 class RuntimeManagerClient:
-    """Proxy exposing the activator's narrow runtime-manager callback surface."""
+    """Forward only the runtime operations required for activation.
+    仅转发启用版本所需的运行时操作。
+    """
 
     def __init__(self, endpoint: Mapping[str, Any]):
         if endpoint.get("schema") != CONTROL_SCHEMA:
@@ -443,10 +450,8 @@ def _service_probe(host: str, port: int) -> dict[str, Any] | None:
 
 
 def client_for_running_service(root: Any, config: Any) -> RuntimeManagerClient | None:
-    """Return a verified live-service proxy, or ``None`` only on refusal.
-
-    Any responding, timing-out, misidentified, or partially upgraded service is
-    an error.  It must never silently fall back to offline pointer activation.
+    """Return no proxy only on connection refusal. Timeouts and identity mismatches must stop activation.
+    仅在连接被拒绝时返回空值。遇到超时或身份不符时必须停止启用。
     """
     if not isinstance(config, Mapping):
         raise RuntimeControlError("maintenance config must be a mapping")
