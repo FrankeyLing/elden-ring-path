@@ -1,5 +1,6 @@
 import {actions, button, node, row, title} from './elements.js';
 export * from './elements.js';
+import {sharePanel, sharedNotice} from './share.js';
 import {prepare, receipt, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
 
@@ -66,8 +67,7 @@ export function locations(page, result, context) {
   if (total) page.append(node('h2', '选择领取地点 · ' + total));
   if (total > choices.length) page.append(node('p',
     '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，' + (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
-  const rank = c => c.site.mausoleumId ? (progress.value('mausoleum', c.recordId) ? 2 : 0) : 1;
-  for (const {site, title, origin, method, approach, hint, recordId} of [...choices].sort((a, b) => rank(a) - rank(b))) {
+  for (const {site, title, origin, method, approach, hint, recordId} of choices) {
     const meters = site.access.meters;
     const prefix = approach ? '前段 ' + approach.meters + ' 米' +
       (approach.transfers ? '，传送 ' + approach.transfers + ' 次' : '') : result.from ? '前段待核对' : null;
@@ -196,7 +196,7 @@ function confirmAt(page, steps, active, run, view) {
   if (run.frequency) {
     const controls = actions();
     if (active !== run.next) controls.append(button('返回当前步', 'step', run.next));
-    if (current.anchor && active !== run.last && (run.frequency === 'each' || run.keys.includes(active)))
+    if (current.anchor && active !== run.last && (run.frequency === 'each' || run.keys.includes(active) || run.resuming && run.next === active))
       controls.append(button('确认已到这里', 'arrive', current.anchor, 'primary'));
     controls.append(button(run.frequency === 'each' ? '改按关键地标' : '改为每一步', 'guide',
       run.frequency === 'each' ? 'landmarks' : 'each'), button('结束引导', 'stop-guide'));
@@ -218,7 +218,7 @@ function confirmAt(page, steps, active, run, view) {
 function startGuide(page, steps, run) {
   if (run.next == null) return;
   const selector = node('details', '', 'start-guide');
-  selector.append(node('summary', run.last >= 0 ? '接着走' : '开始引导'),
+  selector.append(node('summary', run.resuming || run.last >= 0 ? '接着走' : '开始引导'),
     node('p', '选择何时确认到达。可以随时翻看其他步骤。', 'secondary'),
     actions(button('按关键地标', 'guide', 'landmarks', 'primary'), button('每一步', 'guide', 'each')));
   page.append(selector, actions(button('预览第一步', 'step', 0), button('查看最后一步', 'step', steps.length - 1)));
@@ -260,15 +260,20 @@ export function guide(page, detail, walk, active, progress, view) {
   const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
   page.replaceChildren(...title(item.name, where, site.name));
-  collection(page, detail, progress);
+  const preview = !!detail.shared?.reasons.length;
+  if (detail.shared) sharedNotice(page, detail.shared);
+  else {
+    if (view.replanned) page.append(actions(button('已重新规划 · 返回原路线', 'back')));
+    collection(page, detail, progress);
+  }
   if (active != null && steps[active]) {
     navigateStep(page, steps, active, run);
-    confirmAt(page, steps, active, run, view);
+    if (!preview) confirmAt(page, steps, active, run, view);
   } else {
-    if (walk.plan.origin) approaches(page, walk.plan);
+    if (walk.plan.origin && !detail.shared) approaches(page, walk.plan);
     page.append(node('p', '从「' + (walk.origin ?? origin).name + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
-    page.append(button('从其他赐福出发', 'graces', null, 'link'));
+    if (!detail.shared) page.append(button('从其他赐福出发', 'graces', null, 'link'));
     prepare(page, grant, detail.reward);
     const gaps = steps.filter(step => step.crossing);
     if (gaps.length) {
@@ -276,7 +281,7 @@ export function guide(page, detail, walk, active, progress, view) {
       for (const step of gaps) {
         const part = node('div', '', opened(step.gate) ? 'callout' : 'callout warn');
         part.append(node('strong', step.title), node('span', step.hint));
-        if (step.gate) part.append(button(opened(step.gate) ? '撤销开门记录' : '本周目已打开',
+        if (step.gate && !preview) part.append(button(opened(step.gate) ? '撤销开门记录' : '本周目已打开',
           'gate', step.gate.id, 'link'));
         page.append(part);
       }
@@ -284,10 +289,11 @@ export function guide(page, detail, walk, active, progress, view) {
     const keys = gaps.reduce((n, step) => n + (!opened(step.gate) && step.gate?.keys || 0), 0);
     if (keys) page.append(node('strong', '准备 ' + keys + ' 把石剑钥匙', 'key-count'));
     if (grant.details.warning) page.append(node('p', grant.details.warning, 'callout warn'));
-    startGuide(page, steps, run);
+    if (!preview) startGuide(page, steps, run);
   }
   if (steps.some(s => s.gate?.keys && !opened(s.gate))) page.append(button('查看石剑钥匙的取法', 'prepare', 'item_stonesword_key', 'link'));
-  if (active == null || active + 1 === steps.length) {
+  if (active == null && !detail.shared) sharePanel(page, detail, walk);
+  if (!preview && (active == null || active + 1 === steps.length)) {
     page.append(node('h2', '领取方式'));
     receipt(page, item, grant, detail.reward, detail.recordId, progress);
   }

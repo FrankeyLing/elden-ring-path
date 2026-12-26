@@ -1,7 +1,9 @@
+import {anchorValue} from '../views/landmarks.js';
 import {openEdition, webSource} from '../../core/dist/release/index.js';
-import {graceNetwork, loadPath, planPickup} from '../../core/dist/journey/index.js';
+import {graceNetwork, journeyCatalog, loadPath, planPickup} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
+import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {prepareLegacy} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess} from './places.js';
 
@@ -123,17 +125,45 @@ async function plan(data, signal) {
   const query = {origin, revision, target, sequence, preference, version};
   const result = planPickup(query, edition, catalog, graph, options);
   const chosen = result.answers[mode];
-  const active = chosen?.state === 'available' ? chosen :
-    result.answers.local ?? planPickup({...query, origin: null}, edition, catalog, graph, options).answers.local;
-  const path = active.path;
+  const selected = chosen?.state === 'available' || result.answers.local ? result :
+    planPickup({...query, origin: null}, edition, catalog, graph, options);
+  const path = (chosen?.state === 'available' ? chosen : selected.answers.local).path;
+  return {mode: path.mode, parts: await project(path, signal), meters: path.walkingMeters,
+    share: sharePayload(selected, path.mode, journeyCatalog(edition, catalog, graph)),
+    answers: result.answers, origin: origin && catalog.grace(origin), available, revision};
+}
+
+async function project(path, signal) {
   const loaded = await loadPath(path, edition, signal);
-  const parts = loaded.map(({section, trace}) => ({
+  return loaded.map(({section, trace}) => ({
     section, origin: catalog.grace(section.from.nodeId), arrival: catalog.grace(section.to.nodeId),
     trace: trace && {id: trace.id, parts: trace.parts.map(({points}) => ({points})),
       guide: trace.guide, receipt: trace.receipt},
   }));
-  return {mode: path.mode, parts, meters: path.walkingMeters, answers: result.answers,
-    origin: origin && catalog.grace(origin), available, revision};
+}
+
+async function shared({text, selection, opened}, signal) {
+  if (edition.audience !== 'public') return {state: 'restricted'};
+  const graph = await networkForEdition(signal);
+  const {facts} = localAccess(edition.version, selection, graph);
+  let result;
+  try {
+    result = openShare(text, journeyCatalog(edition, catalog, graph), graph, facts);
+  } catch (error) {
+    if (error.name === 'JourneyError') return {state: 'invalid'};
+    throw error;
+  }
+  if (result.state === 'choose-target') {
+    const id = result.requested.itemId;
+    return {state: result.state, alternative: catalog.named(id)?.id};
+  }
+  if (!result.original) return result;
+  const {target, original} = result;
+  const resolved = await detail({...target, selection, offset: 0}, signal);
+  const parts = await project(original, signal);
+  const reasons = previewReasons(result, parts, new Set(opened));
+  return {...resolved, shared: {reasons, mode: original.mode, parts, meters: original.walkingMeters,
+    origin: catalog.grace(original.origin), revision: selection.revision}};
 }
 
 async function verifyArrivals(records, signal) {
@@ -143,7 +173,7 @@ async function verifyArrivals(records, signal) {
     const pickup = pickups.get(id);
     for (const {value} of history) {
       if (!value) continue;
-      const [routeId, part, point, ...position] = JSON.parse(value);
+      const [routeId, part, point, ...position] = JSON.parse(anchorValue(value));
       const from = routeId === pickup?.routeId ? pickup.origin : graph.byId(routeId)?.from;
       if (!from) throw new Error('Unknown landmark');
       const group = requested.get(routeId) ?? {from, marks: []};
@@ -179,6 +209,7 @@ async function query(action, data, signal) {
       return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
+    case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);
     case 'link': {
       const graph = await networkForEdition(signal);

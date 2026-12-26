@@ -4,9 +4,17 @@ export function anchor(route, part, point, coordinates) {
   return JSON.stringify([route, part, point, ...coordinates]);
 }
 
+// Old guides stored the step on screen. Only an explicit arrival promotes it to a completed step.
+// 旧攻略保存的是屏幕上的步骤。玩家确认到达后才把它记成已走过的地标。
+const pending = 'pending/';
+export const pendingAnchor = value => pending + value;
+export const anchorValue = value => typeof value === 'string' && value.startsWith(pending)
+  ? value.slice(pending.length) : value;
+
 export function validAnchor(value) {
   if (value === null || value === false) return true;
   try {
+    value = anchorValue(value);
     const parsed = JSON.parse(value);
     if (!Array.isArray(parsed) || parsed.length !== 6 || JSON.stringify(parsed) !== value) return false;
     const [route, part, point, ...coordinates] = parsed;
@@ -26,6 +34,10 @@ export function landmarks(steps) {
 
 export function guidance(steps, previous, frequency) {
   const keys = landmarks(steps);
+  if (anchorValue(previous) !== previous) {
+    const next = steps.findIndex(step => step.anchor === anchorValue(previous));
+    if (next >= 0) return {keys, last: -1, next, frequency, resuming: true};
+  }
   const last = previous ? steps.findIndex(s => s.anchor === previous) : -1;
   const each = frequency === 'each';
   const upcoming = each ? steps.findIndex((s, i) => i > last && s.anchor) : keys.find(i => i > last);

@@ -49,7 +49,8 @@ export function listPlaces(catalog, item, offset, selection, access, graph) {
   if (reach && !reach.complete) throw new Error('Incomplete origin sweep');
   const costs = reach?.costs;
   const batch = catalog.choicePage(item.id, {}, offset, 30, {
-    excludeClaims: unclaimed ? new Set(claims) : undefined,
+    usedMausoleums: new Set(selection.used),
+    excludeClaims: unclaimed ? new Set([...claims, ...selection.used]) : undefined,
     origins: origins && origin ? new Set([origin]) : undefined,
     approaches: costs,
     guided: guided ? site => (site.access.level === 'here' || !!site.access.routeId) &&

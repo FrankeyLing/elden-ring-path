@@ -3,6 +3,7 @@ import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
 import {walkView, pathView} from './views/geometry.js';
+import {unavailable} from './views/share.js';
 import {classes} from './views/methods.js';
 import {records} from './views/records.js';
 import {guidance} from './views/landmarks.js';
@@ -103,9 +104,10 @@ function showGuide(section) {
 function step(index) {
   if (!lastWalk || !current) return;
   if (index != null && !lastWalk.steps[index]) return;
-  const target = {...session.current.location, ...current.target, section: index};
-  const {frequency, folded} = session.current.view;
-  session.replace(target, {panel: 'reading', frequency, folded});
+  const {location, view} = session.current;
+  if (current.shared) session.remember({sharedStep: index, panel: 'reading'});
+  else session.replace({...location, ...current.target, section: index},
+    {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned});
   sheet.layout('reading');
   showGuide(index);
   drawWalk(current, lastWalk, index);
@@ -138,10 +140,13 @@ async function showEntry({location, view}, task) {
     unclaimed: view.unclaimed, guided: view.guided, origins: view.origins};
   const lookup = JSON.stringify([ref, selection.origin, selection.revision, view.unclaimed, view.guided,
     view.origins, travelAvailable, location.world]);
-  const detail = location.page === 'march'
+  const detail = location.page === 'shared'
+    ? await session.load('shared/' + task, signal => request('shared', {text: location.share,
+      selection, opened: progress.marked('mechanism')}, signal))
+    : location.page === 'march'
     ? await session.load('march', signal => request('march', location, signal))
     : itemId && location.page !== 'graces' && await session.load('item/' + lookup, signal => request('detail', {...ref,
-      selection: {...selection, claims: view.unclaimed ? [...progress.marked('claim'), ...progress.usedPlaces()] : []}}, signal));
+      selection: {...selection, used: progress.usedPlaces(), claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
   if (task !== revision) return;
   current = detail;
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
@@ -160,9 +165,11 @@ async function showEntry({location, view}, task) {
     if (task === revision) classes(page, kit, location, progress.name);
   } else if (location.page === 'cycle') {
     await cycles.show();
+  } else if (location.page === 'shared' && !detail.shared) {
+    unavailable(page, detail);
   } else if (detail?.state === 'terrain') {
     ui.terrain(page, detail);
-  } else if (!itemId && location.page !== 'march') {
+  } else if (!itemId && location.page === 'explore') {
     map.setPins(gracePins());
     if (!view.query) ui.explore(page, directory.featured, graceById.get(location.origin));
     else {
@@ -192,7 +199,10 @@ async function showEntry({location, view}, task) {
     $('caption').textContent = detail.item.name;
     page.replaceChildren(...ui.title(detail.item.name, detail.site.area ?? detail.item.area, '正在读取当地路线…'));
     const before = map.camera();
-    if (detail.edge) {
+    if (detail.shared) {
+      if (detail.shared.revision !== progress.store.state.view.revision) return render(session.current);
+      lastWalk = pathView(detail.shared, detail);
+    } else if (detail.edge) {
       const route = await session.load('route/' + detail.edge.id, signal => request('link', detail.edge, signal));
       if (task !== revision) return;
       lastWalk = walkView(route, detail);
@@ -207,7 +217,7 @@ async function showEntry({location, view}, task) {
       session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
       toast('原走法当前不可用，已打开同一地点的当地攻略。');
     }
-    const reading = session.current.location.section;
+    const reading = detail.shared ? view.sharedStep : session.current.location.section;
     showGuide(reading);
     const after = map.camera();
     const moved = after.manual && (after.zoom !== before.zoom ||
@@ -223,7 +233,7 @@ async function render(entry) {
   lastWalk = null;
   clearTimeout(scrollTimer);
   input.value = view.query ?? '';
-  const labels = {classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
+  const labels = {shared: '原路线', classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
   $('caption').textContent = labels[location.page] ?? (location.itemId ? '领取地点' : view.query ? '查询' : '探索');
   $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
   $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
@@ -257,7 +267,7 @@ function reportSave(status) {
   $('pending').hidden = !progress.store.state.pending;
   if (current?.target && lastWalk) {
     const y = page.scrollTop;
-    showGuide(session.current.location.section);
+    showGuide(current.shared ? session.current.view.sharedStep : session.current.location.section);
     page.scrollTop = y;
   }
   else if (current?.choices) {
@@ -273,6 +283,7 @@ async function act(action, id, element) {
   if (action === 'restart') return location.reload();
   if (!session) return;
   const {location: target, view} = session.current;
+  const section = target.page === 'shared' ? view.sharedStep : target.section;
   switch (action) {
     case 'guide': {
       const run = guidance(lastWalk.steps, progress.value('journey', current.site.siteId), id);
@@ -281,18 +292,24 @@ async function act(action, id, element) {
     }
     case 'stop-guide':
       session.remember({frequency: undefined});
-      return step(target.section);
+      return step(section);
     case 'arrive': {
-      const active = lastWalk?.steps[target.section];
+      const active = lastWalk?.steps[section];
       if (!view.frequency || !active?.anchor || active.anchor !== id) return;
       const task = revision;
       const {status} = await progress.change('journey', current.site.siteId, id);
       reportSave(status);
-      if (task === revision && target.section === session.current.location.section && status === 'saved' && target.section < lastWalk.steps.length - 1)
+      const here = current?.shared ? session.current.view.sharedStep : session.current.location.section;
+      if (task === revision && section === here && status === 'saved' && section < lastWalk.steps.length - 1)
         step(guidance(lastWalk.steps, id, view.frequency).next);
       return;
     }
-    case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {}, true);
+    case 'replan': {
+      if (target.page !== 'shared' || !current?.target) return;
+      const origin = current.shared?.origin.id;
+      return visit({page: 'guide', ...current.target, origin, mode: origin ? 'walk' : 'local'}, {replanned: true});
+    }
+    case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {replanned: view.replanned}, true);
     case 'availability':
       travelAvailable = !travelAvailable;
       return render(session.current);
@@ -306,7 +323,9 @@ async function act(action, id, element) {
         reportSave(status);
       }
       return;
-    case 'graces': return visit({page: 'graces', itemId: target.itemId, ...current?.target, origin: target.origin},
+    case 'graces':
+      if (current?.shared) return visit({page: 'graces'});
+      return visit({page: 'graces', itemId: target.itemId, ...current?.target, origin: target.origin},
       {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins});
     case 'filter': {
       const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
@@ -347,7 +366,7 @@ async function act(action, id, element) {
     case 'import': case 'merge': case 'cancel-import': case 'undo-import': case 'switch':
     case 'new-character': case 'new-cycle': case 'rename':
       if (target.page !== 'cycle') return;
-      if (['switch', 'new-character', 'new-cycle'].includes(action)) travelAvailable = false;
+      if (['switch', 'new-character', 'new-cycle', 'legacy-open'].includes(action)) travelAvailable = false;
       return cycles.perform(action, id);
     case 'expand': return sheet.change('reading');
     case 'collapse': return sheet.change('closed');
@@ -368,7 +387,7 @@ async function act(action, id, element) {
       await setPlane(id, task);
       if (task !== revision) return;
       map.setLines([]);
-      if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, target.section);
+      if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, section);
       else if (target.page === 'graces') graces.syncMap();
       else if (current?.choices) showLocations(entry.view);
       else map.setPins(gracePins());

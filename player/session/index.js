@@ -1,6 +1,6 @@
 const format = 'player-view@1';
 const fields = {
-  page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
+  share: 'share', page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
   routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then', start: 'start', compare: 'compare', gift: 'gift',
 };
 const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes'];
@@ -16,6 +16,13 @@ function requireField(valid, field) {
 function route(value) {
   const location = {};
   const params = new URLSearchParams();
+  if (value.share != null) {
+    const {share} = value;
+    requireField(typeof share === 'string' && share.length > 0 && share.length <= 65536 &&
+      Object.keys(value).every(k => k === 'share' || k === 'page' && value.page === 'shared'), 'share');
+    params.set('share', share);
+    return {location: Object.freeze({page: 'shared', share}), search: '?' + params.toString()};
+  }
   for (const key of Object.keys(value)) requireField(Object.hasOwn(fields, key), key);
   for (const [key, name] of Object.entries(fields)) {
     const item = value[key];
@@ -32,6 +39,7 @@ function route(value) {
 
 export async function historicalLocation(request) {
   const p = new URLSearchParams(window.location.search);
+  if (p.has('share')) return;
   const keyNames = ['guide', 'demo', 'to'].filter(k => p.has(k));
   if (!keyNames.length) return;
   const proofKeys = ['entity', 'relation', 'endpoint', 'v', 'seq', 'rules'];
@@ -48,6 +56,10 @@ export async function historicalLocation(request) {
 function parseRoute(fallback) {
   const params = new URLSearchParams(window.location.search);
   const location = {};
+  if (params.has('share')) {
+    requireField(params.size === 1 && [...params.keys()].length === 1, 'share');
+    return route({share: params.get('share')});
+  }
   if (params.has('walk')) {
     requireField(params.getAll('walk').length === 1 && (!params.has('then') || params.getAll('then').length === 1)
       && !['item', 'depart', 'destination', 'page'].some(k => params.has(k)), 'walk');
@@ -79,7 +91,7 @@ function reading(value) {
     term: text, area: text, walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
-    recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
+    replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
     if (item == null) continue;

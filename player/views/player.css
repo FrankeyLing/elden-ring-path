@@ -154,6 +154,9 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .key-count { color: #ffe1c3; }
 #cycle-label { padding: 9px; flex: 1 0 60%; min-width: 0; border: 1px solid var(--rim); background: #0f1918; }
 .review:not(:empty) { border-left: 3px solid var(--jade); padding: 12px; background: #b2e4d309; }
+.copy-box textarea { display: block; font: inherit; color: var(--pale); background: var(--ink); width: 100%;
+  min-height: 8rem; padding: 10px; resize: vertical; border: 1px solid var(--rim); border-radius: 4px; }
+.copy-box button { color: var(--jade); }
 .selection { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); }
 .selection input, .selection select { border-radius: 5px; padding: 5px 10px; background: var(--ink); color: var(--pale);
   border: 1px solid var(--rim); min-height: 44px; font: inherit; width: 100%; }
