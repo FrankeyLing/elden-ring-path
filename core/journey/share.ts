@@ -3,7 +3,7 @@ import {
   assessment, check, exact, JourneyError, label, readReferences, resolvePath, targetOf,
   type Assessment, type JourneyCatalog, type Mode, type Path, type SectionRef, type Target,
 } from './contract.js';
-import type {Journey} from './index.js';
+import type {Journey} from './answers.js';
 
 const format = 'journey-share@1';
 const maxLength = 65536;
