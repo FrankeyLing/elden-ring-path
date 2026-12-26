@@ -60,12 +60,19 @@ export async function readTrack(edition: Pick<OpenEdition, 'route' | 'connection
 export function connectFrom(start: Track, fromGrace = false) {
   const junctions = new Map<string, Stop>();
   const {evidence, stops} = start;
+  let obstruction: {stop: Stop; link?: Link} | undefined;
   if (fromGrace || evidence.canDepart) {
     for (let i = fromGrace ? 0 : stops.length - 1; i >= 0; i--) {
       const p = stops[i]!;
       if (p.key && !junctions.has(p.key)) junctions.set(p.key, p);
       if (!i) break;
-      if (p.point ? !evidence.parts[p.part]!.reverse : !evidence.links[p.part - 1]!.reverse) break;
+      const link = p.point === 0 ? evidence.links[p.part - 1]! : undefined;
+      // Keep the reachable side of the first blocked crossing for the map.
+      // 地图标出折返时最先受阻的位置，标记落在玩家能走到的这一侧。
+      if (link ? !link.reverse : !evidence.parts[p.part]!.reverse) {
+        obstruction = link ? {stop: p, link} : {stop: p};
+        break;
+      }
     }
   }
   function match(next: Track) {
@@ -86,7 +93,7 @@ export function connectFrom(start: Track, fromGrace = false) {
     const saved = distanceViaStart === undefined ? undefined : Math.max(0, distanceViaStart - best.meters);
     return {...best, saved};
   }
-  return match;
+  return Object.assign(match, {obstruction});
 }
 
 export function rankConnections<T extends {todo: boolean; meters: number; siteId: string}>(values: readonly T[]): T[] {

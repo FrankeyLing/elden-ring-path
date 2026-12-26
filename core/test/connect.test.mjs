@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {connectFrom, rankConnections, readTrack} from '../dist/journey/index.js';
+import {connectFrom, gateLabels, gateIds, rankConnections, readTrack} from '../dist/journey/index.js';
 
 function sample({id = 'cross', floor = 'surface', anchors = ['grace', 'fork', null],
     points = [[0, 0, 0], [3, 0, 4], [8, 0, 4]], reverse = true, canDepart = true, stairs} = {}) {
@@ -13,6 +13,11 @@ function sample({id = 'cross', floor = 'surface', anchors = ['grace', 'fork', nu
   }
   return readTrack({route: async () => trace, connection: async () => proof}, id, 'grace');
 }
+
+test('mechanism names follow the same registry as progress records', () => {
+  assert.deepEqual(gateLabels().map(([id]) => id), gateIds());
+  assert.equal(new Map(gateLabels()).get('flag:1047400570'), '雕像封印');
+});
 
 test('branch at verified landing, not at an overlapping location on another floor', async () => {
   const start = await sample();
@@ -33,7 +38,12 @@ test('branch at verified landing, not at an overlapping location on another floo
 test('forward reach and reverse permission are independent and level changes add no straight jump', async () => {
   const start = await sample({stairs: {reverse: false}});
   const next = await sample();
-  assert.equal(connectFrom(start)(next), undefined);
+  const match = connectFrom(start);
+  assert.equal(match(next), undefined);
+  assert.equal(match.obstruction.link.rise, -5);
+  assert.deepEqual(match.obstruction.stop.position, [8, -5, 4]);
+  assert.equal(connectFrom(start, true).obstruction, undefined);
+  assert.equal(connectFrom(next).obstruction, undefined);
   assert.equal(connectFrom(next)(start).meters, 11);
   assert.equal(connectFrom(next)(await sample({stairs: {forward: false}})), undefined);
   await assert.rejects(sample({stairs: {rise: 5}}), /level/);

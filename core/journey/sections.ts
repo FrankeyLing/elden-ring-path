@@ -57,6 +57,10 @@ export function gateFor(gap: Gap | undefined) {
   return {id: 'flag:' + rule.flag, label: rule.label, keys: rule.keys};
 }
 
+export function gateLabels(): [string, string][] {
+  return [...durable.values()].map(({flag, label}) => ['flag:' + flag, label]);
+}
+
 export function gateIds() {
-  return [...durable.values()].map(({flag}) => 'flag:' + flag);
+  return gateLabels().map(([id]) => id);
 }

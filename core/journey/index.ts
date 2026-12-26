@@ -3,7 +3,7 @@ export {
   type Mode, type Path, type Section, type SectionRef, type Target,
 } from './contract.js';
 export {connectFrom, rankConnections, readTrack} from './connect.js';
-export {loadPath, gateFor, gateIds} from './sections.js';
+export {loadPath, gateFor, gateIds, gateLabels} from './sections.js';
 export {planPickup, journeyCatalog} from './plan.js';
 export {graceNetwork} from './graces.js';
 export {createPlanner, type Search} from './solve.js';
