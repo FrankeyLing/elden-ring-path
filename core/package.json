@@ -1,6 +1,6 @@
 {
   "name": "@elden-ring-path/program",
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,11 +8,18 @@
     "./journey": "./dist/journey/index.js",
     "./progress": "./dist/progress/index.js"
   },
-  "files": ["dist", "README.md"],
-  "engines": {"node": ">=22.18"},
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test"
   },
-  "devDependencies": {"typescript": "7.0.2"}
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
 }
