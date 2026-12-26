@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import math
 from typing import Any
 
 
@@ -132,14 +131,6 @@ def _reject_invalid_field(field: str | None, message: str) -> None:
 
 def _reject_invalid_value(field: str | None, message: str) -> None:
     _reject(400, ERROR_INVALID_VALUE, field, message)
-
-
-def _is_finite_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
 
 
 class _DuplicateKey(Exception):

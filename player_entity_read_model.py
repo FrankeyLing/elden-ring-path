@@ -180,10 +180,6 @@ def normalize_search(value: Any) -> str:
     return text.replace("＋", "+").casefold()
 
 
-def json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
 def _json(value: str | None, fallback: Any) -> Any:
     if not value:
         return fallback

@@ -58,11 +58,18 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def canonical_bytes(value: dict) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+def canonical_text(value: object) -> str:
+    """Preserve list order and reject nonfinite values before recording an identity.
+    保留列表顺序，在生成记录标识前拒绝非有限数值。
+    """
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def content_digest(value: dict) -> str:
+def canonical_bytes(value: object) -> bytes:
+    return canonical_text(value).encode("utf-8")
+
+
+def content_digest(value: object) -> str:
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
