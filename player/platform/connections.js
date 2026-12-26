@@ -1,0 +1,209 @@
+import {connectFrom, gateFor, rankConnections, readTrack} from '../../core/dist/journey/index.js';
+import {projectionAnchor} from '../views/geometry.js';
+
+function available(catalog, siteId, {claims, todo, only}) {
+  const items = only ? [only.itemId] : catalog.itemsAt(siteId);
+  const choices = items.map(id => catalog.getBySite(id, siteId))
+    .filter(row => row && (only || !claims.has(row.recordId)));
+  const wanted = choices.filter(row => todo.has(row.target.itemId));
+  return wanted.length ? wanted : choices.slice(0, 1);
+}
+
+function candidates(catalog, sites, source, context) {
+  const {fromGrace, todo} = context;
+  const here = source?.site.position;
+  const queue = new Map();
+  for (const [siteId, access] of sites) {
+    if (siteId === context.siteId) continue;
+    const rows = available(catalog, siteId, context);
+    if (!rows.length) continue;
+    const position = rows[0].site.position;
+    // Map proximity only schedules reads. The journey module ranks actual walking distances.
+    // 图上距离只安排读取顺序。行程模块会按实走距离给结果排序。
+    const priority = fromGrace || !here ? access.meters : position.layer === here.layer ?
+      Math.hypot(position.point[0] - here.point[0], position.point[1] - here.point[1]) : Infinity;
+    const batch = queue.get(access.routeId) ?? {access, rows: [], priority, todo: false};
+    batch.rows.push(...rows);
+    batch.priority = Math.min(batch.priority, priority);
+    batch.todo ||= rows.some(row => todo.has(row.target.itemId));
+    queue.set(access.routeId, batch);
+  }
+  return [...queue.values()].sort((a, b) => Number(b.todo) - Number(a.todo) || a.priority - b.priority ||
+    a.access.routeId.localeCompare(b.access.routeId));
+}
+
+function action(track, part, reverse) {
+  const index = reverse ? part - 1 : part;
+  const gap = track.trace.receipt?.gaps?.[index];
+  const link = track.evidence.links[index];
+  if (!gap || !link) return;
+  if (!reverse) return gap.detail;
+  if (!link.reverse) throw new Error('Unverified return');
+  // Outward cues point in the wrong direction on a return.
+  // 原说明中的方向朝向去程，返程须按核实的高差重新提示。
+  const change = Math.abs(link.rise) < 0.1 ? '' :
+    (link.rise > 0 ? '向下约 ' : '向上约 ') + Math.abs(link.rise).toFixed(1) + ' 米，';
+  return change + (link.kind === 'map_edge' ? '沿地面交界处返回上一段。' : '核对对面的落脚点，按返程标记通过。');
+}
+
+function cues(trace, segment) {
+  const {part, point, endPoint, reverse} = segment;
+  const result = [];
+  const steps = reverse ? trace.retrace?.steps : trace.guide?.steps;
+  if (!steps || (reverse && (trace.parts.length !== 1 || trace.returnParts?.length))) return result;
+  for (const [index, step, , title, hint, next, lost] of steps) {
+    if (index !== part) continue;
+    const original = reverse ? trace.parts[part].points.length - step - 1 : step;
+    // Instructions at the turn itself would send the player back to the grace.
+    // 岔口处的旧返程提示会让玩家继续走回赐福，因此这一处改用后程指引。
+    if (reverse ? original > point || original <= endPoint : original < point || original > endPoint) continue;
+    result.push({point: original, title, hint, next, lost});
+  }
+  return result;
+}
+
+function segments(track, stop, reverse, includeCues) {
+  const result = [];
+  for (let i = stop.part; i < track.trace.parts.length; i++) {
+    const first = i === stop.part ? stop.point : 0;
+    const points = track.trace.parts[i].points.slice(first);
+    const last = first + points.length - 1;
+    const segment = {part: i, point: reverse ? last : first, endPoint: reverse ? first : last,
+      action: reverse && i === stop.part ? undefined : action(track, i, reverse),
+      routeId: track.trace.id, floor: track.evidence.parts[i].floor,
+      reverse, points: reverse ? points.reverse() : points};
+    if (includeCues) segment.cues = cues(track.trace, segment);
+    result.push(segment);
+  }
+  return reverse ? result.reverse() : result;
+}
+
+function preview(session, next, match) {
+  const {from, to, meters, backtrack, saved} = match;
+  const outbound = segments(next, to, false, session.only);
+  const back = session.fromGrace ? [] : segments(session.start, from, true, session.only);
+  const junction = {from: {part: from.part, point: from.point}, to: {part: to.part, point: to.point},
+    position: from.position};
+  if (back.length === 1 && from.part === 0) {
+    const steps = session.start.trace.retrace?.steps ?? [];
+    const marker = steps.findIndex(([part, point]) => part === 0 && point === back[0].points.length - 1);
+    if (marker >= 0) junction.marker = marker + 1;
+  }
+  const gates = (next.trace.receipt?.gaps ?? []).map(gateFor);
+  const pending = gates.slice(to.part).filter(gate => gate && !session.mechanisms.has(gate.id));
+  if (pending.some(gate => gate.keys > 0)) return;
+  const comparable = !session.fromGrace && saved > 0 &&
+    gates.slice(0, to.part).every(gate => !gate || session.mechanisms.has(gate.id));
+  return {meters, backtrack, ...(comparable && {saved}), junction,
+    parts: [...back, ...outbound], gates: pending.map(gate => gate.label)};
+}
+
+function fallback(catalog, session) {
+  const included = new Set(session.rows.map(row => row.target.itemId));
+  const places = [];
+  for (const itemId of session.only ? [session.only.itemId] : session.todo) {
+    if (included.has(itemId)) continue;
+    const choice = catalog.choices(itemId).find(row => row.site.siteId !== session.siteId &&
+      (!session.only || session.only.siteId === row.site.siteId) && row.site.access.routeId &&
+      !session.claims.has(row.recordId));
+    if (choice) places.push({itemId, name: catalog.named(itemId).name,
+      origin: catalog.grace(choice.site.access.origin), siteId: choice.site.siteId});
+  }
+  return places;
+}
+
+function commonAnchor(session, track, site, parts) {
+  const {origin, source, start} = session;
+  if (parts.some(part => part.floor !== parts[0].floor)) return null;
+  const anchor = projectionAnchor(track.trace, {origin, site});
+  if (!anchor || !start) return anchor;
+  const previous = projectionAnchor(start.trace, {origin, site: source.site});
+  return previous && previous.every((x, i) => Math.abs(anchor[i] - x) < 0.001) ? anchor : null;
+}
+
+export function createConnections(edition, catalog, pickups) {
+  const starts = new Map();
+  for (const entry of pickups) {
+    const {routeId, origin} = entry[1];
+    if (!routeId) continue;
+    if (!starts.has(origin)) starts.set(origin, []);
+    starts.get(origin).push(entry);
+  }
+
+  function begin(key, input) {
+    const {siteId, fromGrace = false, only} = input;
+    const source = catalog.getBySite(catalog.itemsAt(siteId)[0], siteId);
+    const access = source?.site.access;
+    const origin = (fromGrace && input.origin) || access?.origin;
+    const context = {key, siteId, fromGrace, only, source, access, origin: catalog.grace(origin), index: 0, rows: [],
+      todo: new Set(input.todo), claims: new Set(input.claims), mechanisms: new Set(input.mechanisms)};
+    const target = only && pickups.get(only.siteId);
+    let nearby = fromGrace || access?.routeId ? starts.get(origin) ?? [] : [];
+    if (only) nearby = nearby.length && target?.routeId && target.origin === origin ? [[only.siteId, target]] : [];
+    return {...context, queue: candidates(catalog, nearby, source, context)};
+  }
+
+  let current, serial = 0;
+  return async (input, signal) => {
+    const {siteId, fromGrace, origin, todo, claims, mechanisms, cursor, budget = 10, limit = 8} = input;
+    if (![budget, limit].every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError('Invalid search budget');
+    signal?.throwIfAborted();
+    const token = ++serial;
+    const key = JSON.stringify([siteId, !!fromGrace, origin, todo, claims, mechanisms, input.only]);
+    const session = cursor && cursor === current?.cursor && key === current.key ? current : begin(key, input);
+    current = session;
+    function active() {
+      signal?.throwIfAborted();
+      if (token !== serial) throw new DOMException('Superseded request', 'AbortError');
+    }
+    async function read(access) {
+      const track = await readTrack(edition, access.routeId, access.origin, signal);
+      active();
+      return track;
+    }
+
+    let problem;
+    if (session.queue.length && !session.fromGrace && !session.start) {
+      try {
+        session.start = await read(session.access);
+        session.match = connectFrom(session.start);
+        if (!session.start.evidence.canDepart) session.queue = [];
+      } catch {
+        active();
+        problem = 'departure';
+      }
+    }
+    const end = Math.min(session.queue.length, session.index + budget);
+    while (!problem && session.index < end) {
+      const {access, rows} = session.queue[session.index];
+      let next;
+      try {
+        next = await read(access);
+      } catch {
+        // Leave the interrupted route at the cursor. Its availability is still unknown.
+        // 读取失败时保留当前位置，重试时从同一条路线继续。
+        active();
+        problem = 'route';
+        break;
+      }
+      const match = session.fromGrace ? connectFrom(next, true)(next) : session.match(next);
+      const path = match && preview(session, next, match);
+      if (path) {
+        const {gates, ...line} = path;
+        for (const {target, source, site, recordId} of rows) {
+          session.rows.push({...line, target, site, siteId: target.siteId, recordId, name: catalog.named(target.itemId).name,
+            projectionAnchor: commonAnchor(session, next, site, line.parts),
+            place: site.name, origin: session.origin, todo: session.todo.has(target.itemId),
+            requirements: [...new Set([...source.requirements, ...gates])]});
+        }
+      }
+      session.index++;
+    }
+    active();
+    const more = session.index < session.queue.length;
+    const state = problem ? 'retry' : more ? 'more' : session.rows.length ? 'ready' : 'empty';
+    session.cursor = more ? String(token) : undefined;
+    return {state, origin: session.origin, cursor: session.cursor, checked: session.index, total: session.queue.length,
+      rows: rankConnections(session.rows).slice(0, limit), fallback: more ? [] : fallback(catalog, session), problem};
+  };
+}

@@ -1,17 +1,27 @@
 import {anchor} from './landmarks.js';
 import {gateFor} from '../../core/dist/journey/index.js';
 
+export function mapProjection(source, start) {
+  return ([x, , z]) => [source.point[0] + x - start[0], source.point[1] - z + start[2]];
+}
+
+export function projectionAnchor(route, {origin, site}) {
+  const source = origin.position;
+  if (!source || source.layer !== site.position.layer || route.receipt?.crossMap) return null;
+  return route.receipt?.bridgeStop?.grace === origin.id ? route.receipt.start : route.parts[0].points[0];
+}
+
 // Each span has its own point list. The gap between spans has no drawable geometry.
 // 每段都有独立的点列，段与段之间的缺口不画线。
 export function walkView(route, selection) {
-  const {site, origin} = selection;
+  const {origin} = selection;
   if (!route) return {steps: [], lines: []};
   const {parts, receipt, guide} = route;
   if (!guide || !Array.isArray(guide.steps)) throw new Error('Missing steps');
   const source = origin.position;
-  const start = receipt?.bridgeStop?.grace === origin.id ? receipt.start : parts[0].points[0];
-  const coherent = source && source.layer === site.position.layer && !receipt?.crossMap;
-  const project = ([x, , z]) => [source.point[0] + x - start[0], source.point[1] - z + start[2]];
+  const start = projectionAnchor(route, selection);
+  const coherent = !!start;
+  const project = mapProjection(source, start);
   const lines = coherent ? parts.filter(p => p.points.length > 1).map(part => ({points: part.points.map(project)})) : [];
   const card = selection.featured;
   const labels = card?.guide.landmarkLabels ?? guide.labels;
