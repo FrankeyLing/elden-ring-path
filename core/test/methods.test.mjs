@@ -58,6 +58,10 @@ test('one opportunity per physical mausoleum even with different destinations, r
   assert.deepEqual(catalog.claimIds(), []);
   for (const name of ['helm', 'coat'])
     assert.equal(catalog.choicePage(name, {}, 0, 1, {excludeClaims: new Set(['tomb'])}).total, 0);
+  const grouped = open([...tombs, source('事件奖励', 'boss', ['helm'])]);
+  assert.equal(grouped.choicePage('helm', {}, 0, 1).rows[0].recordId, 'tomb');
+  const usedMausoleums = new Set(['tomb']);
+  assert.equal(grouped.choicePage('helm', {}, 1, 1, {usedMausoleums}).rows[0].recordId, 'tomb');
   delete tombs[0].sites[0].mausoleumId;
   assert.throws(() => open(tombs), /mausoleum/);
 });

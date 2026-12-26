@@ -3,7 +3,7 @@ import type {OpenEdition} from '../release/index.js';
 
 type Point = readonly [number, number, number];
 type Trace = {id: string; parts: readonly {points: readonly Point[]}[]};
-type Link = {forward: boolean; reverse: boolean; kind: string; meters: number; rise: number};
+type Link = {forward: boolean; reverse: boolean; kind: string; meters: number; rise: number; offsetY?: number};
 type Proof = {
   routeId: string;
   canDepart: boolean;
@@ -30,9 +30,12 @@ function track(trace: Trace, evidence: Proof): Track {
     check(label(floor) && typeof reverse === 'boolean' && points.length && points.length === anchors.length, 'connection part');
     if (part) {
       const link = evidence.links[part - 1]!;
-      check(label(link.kind) && typeof link.forward === 'boolean' && typeof link.reverse === 'boolean' &&
+      // Adjacent map frames can have different height origins at the same threshold.
+      // 相邻地图在同一个门槛处也可能使用不同的高度基准。
+      const offset = link.offsetY === undefined ? 0 : link.offsetY;
+      check(Number.isFinite(offset) && label(link.kind) && typeof link.forward === 'boolean' && typeof link.reverse === 'boolean' &&
         Number.isFinite(link.meters) && link.meters >= 0 && Number.isFinite(link.rise) &&
-        Math.abs(points[0]![1] - stops.at(-1)!.position[1] - link.rise) < .001, 'connection level');
+        Math.abs(points[0]![1] - stops.at(-1)!.position[1] - offset - link.rise) < .001, 'connection level');
       length += link.meters;
     }
     for (const [point, position] of points.entries()) {

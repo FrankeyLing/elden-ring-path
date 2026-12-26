@@ -11,6 +11,7 @@ export {craftPlan, recordId, type Material} from './methods.js';
 
 export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string}>;
 export type Availability = Readonly<{
+  usedMausoleums?: ReadonlySet<string>;
   excludeClaims?: ReadonlySet<string>;
   origins?: ReadonlySet<string>;
   guided?: (site: Site) => boolean;
@@ -34,7 +35,7 @@ function byDistance({site: a}: Location, {site: b}: Location) {
 }
 
 function order(method: string) {
-  return method === '初始装备' ? 2 : method === '复制追忆' ? 1 : 0;
+  return method === '初始装备' ? 2 : method === '复制追忆' ? -1 : 0;
 }
 
 function choice(itemId: string, {site, source}: Location): Choice {
@@ -159,7 +160,10 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       const approach = approaches?.get(site.access.origin);
       return approach ? approach.meters + site.access.meters : Infinity;
     }
-    const ranked = approaches ? [...rows].sort((a, b) => order(a.source.method) - order(b.source.method)
+    const used = availability.usedMausoleums;
+    const rank = ({source, site}: Location) =>
+      site.mausoleumId && used?.has(site.mausoleumId) ? 1 : order(source.method);
+    const ranked = approaches || used?.size ? [...rows].sort((a, b) => rank(a) - rank(b)
       || totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
     return {offset, total: ranked.length, ...(filtered && {recovered}),
       rows: ranked.slice(offset, offset + limit).map(row => choice(itemId, row))};

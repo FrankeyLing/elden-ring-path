@@ -40,6 +40,15 @@ test('forward reach and reverse permission are independent and level changes add
   await assert.rejects(sample({anchors: []}), /part/);
 });
 
+test('map frame offsets only reconcile elevations and never grant reverse travel', async () => {
+  const tunnel = await sample({stairs: {rise: 0, offsetY: -5, reverse: false}});
+  const outside = await sample();
+  assert.equal(connectFrom(tunnel)(outside), undefined);
+  assert.equal(connectFrom(outside)(tunnel).meters, 11);
+  await assert.rejects(sample({stairs: {rise: 0, offsetY: -4}}), /level/);
+  await assert.rejects(sample({stairs: {offsetY: '0'}}), /level/);
+});
+
 test('a reachable todo takes precedence and equal walks use stable location keys', () => {
   const rows = [{todo: false, meters: 12, siteId: 'b'}, {todo: true, meters: 211, siteId: 'c'},
     {todo: false, meters: 12, siteId: 'a'}];
