@@ -3,6 +3,7 @@ import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
 import {walkView, pathView} from './views/geometry.js';
+import {classes} from './views/methods.js';
 import {records} from './views/records.js';
 import {guidance} from './views/landmarks.js';
 import {graceDirectory} from './views/graces.js';
@@ -113,7 +114,8 @@ function step(index) {
 }
 
 function showLocations(view) {
-  ui.locations(page, current, view);
+  ui.locations(page, current, {view, progress, remember: session.remember,
+    material: id => session.load('material/' + id, signal => request('material', id, signal))});
   const pins = current.choices.filter(c => c.site.position.layer === plane).map(({site}) => ({
     id: 'site:' + site.siteId, point: site.position.point, label: site.name, kind: 'item',
   }));
@@ -139,7 +141,7 @@ async function showEntry({location, view}, task) {
   const detail = location.page === 'march'
     ? await session.load('march', signal => request('march', location, signal))
     : itemId && location.page !== 'graces' && await session.load('item/' + lookup, signal => request('detail', {...ref,
-      selection: {...selection, claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
+      selection: {...selection, claims: view.unclaimed ? [...progress.marked('claim'), ...progress.usedPlaces()] : []}}, signal));
   if (task !== revision) return;
   current = detail;
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
@@ -153,6 +155,9 @@ async function showEntry({location, view}, task) {
   if (restore) map.restore(view.camera);
   if (location.page === 'graces') {
     await graces.show({location, view});
+  } else if (location.page === 'classes') {
+    const kit = await session.load('classes', signal => request('classes', null, signal));
+    if (task === revision) classes(page, kit, location, progress.name);
   } else if (location.page === 'cycle') {
     await cycles.show();
   } else if (detail?.state === 'terrain') {
@@ -218,7 +223,7 @@ async function render(entry) {
   lastWalk = null;
   clearTimeout(scrollTimer);
   input.value = view.query ?? '';
-  const labels = {cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
+  const labels = {classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
   $('caption').textContent = labels[location.page] ?? (location.itemId ? '领取地点' : view.query ? '查询' : '探索');
   $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
   $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
@@ -255,12 +260,16 @@ function reportSave(status) {
     showGuide(session.current.location.section);
     page.scrollTop = y;
   }
+  else if (current?.choices) {
+    saveReading();
+    void render(session.current);
+  }
   if (status === 'saved' || status === 'duplicate') toast('本周目已保存');
   else if (status === 'stale') toast('其他页面已修改进度，请核对后重试。');
   else if (status !== 'unsaved') toast('进度暂时无法写入。');
 }
 
-async function act(action, id) {
+async function act(action, id, element) {
   if (action === 'restart') return location.reload();
   if (!session) return;
   const {location: target, view} = session.current;
@@ -303,11 +312,15 @@ async function act(action, id) {
       const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
       return render(session.remember({...flags, step: 0, previewId: undefined, scrollTop: 0}));
     }
-    case 'member':
-      if (current?.featured?.memberOrder.includes(id)) {
-        return visit({...target, ...current.target, itemId: id}, view, true);
-      }
-      return;
+    case 'classes': return visit({page: 'classes', origin: target.origin});
+    case 'ingredient':
+      return visit({page: 'guide', itemId: element.dataset.ingredient, siteId: id, origin: target.origin});
+    case 'member': {
+      const member = current?.set?.members.find(m => m.id === id);
+      if (!member || id === current.item.id) return;
+      if (!member.target) return visit({page: 'guide', itemId: id, origin: target.origin});
+      return visit({...target, ...member.target}, view, true);
+    }
     case 'featured': {
       const {itemId, siteId, sourceId} = directory.entries[id];
       return visit({page: 'guide', itemId, siteId, sourceId, origin: target.origin});
@@ -330,6 +343,7 @@ async function act(action, id) {
     case 'lit': case 'locate': return graces.act(action, id);
     case 'home': return visit({...home, origin: target.origin}, {camera: map.camera(), panel: 'reading'});
     case 'cycle': return visit({page: 'cycle', origin: target.origin}, {camera: map.camera()});
+    case 'legacy': case 'legacy-report': case 'legacy-open':
     case 'import': case 'merge': case 'cancel-import': case 'undo-import': case 'switch':
     case 'new-character': case 'new-cycle': case 'rename':
       if (target.page !== 'cycle') return;
@@ -365,8 +379,19 @@ async function act(action, id) {
     case 'step': return step(Number(id));
     case 'all': return step();
     case 'claim':
-      if (id === current?.site?.claimId) reportSave((await progress.change('claim', id)).status);
+      if (id && (id === current?.recordId || current?.tasks?.some(t => t.recordId === id)))
+        reportSave((await progress.change('claim', id)).status);
       break;
+    case 'duplicate': case 'unused': case 'correct': {
+      const key = current?.site?.mausoleumId;
+      if (!key) return;
+      const previous = progress.value('mausoleum', key);
+      if (action === 'correct' ? previous !== id : key !== id || (action === 'duplicate' && previous))
+        return reportSave('stale');
+      const next = action === 'unused' ? false : current.item.id;
+      reportSave((await progress.change('mausoleum', key, next, action === 'correct')).status);
+      return;
+    }
     case 'retry-save': return reportSave((await progress.store.retry()).status);
     case 'export': return progress.download();
   }
@@ -399,13 +424,19 @@ page.addEventListener('click', event => {
   const profile = event.target.closest('details.profile');
   if (profile) profile.dataset.touched = 'true';
 });
+page.addEventListener('change', event => {
+  const control = event.target;
+  if (!control.matches('.equipment select')) return;
+  const [start, compare] = [...page.querySelectorAll('.equipment select')].map(select => select.value);
+  void visit({...session.current.location, start, compare}, {...session.current.view, scrollTop: page.scrollTop}, true);
+});
 page.addEventListener('focusin', indicateLocation);
 page.addEventListener('pointerover', indicateLocation);
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || button.disabled) return;
-  act(button.dataset.action, button.dataset.id).catch(error => {
+  act(button.dataset.action, button.dataset.id, button).catch(error => {
     if (error.name !== 'AbortError') {
       console.error(error);
       toast('操作未完成，请重试。');
@@ -443,7 +474,7 @@ async function start() {
   progress = await cycle(index, metadata.version.snapshotId, incoming => {
     const arrivals = Object.values(incoming.records).filter(row => row.kind === 'journey');
     if (arrivals.length) return request('verify-arrivals', arrivals);
-  });
+  }, raw => request('prepare-legacy', raw));
   graceById = new Map(directory.graces.map(g => [g.id, g]));
   const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
   session = createSession({

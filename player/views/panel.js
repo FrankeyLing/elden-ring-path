@@ -1,42 +1,11 @@
+import {actions, button, node, row, title} from './elements.js';
+export * from './elements.js';
+import {prepare, receipt, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
 const planes = {M00: '地表', M01: '地下', M10: '幽影之地'};
-
-export function node(tag, text, className) {
-  const el = document.createElement(tag);
-  if (text) el.textContent = text;
-  if (className) el.className = className;
-  return el;
-}
-
-export function button(label, action, id, className) {
-  const el = node('button', label, className);
-  el.type = 'button';
-  el.dataset.action = action;
-  if (id != null) el.dataset.id = id;
-  return el;
-}
-
-export function actions(...children) {
-  const el = node('div', '', 'actions');
-  el.append(...children);
-  return el;
-}
-
-export function row(title, note, detail, action, id) {
-  const el = button('', action, id, 'row');
-  const line = node('div', '', 'line');
-  line.append(node('strong', title), node('i', note));
-  el.append(line);
-  if (detail) el.append(node('small', detail));
-  return el;
-}
-
-export function title(name, label, sub) {
-  return [node('div', label, 'eyebrow'), node('h1', name), node('p', sub, 'subtitle')];
-}
 
 export function explore(page, routes, origin) {
   page.replaceChildren(...title('从哪里出发？', '交界地  /  探索', '搜索想拿到的物品，或先在地图上选一处赐福。'),
@@ -47,7 +16,7 @@ export function explore(page, routes, origin) {
   const featured = node('details');
   featured.append(node('summary', '精选路线'));
   for (const {name, id} of routes) featured.append(row(name, '查看 ›', '', 'featured', id));
-  page.append(featured);
+  page.append(featured, button('比较开局装备', 'classes', null, 'link'));
 }
 
 export function results(page, response) {
@@ -64,12 +33,17 @@ export function results(page, response) {
   if (turns.length) page.append(actions(...turns));
 }
 
-export function locations(page, result, view) {
+export function locations(page, result, context) {
+  const {view, progress} = context;
   const preview = view.previewId;
   const {item, choices, tasks, total, offset} = result;
   page.replaceChildren(...title(item.name, kinds[item.kind], item.en));
   if (result.state === 'withdrawn') page.append(node('p', '原地点已撤回，请重新选择。', 'callout warn'));
   else if (result.state === 'missing' && choices.length) page.append(node('p', '旧地点无法还原，请重新选择。', 'callout warn'));
+  collection(page, result, progress);
+  for (const task of tasks) {
+    if (task.method === '制作') taskPanel(page, item, task, context);
+  }
   if (result.count) {
     const buttons = actions(button(result.from ? '起点 · ' + result.from.name : '选择起点', 'graces'));
     buttons.classList.add('filter');
@@ -92,12 +66,15 @@ export function locations(page, result, view) {
   if (total) page.append(node('h2', '选择领取地点 · ' + total));
   if (total > choices.length) page.append(node('p',
     '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，' + (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
-  for (const {site, title, origin, method, approach, hint} of choices) {
+  const rank = c => c.site.mausoleumId ? (progress.value('mausoleum', c.recordId) ? 2 : 0) : 1;
+  for (const {site, title, origin, method, approach, hint, recordId} of [...choices].sort((a, b) => rank(a) - rank(b))) {
     const meters = site.access.meters;
     const prefix = approach ? '前段 ' + approach.meters + ' 米' +
       (approach.transfers ? '，传送 ' + approach.transfers + ' 次' : '') : result.from ? '前段待核对' : null;
     const distance = approach ? (approach.meters + meters) + ' 米' : '当地 ' + meters + ' 米';
-    const subtitle = [hint, prefix, approach && '当地 ' + meters + ' 米', origin.name + '出发',
+    const used = site.mausoleumId && progress.value('mausoleum', recordId);
+    const mark = used ? '本周目已使用 · ' + progress.name(used) : recordId && progress.value('claim', recordId) ? '已领取' : '';
+    const subtitle = [mark, hint, prefix, approach && '当地 ' + meters + ' 米', origin.name + '出发',
       site.area, method, title].filter(Boolean).join(' · ');
     const line = row(site.name, distance, subtitle, 'preview', site.siteId);
     line.setAttribute('aria-current', String(site.siteId === preview));
@@ -111,7 +88,7 @@ export function locations(page, result, view) {
     page.append(actions(...turns));
   }
   for (const task of tasks) {
-    page.append(node('h2', task.title), node('p', task.action), node('p', task.finish, 'secondary'));
+    if (task.method !== '制作') taskPanel(page, item, task, context);
   }
 }
 
@@ -253,28 +230,29 @@ function startGuide(page, steps, run) {
   page.append(keyPoints);
 }
 
-function collection(page, detail) {
-  const {featured, item} = detail;
-  if (!featured) return;
-  const card = featured.guide;
-  if (featured.memberOrder.length > 1) {
+function collection(page, detail, progress) {
+  const {featured, item, set} = detail;
+  if (set) {
     const group = actions();
     group.classList.add('kit');
-    for (const member of featured.memberOrder) {
-      const control = button(featured.members[member].zh, 'member', member);
-      control.setAttribute('aria-pressed', String(member === item.id));
+    let owned = 0;
+    for (const member of set.members) {
+      const marked = member.records.some(id => progress.value('claim', id));
+      if (marked) owned++;
+      const control = button((marked ? '✓ ' : '') + member.name, 'member', member.id);
+      control.setAttribute('aria-pressed', String(member.id === item.id));
       group.append(control);
     }
-    page.append(node('h2', card.name), group);
+    page.append(node('h2', set.name + ' · ' + owned + ' / ' + set.members.length), group);
   }
+  if (!featured) return;
+  const card = featured.guide;
   if (card.summary) page.append(node('p', card.summary, 'secondary'));
   if (card.gate) page.append(node('p', card.gate, 'callout warn'));
   if (featured.return) page.append(node('p', '回程分 ' + featured.return.length + ' 段。青色线标出返程，重合路段以双向箭头标明。', 'callout'));
 }
 
 export function guide(page, detail, walk, active, progress, view) {
-  const pending = !!progress.store.state.pending;
-  const claimed = progress.value('claim', detail.site.claimId);
   const opened = gate => gate && progress.value('mechanism', gate.id) === true;
   const {item, grant, site, origin} = detail;
   const steps = walk.steps.map(s => opened(s.gate) ? {...s, title: s.gate.label + '已打开',
@@ -282,7 +260,7 @@ export function guide(page, detail, walk, active, progress, view) {
   const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
   page.replaceChildren(...title(item.name, where, site.name));
-  collection(page, detail);
+  collection(page, detail, progress);
   if (active != null && steps[active]) {
     navigateStep(page, steps, active, run);
     confirmAt(page, steps, active, run, view);
@@ -291,7 +269,7 @@ export function guide(page, detail, walk, active, progress, view) {
     page.append(node('p', '从「' + (walk.origin ?? origin).name + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
     page.append(button('从其他赐福出发', 'graces', null, 'link'));
-    for (const text of grant.requirements) page.append(node('p', text));
+    prepare(page, grant, detail.reward);
     const gaps = steps.filter(step => step.crossing);
     if (gaps.length) {
       page.append(node('h2', '出发前确认'));
@@ -305,12 +283,13 @@ export function guide(page, detail, walk, active, progress, view) {
     }
     const keys = gaps.reduce((n, step) => n + (!opened(step.gate) && step.gate?.keys || 0), 0);
     if (keys) page.append(node('strong', '准备 ' + keys + ' 把石剑钥匙', 'key-count'));
+    if (grant.details.warning) page.append(node('p', grant.details.warning, 'callout warn'));
     startGuide(page, steps, run);
   }
   if (steps.some(s => s.gate?.keys && !opened(s.gate))) page.append(button('查看石剑钥匙的取法', 'prepare', 'item_stonesword_key', 'link'));
   if (active == null || active + 1 === steps.length) {
-    page.append(node('h2', '领取方式'), node('p', grant.action), node('p', grant.finish, 'secondary'),
-      actions(button(pending ? (claimed ? '取消本次领取' : '取消本次撤销') : claimed ? '撤销领取' : '已拿到物品', 'claim', site.claimId, claimed ? '' : 'primary')));
+    page.append(node('h2', '领取方式'));
+    receipt(page, item, grant, detail.reward, detail.recordId, progress);
   }
   if (active == null) {
     stepList(page, steps);

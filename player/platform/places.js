@@ -56,8 +56,8 @@ export function listPlaces(catalog, item, offset, selection, access, graph) {
       (!origin || costs.has(site.access.origin)) : undefined,
   });
   const hints = batch.rows.length > 1 ? disambiguate(catalog.choices(item.id)) : new Map();
-  const choices = batch.rows.map(({target, site, source}) => ({
-    target, site, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
+  const choices = batch.rows.map(({target, site, source, recordId}) => ({
+    target, site, recordId, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
     hint: hints.get(site.siteId), approach: costs?.get(site.access.origin),
   }));
   return {choices, total: batch.total, recovered: batch.recovered, offset, from: origin && catalog.grace(origin)};

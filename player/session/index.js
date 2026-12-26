@@ -1,9 +1,9 @@
 const format = 'player-view@1';
 const fields = {
   page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
-  routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then',
+  routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then', start: 'start', compare: 'compare', gift: 'gift',
 };
-const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march'];
+const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes'];
 const modes = ['local', 'walk', 'travel'];
 const text = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f]/.test(value);
 const identifier = value => text(value) && !!value.trim();
@@ -62,6 +62,10 @@ function parseRoute(fallback) {
     if (key === 'section') requireField(/^(0|[1-9]\d*)$/.test(item), name);
     location[key] = key === 'section' ? Number(item) : item;
   }
+  if (location.start || location.compare || location.gift) {
+    requireField(!location.itemId && !location.routeId && (!location.page || location.page === 'classes'), 'classes');
+    location.page = 'classes';
+  }
   return route(Object.keys(location).length ? {page: 'explore', ...location} : fallback);
 }
 
@@ -75,7 +79,7 @@ function reading(value) {
     term: text, area: text, walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
-    focusId: identifier, query: text, previewId: identifier, step: index,
+    recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
     if (item == null) continue;

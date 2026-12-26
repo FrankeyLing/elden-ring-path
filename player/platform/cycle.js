@@ -37,19 +37,27 @@ async function identity() {
   }
 }
 
-export async function cycle({items, graces, claims, sites}, dataVersion, verify) {
+export async function cycle({items, names, graces, claims, sites, mausoleums}, dataVersion, verify, legacy) {
+  const labels = new Map(names);
   const keys = {journey: new Set(sites), mechanism: new Set(gateIds()), claim: new Set(claims), grace: new Set(graces.map(grace => grace.id)), todo: new Set(items)};
-  const accepts = mark => keys[mark.kind]?.has(mark.id) === true && (mark.kind !== 'journey' || validAnchor(mark.value));
+  const opportunities = new Map(mausoleums.map(({id, items}) => [id, new Set(items)]));
+  const accepts = mark => {
+    if (mark.kind === 'mausoleum') {
+      const items = opportunities.get(mark.id);
+      return !!items && (mark.value === null || mark.value === false || items.has(mark.value));
+    }
+    return keys[mark.kind]?.has(mark.id) === true && (mark.kind !== 'journey' || validAnchor(mark.value));
+  };
   const {ids, beforeWrite} = await locked(identity);
-  const shelf = await library({ids, activeKey, accepts, dataVersion, beforeWrite, verify});
+  const shelf = await library({ids, activeKey, accepts, dataVersion, beforeWrite, verify, legacy});
   const value = (kind, id) => progress.readProgress(shelf.store.state.view, kind, id);
 
   function stamp() {
     return {operationId: crypto.randomUUID(), expectedRevision: shelf.store.state.view.revision};
   }
 
-  function change(kind, id, next = !value(kind, id)) {
-    const edit = {...stamp(), changes: [{kind, id, value: next}]};
+  function change(kind, id, next = !value(kind, id), correctMausoleum = false) {
+    const edit = {...stamp(), correctMausoleum, changes: [{kind, id, value: next}]};
     return shelf.store.save(progress.editProgress(shelf.store.state.view, edit, accepts));
   }
 
@@ -66,13 +74,18 @@ export async function cycle({items, graces, claims, sites}, dataVersion, verify)
       .filter(row => row.kind === kind && value(kind, row.id) === true).map(row => row.id);
   }
 
-  function download() {
+  function usedPlaces() {
+    return Object.values(shelf.store.state.view.records)
+      .filter(row => row.kind === 'mausoleum' && value(row.kind, row.id)).map(row => row.id);
+  }
+
+  function download(text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') {
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([shelf.store.exportText()], {type: 'application/json'}));
-    link.download = '交界地行路图-周目进度.json';
+    link.href = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
+    link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
-  return {get store() { return shelf.store; }, shelf, download, change, marked, markGraces, undo, value,
-    temporary: !!beforeWrite};
+  return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
+    name: itemId => labels.get(itemId), temporary: !!beforeWrite};
 }

@@ -1,7 +1,8 @@
 import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, loadPath, planPickup} from '../../core/dist/journey/index.js';
-import {createCatalog} from '../../core/dist/catalog/index.js';
+import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
+import {prepareLegacy} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess} from './places.js';
 
 let edition, guide, catalog, network, book;
@@ -18,17 +19,26 @@ async function loadIndex(signal) {
   const data = await edition.registry('catalog', signal);
   catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
   book = indexFeatured(await edition.registry('featured', signal), catalog);
-  const claims = new Set(), sites = [];
+  const sites = [];
   for (const row of data.sources) {
-    if (row.taskClaimId) claims.add(row.taskClaimId);
     for (const site of row.sites) {
-      claims.add(site.claimId);
       sites.push(site.siteId);
       pickups.set(site.siteId, site.access);
     }
   }
-  return {graces: data.graces, items: data.items.map(row => row.id), claims: [...claims], sites,
+  return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]), claims: catalog.claimIds(), sites, mausoleums: catalog.mausoleums(),
     featured: book.featured, entries: book.entries};
+}
+
+function collection(itemId, siteId) {
+  const set = catalog.setFor(itemId);
+  if (!set) return;
+  const members = set.items.map(id => {
+    const site = siteId && catalog.getBySite(id, siteId);
+    const records = catalog.choices(id).map(choice => choice.recordId).filter(Boolean);
+    return {id, name: catalog.named(id).name, target: site?.target, records};
+  });
+  return {name: set.name, members};
 }
 
 async function detail({itemId, offset, selection, ...requested}, signal) {
@@ -36,19 +46,22 @@ async function detail({itemId, offset, selection, ...requested}, signal) {
   if (!item) return {state: 'missing'};
   if (item.kind === 'grace') return {state: 'grace', item};
   const specific = requested.siteId || requested.sourceId || requested.claimId;
-  const tasks = catalog.sources(itemId).filter(row => !row.sites.length);
+  const tasks = catalog.sources(itemId).filter(row => !row.sites.length)
+    .map(row => ({...row, recordId: recordId(row, itemId)}));
   const count = catalog.choicePage(itemId, {}, 0, 1).total;
   const result = specific || (count === 1 && !tasks.length) ? catalog.resolve({itemId, ...requested}) : null;
+  const set = collection(itemId, result?.value?.site.siteId);
   if (result?.state !== 'resolved') {
     const graph = await networkForEdition(signal);
     const access = localAccess(edition.version, selection, graph);
-    return {state: result?.state ?? 'choose', item, tasks, count,
+    return {state: result?.state ?? 'choose', item, tasks, count, set,
       ...listPlaces(catalog, item, offset, selection, access, graph)};
   }
   const {source, target, site} = result.value;
   const {sites, ...grant} = source;
   grant.items = catalog.itemsAt(site.siteId);
-  return {state: 'resolved', item, grant, target, site, origin: catalog.grace(site.access.origin),
+  const reward = source.details?.rewards.find(r => r.itemId === itemId);
+  return {state: 'resolved', item, grant, reward, target, site, set, recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
     featured: book.bySite.get(site.siteId)};
 }
 
@@ -152,6 +165,7 @@ async function verifyArrivals(records, signal) {
 
 async function query(action, data, signal) {
   switch (action) {
+    case 'prepare-legacy': return prepareLegacy(data, {edition, catalog, guide, book, signal});
     case 'verify-arrivals': return verifyArrivals(data, signal);
     case 'open': return open(data, signal);
     case 'catalog': return loadIndex(signal);
@@ -172,6 +186,14 @@ async function query(action, data, signal) {
       if (!edge || edge.from !== data.from || edge.to !== data.to) throw new Error('Invalid approach');
       return edition.route(edge.id, edge.from, signal);
     }
+    case 'material': {
+      const item = catalog.named(data);
+      const choices = catalog.choicePage(data, {}, 0, 3).rows.map(({site, source}) => ({
+        site, origin: catalog.grace(site.access.origin), method: source.method,
+      }));
+      return {item, choices, tasks: catalog.sources(data).filter(row => !row.sites.length)};
+    }
+    case 'classes': return catalog.startingKit();
     case 'detail': return detail(data, signal);
     case 'historical': return historical(data, signal);
     default: throw new TypeError('Unknown request');
