@@ -1,5 +1,6 @@
 import {actions, button, node, row, title} from './elements.js';
 import {mapProjection} from './geometry.js';
+import {routeGrant} from '../platform/passages.js';
 import {consequences, departure, showDeparture, prepare, receipt} from './methods.js';
 
 export function todo(page, item, progress) {
@@ -17,7 +18,7 @@ export function checklist(page, progress) {
   for (const id of ids) {
     const line = node('div', '', 'todo');
     const {itemId, form} = progress.todoTarget(id);
-    const open = row(progress.name(id), '查取法 ›', '', 'item', itemId);
+    const open = row(progress.name(id, 'todo'), '查取法 ›', '', 'item', itemId);
     if (form) open.dataset.form = form;
     line.append(open, button('移出', 'todo', id, 'link'));
     page.append(line);
@@ -106,7 +107,8 @@ export function suggestions(page, current, fromGrace, result, preview) {
 }
 
 export function follow(page, current, entry, fromGrace, progress) {
-  const {item, grant, reward} = current;
+  const {item} = current;
+  const {grant, reward} = routeGrant(current, entry.keysOnRoute);
   page.replaceChildren(...title(item.name, '接续路线 · 约 ' + Math.round(entry.meters) + ' 米', entry.place),
     node('p', description(entry, fromGrace), 'callout'));
   showDeparture(page, departure(grant));

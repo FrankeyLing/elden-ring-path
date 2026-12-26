@@ -109,7 +109,7 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   const named = new Map<string, Item | Grace>(graces);
   for (const id of sources.keys()) named.set(id, items.get(id)!);
   const find = indexNames(named.values());
-  const {forms, match, permits, todoTarget} = indexForms(items, sources);
+  const {forms, match, permits, reverseReward, todoTarget} = indexForms(items, sources);
 
   function sourcesFor(id: string, form?: string): readonly Source[] {
     const all = sources.get(id) ?? [];
@@ -241,7 +241,7 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
   }
 
   return Object.freeze({search, graceList, choices, choicePage, getBySite, resolve, bookmark, named: (id: string) => named.get(id),
-    sources: sourcesFor, forms, atSite, todoTarget,
+    sources: sourcesFor, forms, atSite, reverseReward, todoTarget,
     grace: (id: string) => graces.get(id), itemsAt,
     claimIds: () => [...claims, ...previous.keys()],
     previousClaims: previous,

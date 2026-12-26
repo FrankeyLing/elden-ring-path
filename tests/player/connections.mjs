@@ -124,6 +124,9 @@ async function constraints() {
   const unlocked = await query({...ruins, mechanisms: ['flag:1047400570', 'flag:1047408540']});
   assert.equal(unlocked.state, 'ready');
   assert(unlocked.rows[0].parts.some(p => p.action));
+  const directions = unlocked.rows[0].parts.flatMap(p => [p.action, ...p.cues.map(c => c.title + c.hint)]);
+  assert.equal(directions.filter(s => s?.includes('雕像封印已打开')).length, 1);
+  assert(!directions.some(s => s?.includes('石剑钥匙')));
   const cross = {itemId: 'item_melted_mushroom', siteId: 'site-6683d7138ce1740864b9'};
   const underground = await query({...input, fromGrace: true, origin: pickups.get(cross.siteId).origin, only: cross});
   assert.equal(underground.rows[0].projectionAnchor, null);
@@ -175,6 +178,17 @@ async function stages() {
   // Limit the local queue to the departure. The other stages must come from the fallback search.
   // 当地队列只保留出发点，其他阶段必须由换赐福的查询给出。
   const find = createConnections(edition, catalog, new Map([[shield, pickups.get(shield)]]));
+  const arrow = 'weapon_arrow';
+  const forms = new Map(catalog.forms(arrow).map(form => [form.name, form.todoId]));
+  const basic = forms.get('箭矢');
+  const fireArrow = forms.get('火箭');
+  assert(basic && fireArrow);
+  for (const todo of [[arrow, basic, fireArrow], [fireArrow, basic, arrow]]) {
+    const {fallback} = await find({...input, todo});
+    assert.deepEqual(fallback.map(row => row.name), ['箭矢', '火箭']);
+    assert.equal(fallback[0].siteId, 'site-db568c3bd384e9e80922');
+    assert.notEqual(fallback[1].siteId, fallback[0].siteId);
+  }
   for (const {id, sequence} of data.items) {
     if (!sequence) continue;
     const [first, second] = catalog.choices(id);

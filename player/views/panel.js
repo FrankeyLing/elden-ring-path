@@ -1,4 +1,5 @@
 import {bearing} from '../map/marks.js';
+import {confirmedGate, routeGrant} from '../platform/passages.js';
 import {actions, button, node, row, title} from './elements.js';
 export * from './elements.js';
 import {nextButton, todo} from './continuation.js';
@@ -271,9 +272,16 @@ function stageLinks(page, detail, progress) {
 
 export function guide(page, detail, walk, active, progress, view) {
   const opened = gate => gate && progress.value('mechanism', gate.id) === true;
-  const {item, grant, site, origin} = detail;
-  const steps = walk.steps.map(s => opened(s.gate) ? {...s, title: s.gate.label + '已打开',
-    hint: '本周目已经确认，可以继续通行。', lost: '若此处仍被封锁，请返回全部步骤，撤销开门记录。'} : s);
+  const {item, site, origin} = detail;
+  const steps = walk.steps.map(s => opened(s.gate) ? {...s, ...confirmedGate(s.gate)} : s);
+  const keysOnRoute = steps.filter(s => s.routeId === steps.at(-1).routeId && s.gate?.key).map(s => s.gate.key);
+  const {grant, reward} = routeGrant(detail, keysOnRoute);
+  const needed = new Map();
+  const pending = new Map(steps.filter(s => s.gate?.key && !opened(s.gate)).map(s => [s.gate.id, s.gate]));
+  for (const {key, keys} of pending.values()) {
+    const count = needed.get(key.itemId)?.count ?? 0;
+    needed.set(key.itemId, {...key, count: count + keys});
+  }
   const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
   page.replaceChildren(...title(item.name, where, site.name));
@@ -289,7 +297,7 @@ export function guide(page, detail, walk, active, progress, view) {
   }
   if (active != null && steps[active]) {
     navigateStep(page, steps, active, run);
-    if (active === 0) showDeparture(page, departure(grant, steps));
+    if (active === 0) showDeparture(page, departure(grant));
     consequences(page, grant, progress);
     if (!preview) confirmAt(page, steps, active, run, view);
     if (!detail.shared) collection(page, detail, progress);
@@ -297,16 +305,16 @@ export function guide(page, detail, walk, active, progress, view) {
       page.append(button('更改出发赐福', 'graces', null, 'link'));
   } else {
     const gaps = steps.filter(step => step.crossing);
-    const count = gaps.reduce((n, step) => n + (!opened(step.gate) && step.gate?.keys || 0), 0);
-    const keys = count ? node('strong', '准备 ' + count + ' 把石剑钥匙', 'key-count') : null;
+    const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
+    const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     const compare = walk.plan.origin && !detail.shared;
     if (compare) approaches(page, walk.plan, {steps, opened, planes, keys});
     page.append(node('p', '从「' + (walk.origin ?? origin).name + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
     if (!detail.shared) page.append(compare ? button('从其他赐福出发', 'graces', null, 'link') :
       button('先去这个赐福', 'graces', 'approach', 'link'));
-    showDeparture(page, departure(grant, steps));
-    prepare(page, grant, detail.reward);
+    showDeparture(page, departure(grant));
+    prepare(page, grant, reward);
     if (gaps.length) {
       page.append(node('h2', '出发前确认'));
       for (const step of gaps) {
@@ -321,11 +329,12 @@ export function guide(page, detail, walk, active, progress, view) {
     consequences(page, grant, progress);
     if (!preview) startGuide(page, steps, run);
   }
-  if (steps.some(s => s.gate?.keys && !opened(s.gate))) page.append(button('查看石剑钥匙的取法', 'prepare', 'item_stonesword_key', 'link'));
-  if (active == null && !detail.shared) sharePanel(page, detail, walk);
+  for (const key of needed.values())
+    page.append(button('查看' + key.name + '的取法', 'prepare', key.itemId, 'link'));
+  if (active == null && !detail.shared) sharePanel(page, {...detail, grant, reward}, walk);
   if (!preview && (active == null || active + 1 === steps.length)) {
     page.append(node('h2', '领取方式'));
-    receipt(page, item, grant, detail.reward, detail.recordId, progress);
+    receipt(page, item, grant, reward, detail.recordId, progress);
     if (!detail.shared) nextButton(page, detail);
   }
   if (active == null) {

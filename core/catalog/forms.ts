@@ -42,8 +42,22 @@ export function indexForms(items: ReadonlyMap<string, Item>, sources: ReadonlyMa
   function permits(source: Source, id: string, form?: string) {
     return form === undefined || !!source.details?.rewards.some(r => r.itemId === id && r.name === form);
   }
+
+  // Reverse the exchange at the same rank. Its ingredients can start at a lower rank.
+  // 反向转换要匹配同一强化等级，合成材料的初始等级可以更低。
+  function reverseReward(source: Source) {
+    const swap = source.details?.conversion;
+    if (!swap) return;
+    const {inputItemId, outputItemId, rank} = swap;
+    const other = sources.get(inputItemId)?.find(row => {
+      const back = row.details?.conversion;
+      return back?.inputItemId === outputItemId && back.outputItemId === inputItemId && back.rank === rank;
+    });
+    return other?.details?.rewards.find(reward => reward.itemId === inputItemId);
+  }
+
   function todoTarget(id: string): {itemId: string; form?: string} | undefined {
     return targets.get(id) ?? (sources.has(id) ? {itemId: id} : undefined);
   }
-  return {forms, match, permits, todoTarget};
+  return {forms, match, permits, reverseReward, todoTarget};
 }

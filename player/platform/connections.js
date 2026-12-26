@@ -1,5 +1,6 @@
 import {connectFrom, gateFor, rankConnections, readTrack} from '../../core/dist/journey/index.js';
 import {disambiguate, stagesFor} from './places.js';
+import {confirmedGate, routeRequirements} from './passages.js';
 import {mapProjection, projectionAnchor} from '../views/geometry.js';
 
 // A direct bookmark can open any stage. Suggestions must respect the outstanding steps.
@@ -64,18 +65,19 @@ function cues(trace, segment) {
   const result = [];
   const steps = reverse ? trace.retrace?.steps : trace.guide?.steps;
   if (!steps || (reverse && (trace.parts.length !== 1 || trace.returnParts?.length))) return result;
-  for (const [index, step, , title, hint, next, lost] of steps) {
+  for (const [index, step, , title, hint, next, lost, marker] of steps) {
     if (index !== part) continue;
     const original = reverse ? trace.parts[part].points.length - step - 1 : step;
     // Instructions at the turn itself would send the player back to the grace.
     // 岔口处的旧返程提示会让玩家继续走回赐福，因此这一处改用后程指引。
     if (reverse ? original > point || original <= endPoint : original < point || original > endPoint) continue;
-    result.push({point: original, title, hint, next, lost});
+    const shown = marker === '衔接' && segment.confirmed;
+    result.push({point: original, title, hint, next, lost, ...shown});
   }
   return result;
 }
 
-function segments(track, stop, reverse, includeCues) {
+function segments(track, stop, reverse, includeCues, opened = []) {
   const result = [];
   for (let i = stop.part; i < track.trace.parts.length; i++) {
     const first = i === stop.part ? stop.point : 0;
@@ -85,7 +87,15 @@ function segments(track, stop, reverse, includeCues) {
       action: reverse && i === stop.part ? undefined : action(track, i, reverse),
       routeId: track.trace.id, floor: track.evidence.parts[i].floor,
       reverse, points: reverse ? points.reverse() : points};
-    if (includeCues) segment.cues = cues(track.trace, segment);
+    if (opened[i]) {
+      segment.confirmed = confirmedGate(opened[i]);
+      segment.action = segment.confirmed.title;
+    }
+    if (includeCues) {
+      segment.cues = cues(track.trace, segment);
+      if (segment.confirmed && segment.cues.some(cue => cue.title === segment.confirmed.title))
+        segment.action = undefined;
+    }
     result.push(segment);
   }
   return reverse ? result.reverse() : result;
@@ -93,7 +103,11 @@ function segments(track, stop, reverse, includeCues) {
 
 function preview(session, next, match) {
   const {from, to, meters, backtrack, saved} = match;
-  const outbound = segments(next, to, false, session.only);
+  const gates = (next.trace.receipt?.gaps ?? []).map(gateFor);
+  const opened = gates.map(gate => gate && session.mechanisms.has(gate.id) ? gate : undefined);
+  const pending = gates.slice(to.part).filter(gate => gate && !session.mechanisms.has(gate.id));
+  if (pending.some(gate => gate.keys > 0)) return;
+  const outbound = segments(next, to, false, session.only, opened);
   const back = session.fromGrace ? [] : segments(session.start, from, true, session.only);
   const junction = {from: {part: from.part, point: from.point}, to: {part: to.part, point: to.point},
     position: from.position};
@@ -102,19 +116,18 @@ function preview(session, next, match) {
     const marker = steps.findIndex(([part, point]) => part === 0 && point === back[0].points.length - 1);
     if (marker >= 0) junction.marker = marker + 1;
   }
-  const gates = (next.trace.receipt?.gaps ?? []).map(gateFor);
-  const pending = gates.slice(to.part).filter(gate => gate && !session.mechanisms.has(gate.id));
-  if (pending.some(gate => gate.keys > 0)) return;
   const comparable = !session.fromGrace && saved > 0 &&
     gates.slice(0, to.part).every(gate => !gate || session.mechanisms.has(gate.id));
   return {meters, backtrack, ...(comparable && {saved}), junction,
-    parts: [...back, ...outbound], gates: pending.map(gate => gate.label)};
+    parts: [...back, ...outbound], keysOnRoute: gates.filter(gate => gate?.key).map(gate => gate.key),
+    gates: pending.map(gate => gate.label)};
 }
 
 function fallback(catalog, session) {
   const included = new Set(session.rows.flatMap(({target}) =>
     [target.itemId, catalog.atSite(target.itemId, target.siteId).todoId]));
   const places = [];
+  const recommended = new Set();
   for (const key of session.only ? [session.only.itemId] : session.todo) {
     if (included.has(key)) continue;
     const {itemId, form} = catalog.todoTarget(key);
@@ -129,6 +142,11 @@ function fallback(catalog, session) {
     // Compare complete local walks. No distance is known between the landing and another grace.
     // 只比较从各赐福出发的完整路程。落点到其他赐福之间的距离没有依据。
     const {target, site} = options.reduce((a, b) => a.site.access.meters <= b.site.access.meters ? a : b);
+    // A category and a specific reward can recommend the very same pickup.
+    // 整组和单款待办可能指向同一件物品的同一领取点。
+    const pickup = JSON.stringify([itemId, site.siteId]);
+    if (recommended.has(pickup)) continue;
+    recommended.add(pickup);
     places.push({target, name: catalog.atSite(itemId, site.siteId).name, meters: site.access.meters,
       origin: catalog.grace(site.access.origin), siteId: site.siteId});
   }
@@ -239,7 +257,7 @@ export function createConnections(edition, catalog, pickups) {
           session.rows.push({...line, target, site, siteId: target.siteId, recordId, name: catalog.atSite(target.itemId, site.siteId).name,
             projectionAnchor: commonAnchor(session, next, site, line.parts),
             place: site.name, origin: session.origin, todo: wantedAt(catalog, target, session.todo),
-            requirements: [...new Set([...source.requirements, ...gates])]});
+            requirements: [...new Set([...routeRequirements(source.requirements, line.keysOnRoute), ...gates])]});
         }
       }
       session.index++;

@@ -80,6 +80,7 @@ export function bindClaims(previous, read) {
 export async function cycle({items, names, forms = [], graces, claims, previousClaims = new Map(), sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
   const labels = new Map(names);
   const variants = new Map(forms);
+  const grouped = new Set(forms.map(([, target]) => target.itemId));
   for (const [key, target] of variants) labels.set(key, target.form);
   for (const {id, name, area} of graces) labels.set(id, area ? name + ' · ' + area : name);
   for (const [id, name] of journey.gateLabels?.() ?? []) labels.set(id, name);
@@ -165,6 +166,8 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
 
   const download = (text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') => downloadFile(text, name);
   return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
-    pendingClaims: awards.pending, name: itemId => labels.get(itemId), todoTarget: key => variants.get(key) ?? {itemId: key},
+    pendingClaims: awards.pending,
+    name: (id, kind) => kind === 'todo' && grouped.has(id) ? labels.get(id) + ' · 全部款式与等级' : labels.get(id),
+    todoTarget: key => variants.get(key) ?? {itemId: key},
     rememberTrip, lastTrip, temporary: !!beforeWrite};
 }

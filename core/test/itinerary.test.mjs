@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createCatalog} from '../dist/catalog/index.js';
-import {graceNetwork, planPickup, journeyCatalog, loadPath, gateFor, encodeShare, restoreShare} from '../dist/journey/index.js';
+import {graceNetwork, planPickup, journeyCatalog, loadPath, gateFor, gateIds, encodeShare, restoreShare} from '../dist/journey/index.js';
+
+test('each permanent seal charges the right key once and leaves its own door independent', () => {
+  const gate = (kind, flag, stoneswordKeys) => gateFor({mechanism: {kind, flag, stoneswordKeys}});
+  assert.equal(new Set(gateIds()).size, gateIds().length);
+  const first = gate('stonesword_seal', 18000570, 2);
+  assert.equal(first.keys, 2);
+  assert.equal(first.key.itemId, 'item_stonesword_key');
+  assert.equal(gate('stonesword_seal', 18000570), undefined);
+  assert.notEqual(gate('stonesword_seal', 16000565, 2).id, first.id);
+  assert.throws(() => gate('stonesword_seal', 30080565, 2));
+  assert.notEqual(gate('summonwaterDoor', 1045398550).id, gate('summonwaterStatue', 1045390570, 1).id);
+  assert.throws(() => gate('summonwaterDoor', 1045390570));
+  const portal = gate('rauh_seal', 2047440610);
+  assert.equal(portal.keys, 1);
+  assert.equal(portal.key.itemId, 'item_imbued_sword_key');
+  assert.throws(() => gate('rauh_seal', 2047440610, 1));
+  assert.equal(gate('wyndhamStatue', undefined, 1), undefined);
+});
 
 const version = {manifest: 'a'.repeat(64), snapshotId: 'b'.repeat(64), programVersion: '1', toolVersion: '2', rulesVersion: 'first'};
 const edition = {version, audience: 'public'};

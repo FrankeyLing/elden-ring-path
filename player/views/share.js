@@ -6,7 +6,7 @@ export function instructions(detail, walk) {
   const {item, site, grant, reward} = detail;
   const {plan, steps, origin} = walk;
   const {requirements, warning, action, finish} = questText(grant, reward);
-  const {equipment, notes} = departure(grant, steps);
+  const {equipment, notes} = departure(grant);
   const lines = [item.name + ' · ' + site.name,
     '从「' + origin.name + '」出发，步行约 ' + plan.meters + ' 米。',
     ...notes, ...equipment.map(need => need.name + ' × ' + need.quantity),

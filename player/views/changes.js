@@ -13,7 +13,7 @@ function describe({kind, id, before, after}, labels, name, mode) {
   const [category, yes, no] = kinds[kind];
   const group = labels.get(id);
   const title = kind === 'mausoleum' ? group?.place :
-    kind === 'claim' ? [group?.name, group?.place].filter(Boolean).join(' · ') : group?.name ?? name(id);
+    kind === 'claim' ? [group?.name, group?.place].filter(Boolean).join(' · ') : group?.name ?? name(id, kind);
   const row = node('li');
   row.append(node('strong', title ? category + ' · ' + title : category));
 

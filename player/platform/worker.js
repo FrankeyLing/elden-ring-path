@@ -69,7 +69,7 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
   if (item.kind === 'grace') return {state: 'grace', item, groups: directory.groupsFor(item.id)};
   const specific = requested.siteId || requested.sourceId || requested.claimId;
   const tasks = catalog.sources(itemId, filters.form).filter(row => !row.sites.length)
-    .map(row => ({...row, recordId: recordId(row, itemId)}));
+    .map(row => ({...row, reverseReward: catalog.reverseReward(row), recordId: recordId(row, itemId)}));
   const count = catalog.choicePage(itemId, filters, 0, 1).total;
   const selectedTask = !requested.siteId && !requested.claimId &&
     tasks.find(row => row.sourceId === requested.sourceId);
@@ -86,6 +86,7 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
   }
   const {source, target, site} = result.value;
   const {sites, ...grant} = source;
+  grant.reverseReward = catalog.reverseReward(source);
   grant.items = catalog.itemsAt(site.siteId);
   const stages = stagesFor(catalog, itemId);
   const route = site.access.routeId;

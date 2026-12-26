@@ -3,6 +3,12 @@ import {actions, button, node, row, title} from './elements.js';
 
 const quantity = item => item.name + (item.quantity > 1 ? ' × ' + item.quantity : '');
 
+function rewardLink(entry, label = quantity(entry)) {
+  const control = button(label, 'item', entry.itemId, 'link');
+  control.dataset.form = entry.name;
+  return control;
+}
+
 function picker(label, rows, active, key) {
   const field = node('label', label, key === 'gift' ? 'selection variant' : 'selection');
   const choices = node('select');
@@ -25,16 +31,23 @@ export function classes(page, kit, location) {
     return;
   }
   const {left, right, others, keepsake} = selection;
-  const open = entry => {
-    const control = button(quantity(entry), 'item', entry.itemId, 'link');
+  const open = (entry, label) => {
+    const control = rewardLink(entry, label);
     control.dataset.source = entry.sourceId;
-    control.dataset.form = entry.name;
     return control;
   };
   const columns = node('div', '', 'equipment');
   page.replaceChildren(...title('开局装备', '角色  /  出身', '出身与遗物只能在创建角色时选择。点物品名可查看其他取法。'));
-  if (kit.keepsakes.length) page.append(picker('遗物', kit.keepsakes, keepsake, 'gift'));
-  if (keepsake) page.append(actions(open(keepsake)));
+  if (kit.keepsakes.length) {
+    const gift = node('div', '', 'gift');
+    gift.append(picker('遗物', kit.keepsakes, keepsake, 'gift'));
+    if (keepsake) {
+      const link = open(keepsake, '查取法');
+      link.setAttribute('aria-label', '查取法 · ' + quantity(keepsake));
+      gift.append(link);
+    }
+    page.append(gift);
+  }
   page.append(columns);
   const sides = right ? [left, right] : [left];
   const slots = [...new Set(sides.flatMap(c => c.rows.map(r => r.slot)))];
@@ -130,12 +143,8 @@ function calculator(page, task, context) {
   update();
 }
 
-export function departure(grant, steps = []) {
-  // A verified gate already accounts for its key and the player's opening record.
-  // 已核验的机关会按周目记录计算钥匙，通行物品不能重复计入。
-  const gate = steps.some(step => step.gate?.keys && step.routeId === steps.at(-1).routeId);
-  const equipment = (grant.equipment ?? []).filter(need => !gate || need.itemId !== 'item_stonesword_key');
-  const notice = !gate && grant.notice || '';
+export function departure(grant) {
+  const {equipment = [], notice = ''} = grant;
   const notes = new Set([grant.condition]);
   let text = notice;
   for (const need of equipment) {
@@ -156,8 +165,8 @@ export function departure(grant, steps = []) {
     });
     if (extra.length) notes.add(extra.join(''));
   }
-  const keys = equipment.filter(need => !need.hint);
-  if (keys.length) notes.add(keys.map(need => need.name).join('、') + '只需持有，开门时不会消耗。');
+  const held = equipment.filter(need => !need.hint);
+  if (held.length) notes.add(held.map(need => need.name).join('、') + '只需持有，开门时不会消耗。');
   return {equipment, notes: [text, ...notes].filter(Boolean)};
 }
 
@@ -192,11 +201,12 @@ export function consequences(page, grant, progress) {
   const {warning, conversion, related} = grant.details;
   if (!warning) return;
   page.append(node('p', warning, 'callout warn consequence'));
-  const links = conversion ? [conversion.inputItemId] : related;
-  if (!links?.length) return;
+  const reverse = grant.reverseReward;
+  if (conversion ? !reverse : !related?.length) return;
   const more = node('details', '', 'branches');
   more.append(node('summary', conversion ? '查看反向转换' : '其他结局与相关奖励'));
-  for (const id of links) more.append(button(progress.name(id) + ' · 查取法', 'item', id, 'link'));
+  if (conversion) more.append(rewardLink(reverse, reverse.name + ' · 查取法'));
+  else for (const id of related) more.append(button(progress.name(id) + ' · 查取法', 'item', id, 'link'));
   page.append(more);
 }
 
@@ -204,7 +214,7 @@ export function prepare(page, grant, reward) {
   const details = grant.details;
   for (const text of questText(grant, reward).requirements) page.append(node('p', text));
   const needs = reward?.needs ?? details.needs;
-  const link = need => button('查看' + quantity(need) + '的取法', 'item', need.itemId, 'link');
+  const link = need => rewardLink(need, '查看' + quantity(need) + '的取法');
   const alternatives = [];
   for (const need of needs) {
     if (grant.method === '制作' && ['material', 'container'].includes(need.role)) continue;
@@ -227,7 +237,7 @@ export function receipt(page, item, grant, reward, id, progress) {
   if (extra.length) {
     const more = node('details');
     more.append(node('summary', mode === 'group' ? '同时领取 · ' + extra.length + ' 件' : '其他物品 · ' + extra.length + ' 件'));
-    for (const entry of extra) more.append(button(quantity(entry), 'item', entry.itemId, 'link'));
+    for (const entry of extra) more.append(rewardLink(entry));
     page.append(more);
   }
   if (!id) return;

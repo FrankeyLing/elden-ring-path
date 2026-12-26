@@ -8,9 +8,9 @@ Each approach lists the changes of map layer and fast travel instructions before
 
 每张卡都会先列出换层位置和传送动作，再显示累计步行距离和传送次数。两条路经过同一条路段时，只有行进方向相同的两次经过才会合并显示。比较两条路时，页面会读取索引中的路段信息，再复用当前走法的末段轨迹，所以不用下载另一条路的全部坐标。
 
-The approach index contains no gate crossings. For the pickup, `walkView` already associates each marked step with its receipt and calls `gateFor`. The shared list retains the step order, dims confirmed gates and shows how many Stonesword Keys remain necessary. Layer names appear only when both endpoints have known layers.
+The approach index contains no gate crossings. For the pickup, `walkView` already associates each marked step with its receipt and calls `gateFor`. The shared list retains the step order, dims confirmed gates and counts each unopened seal once. Stonesword Keys and Imbued Sword Keys have separate totals. Layer names appear only when both endpoints have known layers.
 
-赐福之间的路段索引中没有机关衔接。到了领取点所在的末段，`walkView` 会按衔接步骤查找对应凭据，并调用 `gateFor` 识别机关。两条路共同经过的地点会按顺序列出。玩家确认机关已打开后，页面会淡化该项，并更新所需的石剑钥匙数量。只有已知两端的图层时，页面才会标出换层方向。
+赐福之间的路段索引中没有机关衔接。到了领取点所在的末段，`walkView` 会按衔接步骤查找对应凭据，并调用 `gateFor` 识别机关。两条路共同经过的地点会按顺序列出。玩家确认机关已打开后，页面会淡化该项。清单只统计尚未解封的雕像，每座只计一次，并且会分开列出石剑钥匙和魔石剑钥匙的数量。只有已知两端的图层时，页面才会标出换层方向。
 
 When the pickup has more than four crossings, ordinary landings and steps move into an expandable list. Gates, portals and changes of map stay visible. The detailed guide retains every warning in walking order.
 
