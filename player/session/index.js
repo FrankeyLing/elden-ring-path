@@ -53,7 +53,10 @@ export async function historicalLocation(request) {
     Object.fromEntries(proofKeys.map(k => [k, p.get(k)])) : null;
   const selection = await request('historical', {key: p.get('guide') ?? p.get('demo'), node: p.get('to'),
     member: p.get('member'), proof});
-  return selection ? {page: 'guide', ...selection, origin: p.get('from')} : bad;
+  if (selection) return {page: 'guide', ...selection, origin: p.get('from')};
+  const name = p.get('to');
+  if (!proof && identifier(name)) return {missing: name, origin: p.get('from')};
+  return bad;
 }
 
 function parseRoute(fallback) {
@@ -118,7 +121,7 @@ function reading(value) {
 }
 
 export function createSession({
-  initial = {location: {page: 'explore'}}, historical, validateTarget = () => true, onRestore,
+  initial = {location: {page: 'explore'}}, historical, paired = false, validateTarget = () => true, onRestore,
 } = {}) {
   const previousScroll = history.scrollRestoration;
   let depth = 0, current, closed = false, rejected = null;
@@ -137,7 +140,7 @@ export function createSession({
     const entry = Object.freeze({location: target.location, view: reading(view)});
     const nextDepth = method === 'pushState' ? depth + 1 : depth;
     history[method]({format, search: target.search, depth: nextDepth, view: entry.view}, '',
-      window.location.pathname + target.search);
+      window.location.pathname + target.search + (paired ? '&paired=1' : ''));
     depth = nextDepth;
     current = entry;
     if (cancel) invalidate();
@@ -157,7 +160,13 @@ export function createSession({
     depth = 0;
     rejected = null;
     try {
-      target = historical && reason === 'initial' ? route(historical) : parseRoute(initial.location);
+      if (historical?.missing && reason === 'initial') {
+        const next = {page: 'explore', origin: historical.origin};
+        target = route(validateTarget(next) ? next : {page: 'explore'});
+        view = {query: historical.missing, panel: 'reading'};
+      } else {
+        target = historical && reason === 'initial' ? route(historical) : parseRoute(initial.location);
+      }
     } catch {
       rejected = {reason: 'invalid-link'};
     }
@@ -173,7 +182,7 @@ export function createSession({
         } catch {
           rejected = {reason: 'invalid-view'};
         }
-      } else if (target.search === route(initial.location).search) view = initial.view ?? {};
+      } else if (!view.query && target.search === route(initial.location).search) view = initial.view ?? {};
     }
     write('replaceState', target, view, true);
     if (reason !== 'initial') onRestore?.(current, reason);

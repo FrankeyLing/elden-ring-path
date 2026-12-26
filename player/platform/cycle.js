@@ -45,7 +45,7 @@ async function identity() {
   }
 }
 
-export async function cycle({items, names, graces, claims, sites, mausoleums}, dataVersion, verify, legacy) {
+export async function cycle({items, names, graces, claims, sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
   const labels = new Map(names);
   for (const {id, name, area} of graces) labels.set(id, area ? name + ' · ' + area : name);
   for (const [id, name] of journey.gateLabels?.() ?? []) labels.set(id, name);
@@ -58,8 +58,12 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
     }
     return keys[mark.kind]?.has(mark.id) === true && (mark.kind !== 'journey' || validAnchor(mark.value));
   };
-  const {ids, beforeWrite} = await locked(identity);
-  const shelf = await library({ids, activeKey, accepts, dataVersion, beforeWrite, verify, legacy});
+  // A paired demo never opens the device database or selects a real character.
+  // 双屏演示只读取空周目，既不打开设备数据库，也不选择已有角色。
+  const {ids, beforeWrite} = preview ? {ids: {characterId: 'preview', cycleId: 'first'}} : await locked(identity);
+  const shelf = preview
+    ? {store: {state: {status: 'ready', view: progress.createProgress({...ids, dataVersion})}}, events: new EventTarget()}
+    : await library({ids, activeKey, accepts, dataVersion, beforeWrite, verify, legacy});
   const value = (kind, id) => progress.readProgress(shelf.store.state.view, kind, id);
 
   function stamp() {
@@ -96,6 +100,7 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
     return 'lands-between:reading:' + JSON.stringify([characterId, cycleId]);
   }
   function rememberTrip({target, recordId}, {origin, mode, world}, frequency) {
+    if (preview) return;
     try { localStorage.setItem(tripKey(), JSON.stringify({target, recordId, origin, mode, world, frequency})); }
     catch {
       // The saved milestone stays available from the guide.
@@ -103,6 +108,7 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
     }
   }
   function lastTrip() {
+    if (preview) return;
     try {
       const row = JSON.parse(localStorage.getItem(tripKey()));
       if (!row?.target || !keys.journey.has(row.target.siteId) || !keys.todo.has(row.target.itemId) ||

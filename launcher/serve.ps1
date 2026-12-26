@@ -45,7 +45,7 @@ $handler = {
             'X-Content-Type-Options: nosniff'
             'Cross-Origin-Resource-Policy: same-origin'
             'Referrer-Policy: same-origin'
-            "Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; form-action 'self'"
+            "Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ancestors 'self'; object-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; form-action 'self'"
         )
         $raw = $encoding.GetBytes(($lines -join "`r`n") + "`r`n`r`n")
         $stream.Write($raw, 0, $raw.Length)

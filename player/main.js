@@ -17,6 +17,8 @@ const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
 const {request, report} = startClient();
 const home = {page: 'explore'};
+const incoming = new URLSearchParams(location.search);
+const demo = window.frameElement?.inert && incoming.get('paired') === '1' && incoming.get('guide');
 let session, sheet, progress, directory, current, lastWalk, graces;
 let graceById, cycles, nearby, continuation;
 let travelAvailable = false;
@@ -713,11 +715,11 @@ async function start() {
   progress = await cycle(index, metadata.version.snapshotId, incoming => {
     const arrivals = Object.values(incoming.records).filter(row => row.kind === 'journey');
     if (arrivals.length) return request('verify-arrivals', arrivals);
-  }, raw => request('prepare-legacy', raw));
+  }, raw => request('prepare-legacy', raw), !!demo);
   graceById = new Map(directory.graces.map(g => [g.id, g]));
   const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
   session = createSession({
-    historical: await historicalLocation(request),
+    historical: await historicalLocation(request), paired: !!demo,
     initial: {location: home, view: {panel: innerWidth < innerHeight ? 'summary' : 'reading'}},
     validateTarget: target => (!target.itemId || known.has(target.itemId)) &&
       [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
@@ -749,9 +751,19 @@ async function start() {
     toast('无法读取本周目。可以继续浏览，修改后请导出备份。');
   input.disabled = false;
   await render(session.current);
+  if (demo) {
+    if (!lastWalk?.steps.length || session.rejected) throw new Error('Missing preview route');
+    window.addEventListener('message', ({origin, source, data}) => {
+      if (origin === location.origin && source === parent && data?.kind === 'guide-review-step' &&
+          data.key === demo && Number.isInteger(data.pos) && lastWalk.steps[data.pos]) step(data.pos);
+    });
+    parent.postMessage({kind: 'guide-review-ready', key: demo, version: config.pin.manifest.sha256,
+      name: current.item.name, titles: lastWalk.steps.map(s => s.title), featured: directory.featured}, location.origin);
+  }
 }
 
 start().catch(error => {
+  if (demo) parent.postMessage({kind: 'guide-review-error', key: demo}, location.origin);
   console.error(error);
   page.replaceChildren(...ui.title('地图暂时无法打开', '交界地行路图',
     recovery(error, true)), ui.actions(ui.button('重新打开', 'restart'), ui.button('导出诊断记录', 'diagnostics')));

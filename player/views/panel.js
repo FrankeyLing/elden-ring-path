@@ -250,14 +250,17 @@ export function guide(page, detail, walk, active, progress, view) {
   if (detail.shared) sharedNotice(page, detail.shared);
   else {
     if (view.replanned) page.append(actions(button('已重新规划 · 返回原路线', 'back')));
-    if (active == null) todo(page, item, progress);
-    collection(page, detail, progress);
+    if (active == null) {
+      todo(page, item, progress);
+      collection(page, detail, progress);
+    }
   }
   if (active != null && steps[active]) {
     navigateStep(page, steps, active, run);
     if (active === 0) showDeparture(page, departure(grant, steps));
     consequences(page, grant, progress);
     if (!preview) confirmAt(page, steps, active, run, view);
+    if (!detail.shared) collection(page, detail, progress);
     if (!detail.shared && active === run.last)
       page.append(button('更改出发赐福', 'graces', null, 'link'));
   } else {
