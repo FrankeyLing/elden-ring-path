@@ -1,17 +1,31 @@
+const categories = {
+  accessory: {kind: 'accessory', label: '护符'},
+  spirit_ash: {kind: 'item', label: '骨灰'},
+  sorcery: {kind: 'spell', label: '魔法'},
+  incantation: {kind: 'spell', label: '祷告'},
+} as const;
+
 export type Named = Readonly<{
   id: string;
   name: string;
   en: string;
   aliases: readonly string[];
   kind: string;
+  category?: keyof typeof categories;
 }>;
 
-type Label = { value: string; key: string; field: 'name' | 'en' | 'alias' };
+export function validCategory(row: Named) {
+  const key = row.category;
+  return key === undefined || (typeof key === 'string' && Object.hasOwn(categories, key)
+    && categories[key].kind === row.kind);
+}
+
+type Label = { value: string; key: string; field: 'name' | 'en' | 'alias' | 'category' };
 export type Hit = Readonly<{
   id: string;
   label: string;
   field: Label['field'];
-  rank: 'exact' | 'prefix' | 'contains';
+  rank: 'exact' | 'prefix' | 'contains' | 'category';
 }>;
 
 // Preserve the length of a grade. Smithing Stone [1] must not match Smithing Stone [10].
@@ -40,10 +54,11 @@ function labels(record: Named): Label[] {
   // 旧地图沿用“地图残片”一名。保留地区后缀，便于精确查找。
   if (record.kind === 'item' && record.name.startsWith('地图碎片：'))
     put(record.name.replace('地图碎片', '地图残片'), 'alias');
+  if (record.category) put(categories[record.category].label, 'category');
   return result;
 }
 
-const rank = { exact: 0, prefix: 1, contains: 2 };
+const rank = { exact: 0, prefix: 1, contains: 2, category: 3 };
 
 export function indexNames(rows: Iterable<Named>) {
   const entries = Array.from(rows, record => ({ id: record.id, labels: labels(record) }));
@@ -54,6 +69,12 @@ export function indexNames(rows: Iterable<Named>) {
     for (const row of entries) {
       let best: Hit | undefined;
       for (const label of row.labels) {
+        // Whole category words broaden a query only after actual names and aliases.
+        // 只有完整类别词才会补充结果，物品名和别名始终排在前面。
+        if (label.field === 'category') {
+          if (!best && label.key === key) best = {id: row.id, label: label.value, field: 'category', rank: 'category'};
+          continue;
+        }
         const pos = label.key.indexOf(key);
         if (pos < 0) continue;
         const match = label.key === key ? 'exact' : pos === 0 ? 'prefix' : 'contains';

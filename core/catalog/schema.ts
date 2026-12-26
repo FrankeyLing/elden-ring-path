@@ -1,5 +1,5 @@
 import {isDigest} from '../release/index.js';
-import type {Named} from './names.js';
+import {validCategory, type Named} from './names.js';
 
 export type Layer = 'M00' | 'M01' | 'M10';
 export type Spot = Readonly<{layer: Layer; point: readonly [number, number]}>;
@@ -108,7 +108,7 @@ function named(rows: readonly Named[], keys: Set<string>) {
   valid(Array.isArray(rows), 'names');
   for (const row of rows) {
     valid(row && id(row.id) && !keys.has(row.id) && text(row.kind) && text(row.name)
-      && typeof row.en === 'string' && array(row.aliases, text), 'names.' + row?.id);
+      && typeof row.en === 'string' && array(row.aliases, text) && validCategory(row), 'names.' + row?.id);
     keys.add(row.id);
   }
 }

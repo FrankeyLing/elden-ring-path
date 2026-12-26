@@ -19,6 +19,21 @@ const data = {
 };
 const open = (doc = data) => createCatalog(doc, snapshot, 'internal');
 
+test('full categories follow literal matches without claiming them as aliases', () => {
+  const doc = structuredClone(data);
+  Object.assign(doc.items[0], {kind: 'spell', name: '火焰', category: 'incantation'});
+  Object.assign(doc.items[1], {name: '祷告书'});
+  const catalog = open(doc);
+  assert.deepEqual(catalog.search('祷告').rows.map(({id, field}) => [id, field]),
+    [['somber', 'name'], ['normal', 'category']]);
+  assert.equal(catalog.search('祷').total, 1);
+  assert.equal(catalog.search('祷告', {kind: 'spell'}).total, 1);
+  for (const category of ['accessory', 'unknown', 'constructor', null]) {
+    doc.items[0].category = category;
+    assert.throws(() => open(doc), /names/);
+  }
+});
+
 test('a historic map name retains its region and never rewrites unrelated items', () => {
   const doc = structuredClone(data);
   doc.items[0].name = '地图碎片：谷底';
