@@ -11,9 +11,23 @@ import {indexFeatured, listPlaces, localAccess} from './places.js';
 
 let edition, guide, catalog, network, book, directory, connections;
 const requests = new Map();
+const readings = new WeakMap();
 
 async function open({root, pin}, signal) {
-  edition = await openEdition(webSource(new URL(root)), pin, signal);
+  const read = webSource(new URL(root));
+  // Match each completed read to its request, including concurrent map and search work.
+  // 按请求区分每次完整读取，底图和搜索可以并发。
+  edition = await openEdition(async (path, limit, owner) => {
+    const meter = readings.get(owner);
+    const start = performance.now();
+    try {
+      const bytes = await read(path, limit, owner);
+      if (meter) meter.bytes += bytes.byteLength;
+      return bytes;
+    } finally {
+      if (meter) meter.readMs += Math.round(performance.now() - start);
+    }
+  }, pin, signal);
   guide = await edition.registry('player-guide', signal);
   return {assets: guide.assets, version: edition.version};
 }
@@ -236,12 +250,14 @@ self.onmessage = async ({data: {action, id, data}}) => {
     return;
   }
   const controller = new AbortController();
+  const meter = {bytes: 0, readMs: 0};
+  readings.set(controller.signal, meter);
   requests.set(id, controller);
   try {
     const result = await query(action, data, controller.signal);
-    if (!controller.signal.aborted) self.postMessage({id, result}, result instanceof Uint8Array ? [result.buffer] : []);
+    if (!controller.signal.aborted) self.postMessage({id, result, meter}, result instanceof Uint8Array ? [result.buffer] : []);
   } catch (error) {
-    self.postMessage({id, error: {code: error.code, message: error.message}});
+    self.postMessage({id, meter, error: {code: error.code, message: error.message}});
   } finally {
     requests.delete(id);
   }

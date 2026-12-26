@@ -77,6 +77,11 @@ export function records({page, progress, request, render, report, session}) {
     if (markers.length) page.append(node('p', '本周目已确认 ' + markers.length + ' 处机关通行。'));
     checklist(page, progress);
     page.append(button('接续本机旧记录', 'legacy', null, 'link'));
+    const diagnostics = node('details');
+    diagnostics.append(node('summary', '遇到问题？'),
+      node('p', '可以保存本页最近 100 次请求的耗时和结果。文件不含搜索词、角色或收集记录。', 'secondary'),
+      button('导出诊断记录', 'diagnostics'));
+    page.append(diagnostics);
     const list = node('div');
     page.append(node('h2', '切换周目'), list,
       node('div', '可以先输入名称，再选择重命名、新周目或新角色。', 'secondary'),

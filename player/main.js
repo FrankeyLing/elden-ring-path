@@ -1,7 +1,7 @@
 import {createSession, historicalLocation} from './session/index.js';
 import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
-import {cycle} from './platform/cycle.js';
+import {cycle, downloadFile} from './platform/cycle.js';
 import {walkView, pathView} from './views/geometry.js';
 import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
@@ -15,7 +15,7 @@ import * as ui from './views/panel.js';
 
 const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
-const request = startClient();
+const {request, report} = startClient();
 const home = {page: 'explore'};
 let session, sheet, progress, directory, current, lastWalk, graces;
 let graceById, cycles, nearby, continuation;
@@ -353,7 +353,7 @@ async function render(entry) {
     sheet.layout('reading');
     page.replaceChildren(...ui.title(current?.item?.name || '地图', '读取中断', '已保留当前位置。'),
       ui.node('p', error.code === 'damaged' ? '文件校验失败，请重新下载这段路线。' : '无法打开资料，请检查连接后重试。'),
-      ui.actions(ui.button('原地重试', 'retry', null, 'primary')));
+      ui.actions(ui.button('原地重试', 'retry', null, 'primary'), ui.button('导出诊断记录', 'diagnostics')));
     announce();
   }
 }
@@ -380,6 +380,7 @@ function reportSave(status) {
 }
 
 async function act(action, id, element) {
+  if (action === 'diagnostics') return downloadFile(report(), '交界地行路图-诊断记录.json');
   if (action === 'restart') return location.reload();
   if (!session) return;
   const {location: target, view} = session.current;
@@ -693,5 +694,5 @@ async function start() {
 start().catch(error => {
   console.error(error);
   page.replaceChildren(...ui.title('地图暂时无法打开', '交界地行路图',
-    '请检查地图资源和浏览器存储是否可用。'), ui.actions(ui.button('重新打开', 'restart')));
+    '请检查地图资源和浏览器存储是否可用。'), ui.actions(ui.button('重新打开', 'restart'), ui.button('导出诊断记录', 'diagnostics')));
 });

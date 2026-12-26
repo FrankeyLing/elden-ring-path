@@ -6,6 +6,14 @@ import {library} from './library.js';
 const activeKey = 'lands-between:cycle';
 const locked = action => navigator.locks ? navigator.locks.request(activeKey, action) : action();
 
+export function downloadFile(text, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
 function readIdentity() {
   const raw = localStorage.getItem(activeKey);
   if (raw === null) return null;
@@ -107,13 +115,7 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
     } catch { return; }
   }
 
-  function download(text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  }
+  const download = (text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') => downloadFile(text, name);
   return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
     name: itemId => labels.get(itemId), rememberTrip, lastTrip, temporary: !!beforeWrite};
 }
