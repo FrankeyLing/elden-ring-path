@@ -3,6 +3,7 @@ import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
 import {walkView, pathView} from './views/geometry.js';
+import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
 import {classes} from './views/methods.js';
@@ -76,7 +77,7 @@ async function setPlane(id, task) {
 
 function gracePins() {
   return directory.graces.filter(g => g.position?.layer === plane)
-    .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point}));
+    .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point, count: directory.counts[g.id] || 1}));
 }
 
 function drawWalk(selection, walk, active, restore) {
@@ -221,8 +222,10 @@ async function showEntry({location, view}, task) {
     ui.terrain(page, detail);
   } else if (!itemId && location.page === 'explore') {
     map.setPins(gracePins());
-    if (!view.query) ui.explore(page, directory.featured, graceById.get(location.origin));
-    else {
+    if (!view.query) {
+      ui.explore(page, directory.featured, graceById.get(location.origin));
+      resume(page, progress.lastTrip(), progress.name);
+    } else {
       const results = await request('search', {text: view.query, offset: view.step ?? 0});
       if (task !== revision) return;
       ui.results(page, results);
@@ -236,8 +239,10 @@ async function showEntry({location, view}, task) {
     map.highlight(g.id);
     page.replaceChildren(...ui.title(g.name, g.area + '  /  赐福', g.en),
       ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'),
-      ui.actions(ui.button('设为起点', 'origin', g.id, 'primary'), ui.button('步行到其他赐福', 'depart', g.id)),
+      ...(position ? [ui.actions(ui.button('设为起点', 'origin', g.id, 'primary'), ui.button('步行到其他赐福', 'depart', g.id))] : []),
       ui.button(progress.value('grace', g.id) ? '取消点亮' : '登记为已点亮', 'toggle-grace', g.id, 'link'));
+    $('caption').textContent = '地区赐福';
+    aroundGrace(page, detail.groups, progress, session);
   } else if (detail.state === 'resolved' && ['nearby', 'chain'].includes(location.page)) {
     await findConnections(task);
   } else if (detail.state !== 'resolved' && detail.state !== 'march') {
@@ -269,7 +274,12 @@ async function showEntry({location, view}, task) {
       session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
       toast('原走法当前不可用，已打开同一地点的当地攻略。');
     }
-    const reading = detail.shared ? view.sharedStep : session.current.location.section;
+    let reading = detail.shared ? view.sharedStep : session.current.location.section;
+    if (view.resume && !detail.shared && !detail.edge) {
+      const run = guidance(lastWalk.steps, progress.value('journey', detail.site.siteId), view.frequency);
+      reading = run.next;
+      session.replace({...session.current.location, section: reading}, {frequency: view.frequency, panel: 'reading'});
+    }
     showGuide(reading);
     const after = map.camera();
     const moved = after.manual && (after.zoom !== before.zoom ||
@@ -336,6 +346,14 @@ async function act(action, id, element) {
   const {location: target, view} = session.current;
   const section = target.page === 'shared' ? view.sharedStep : target.section;
   switch (action) {
+    case 'source':
+      return visit({page: 'guide', itemId: element.dataset.item, siteId: id, origin: target.origin});
+    case 'resume-trip': {
+      const trip = progress.lastTrip();
+      if (!trip) return render(session.current);
+      const {frequency, ...goal} = trip;
+      return visit({page: 'guide', ...goal}, {resume: true, frequency});
+    }
     case 'todo': {
       if (current?.item?.id !== id && !(target.page === 'cycle' && progress.value('todo', id))) return;
       reportSave((await progress.change('todo', id)).status);
@@ -383,7 +401,9 @@ async function act(action, id, element) {
       const active = lastWalk?.steps[section];
       if (!view.frequency || !active?.anchor || active.anchor !== id) return;
       const task = revision;
-      const {status} = await progress.change('journey', current.site.siteId, id);
+      const selected = current;
+      const {status} = await progress.change('journey', selected.site.siteId, id);
+      if (status === 'saved') progress.rememberTrip(selected, target, view.frequency);
       reportSave(status);
       const here = current?.shared ? session.current.view.sharedStep : session.current.location.section;
       if (task === revision && section === here && status === 'saved' && section < lastWalk.steps.length - 1)
@@ -591,7 +611,7 @@ async function start() {
       [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
     onRestore: render,
   });
-  cycles = records({page, progress, render, report: reportSave, session});
+  cycles = records({page, progress, request, render, report: reportSave, session});
   sheet = bindPanel(map, session);
   graces = graceDirectory({page, progress, graces: directory.graces, map, request, session, report: reportSave,
     async locate(grace) {

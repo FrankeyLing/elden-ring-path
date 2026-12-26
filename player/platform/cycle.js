@@ -79,6 +79,34 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
       .filter(row => row.kind === 'mausoleum' && value(row.kind, row.id)).map(row => row.id);
   }
 
+  // A local shortcut selects an existing journey. It never changes a milestone or a receipt.
+  // 本机快捷入口只选择已有行程，不能改变玩家的到达或领取记录。
+  function tripKey() {
+    const {characterId, cycleId} = shelf.store.state.view;
+    return 'lands-between:reading:' + JSON.stringify([characterId, cycleId]);
+  }
+  function rememberTrip({target, recordId}, {origin, mode, world}, frequency) {
+    try { localStorage.setItem(tripKey(), JSON.stringify({target, recordId, origin, mode, world, frequency})); }
+    catch {
+      // The saved milestone stays available from the guide.
+      // 已保存的地标仍可从攻略中打开。
+    }
+  }
+  function lastTrip() {
+    try {
+      const row = JSON.parse(localStorage.getItem(tripKey()));
+      if (!row?.target || !keys.journey.has(row.target.siteId) || !keys.todo.has(row.target.itemId) ||
+          !value('journey', row.target.siteId) || row.recordId &&
+          (value('claim', row.recordId) || value('mausoleum', row.recordId))) return;
+      const {siteId, itemId, sourceId, claimId} = row.target;
+      const origin = keys.grace.has(row.origin) ? row.origin : undefined;
+      const mode = ['walk', 'travel'].includes(row.mode) && origin ? row.mode : 'local';
+      const world = ['crater', 'intact'].includes(row.world) ? row.world : undefined;
+      const frequency = row.frequency === 'each' ? 'each' : 'landmarks';
+      return {siteId, itemId, sourceId, claimId, origin, mode, world, frequency};
+    } catch { return; }
+  }
+
   function download(text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([text], {type: 'application/json'}));
@@ -87,5 +115,5 @@ export async function cycle({items, names, graces, claims, sites, mausoleums}, d
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
   return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
-    name: itemId => labels.get(itemId), temporary: !!beforeWrite};
+    name: itemId => labels.get(itemId), rememberTrip, lastTrip, temporary: !!beforeWrite};
 }

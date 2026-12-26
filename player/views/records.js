@@ -1,4 +1,5 @@
 import {actions, button, node, title} from './panel.js';
+import {rewards} from './directory.js';
 import {checklist} from './continuation.js';
 import {previewUndo} from '../../core/dist/progress/index.js';
 
@@ -8,7 +9,7 @@ function summary({groups, conflicts}) {
     ' · 行程和待办 ' + journeys + (conflicts ? '，其中 ' + conflicts + ' 项有冲突。' : '。'));
 }
 
-export function records({page, progress, render, report, session}) {
+export function records({page, progress, request, render, report, session}) {
   const {shelf} = progress;
   let profiles = [], review, serial = 0;
 
@@ -70,6 +71,10 @@ export function records({page, progress, render, report, session}) {
         page.append(node('p', '撤销时会保留之后又改过的 ' + undo.protectedEdits.length + ' 项。'));
     }
     if (shelf.importing) return;
+    const summary = node('section');
+    page.append(button('查看已点亮的赐福 · ' + progress.marked('grace').length, 'graces', null, 'link'), summary);
+    const markers = progress.marked('mechanism');
+    if (markers.length) page.append(node('p', '本周目已确认 ' + markers.length + ' 处机关通行。'));
     checklist(page, progress);
     page.append(button('接续本机旧记录', 'legacy', null, 'link'));
     const list = node('div');
@@ -78,6 +83,13 @@ export function records({page, progress, render, report, session}) {
       actions(edit, button('重命名', 'rename')), actions(button('新周目', 'new-cycle'), button('新角色', 'new-character')));
     try {
       const rows = await shelf.profiles();
+      const claims = progress.marked('claim').map(id => ({kind: 'claim', id, value: true}));
+      const copies = progress.usedPlaces().map(id => ({kind: 'mausoleum', id, value: progress.value('mausoleum', id)}));
+      if (claims.length || copies.length) {
+        const groups = await request('ledger', [...claims, ...copies]);
+        if (token !== serial || !summary.isConnected) return;
+        rewards(summary, groups);
+      }
       if (token !== serial || !list.isConnected) return;
       profiles = rows;
       for (const [i, row] of rows.entries()) {

@@ -94,7 +94,7 @@ function reading(value) {
     term: text, area: text, walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
-    fromGrace: flag => typeof flag === 'boolean', replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
+    method: identifier, resume: flag => typeof flag === 'boolean', fromGrace: flag => typeof flag === 'boolean', replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
     if (item == null) continue;

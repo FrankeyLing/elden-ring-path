@@ -3,13 +3,13 @@ import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, journeyCatalog, loadPath, planPickup} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
+import {directoryFor} from './directory.js';
 import {createConnections} from './connections.js';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {prepareLegacy} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess} from './places.js';
 
-let edition, guide, catalog, network, book, connections;
-const pickups = new Map();
+let edition, guide, catalog, network, book, directory, connections;
 const requests = new Map();
 
 async function open({root, pin}, signal) {
@@ -22,15 +22,10 @@ async function loadIndex(signal) {
   const data = await edition.registry('catalog', signal);
   catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
   book = indexFeatured(await edition.registry('featured', signal), catalog);
-  const sites = [];
-  for (const row of data.sources) {
-    for (const site of row.sites) {
-      sites.push(site.siteId);
-      pickups.set(site.siteId, site.access);
-    }
-  }
-  connections = createConnections(edition, catalog, pickups);
-  return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]), claims: catalog.claimIds(), sites, mausoleums: catalog.mausoleums(),
+  directory = directoryFor(catalog, data.sources);
+  connections = createConnections(edition, catalog, directory.sites);
+  return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]),
+    claims: catalog.claimIds(), sites: [...directory.sites.keys()], mausoleums: catalog.mausoleums(), counts: directory.counts(),
     featured: book.featured, entries: book.entries};
 }
 
@@ -48,7 +43,7 @@ function collection(itemId, siteId) {
 async function detail({itemId, offset, selection, ...requested}, signal) {
   const item = catalog.named(itemId);
   if (!item) return {state: 'missing'};
-  if (item.kind === 'grace') return {state: 'grace', item};
+  if (item.kind === 'grace') return {state: 'grace', item, groups: directory.groupsFor(item.id)};
   const specific = requested.siteId || requested.sourceId || requested.claimId;
   const tasks = catalog.sources(itemId).filter(row => !row.sites.length)
     .map(row => ({...row, recordId: recordId(row, itemId)}));
@@ -172,7 +167,7 @@ async function verifyArrivals(records, signal) {
   const graph = await networkForEdition(signal);
   const requested = new Map();
   for (const {id, history} of records) {
-    const pickup = pickups.get(id);
+    const pickup = directory.sites.get(id);
     for (const {value} of history) {
       if (!value) continue;
       const [routeId, part, point, ...position] = JSON.parse(anchorValue(value));
@@ -211,6 +206,7 @@ async function query(action, data, signal) {
       return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
+    case 'ledger': return directory.ledger(data);
     case 'connections': return connections(data, signal);
     case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);
