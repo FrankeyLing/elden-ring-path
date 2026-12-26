@@ -48,10 +48,16 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     manifest: manifest.sha256, snapshotId: data.snapshotId, rulesVersion: label(data.rulesVersion, 'rulesVersion'),
     programVersion: label(data.programVersion, 'programVersion'), toolVersion: label(data.toolVersion, 'toolVersion'),
   });
-  const resources = new Map<string, FileRef>();
+  const resources = new Map<string, FileRef & {unpacked?: number}>();
   for (const [name, value] of Object.entries(object(data.resources, 'resources'))) {
     check(/^[\w.-]+(?:\/[\w.-]+)*$/.test(name) && !name.split('/').some(k => k === '.' || k === '..'), name);
-    resources.set(name, file(value, name));
+    const ref = file(value, name);
+    const {unpacked, codec} = object(value, name);
+    if (codec === undefined && unpacked === undefined) resources.set(name, ref);
+    else {
+      check(codec === 'gzip' && positive(unpacked), 'Invalid resource compression');
+      resources.set(name, {...ref, unpacked});
+    }
   }
   check(resources.size > 0, 'Empty resource directory');
 
@@ -67,7 +73,11 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
   async function resource(name: string, signal?: AbortSignal): Promise<Bytes> {
     const ref = resources.get(name);
     if (!ref) throw new ResourceError('missing', name);
-    return read(ref, signal);
+    const bytes = await read(ref, signal);
+    if (!ref.unpacked) return bytes;
+    const content = await unpack(bytes, ref.unpacked);
+    signal?.throwIfAborted();
+    return content;
   }
 
   async function registry(name: string, signal?: AbortSignal) {

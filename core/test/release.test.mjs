@@ -9,7 +9,7 @@ const id = 'walk-fog';
 const origin = 'grace-ruins';
 const sample = { version: snapshotId, id, origin, parts: [{ gate: 'seal' }] };
 
-async function fixture({ changeIndex, changeManifest, changePack, changeRoute } = {}) {
+async function fixture({ changeIndex, changeManifest, changePack, changeRoute, compressed } = {}) {
   const files = new Map();
   const calls = [];
   const make = async bytes => ({ size: bytes.length, sha256: await digest(bytes) });
@@ -25,9 +25,12 @@ async function fixture({ changeIndex, changeManifest, changePack, changeRoute } 
   const entry = { ...await make(route), origin, pack, offset: 2, unpacked: packet.length, ...changeIndex };
   const index = await store(json({ [id]: entry }));
   const flags = { snapshotId, rulesVersion: 'first', programVersion: '1.0', toolVersion: 'first' };
+  const guide = compressed
+    ? {...await store(gzipSync(json(flags))), codec: 'gzip', unpacked: json(flags).length, ...compressed}
+    : await store(json(flags));
   const manifest = json({
     ...flags, formatVersion: 1, minReaderVersion: 1, audience: 'internal',
-    resources: { ['routes/' + prefix]: index, guide: await store(json(flags)) },
+    resources: { ['routes/' + prefix]: index, guide },
     ...changeManifest,
   });
   files.set('manifest.json', manifest);
@@ -39,6 +42,15 @@ async function fixture({ changeIndex, changeManifest, changePack, changeRoute } 
   };
   return { source, files, calls, reference, packPath: 'objects/' + pack.sha256 + '.bin' };
 }
+
+test('registries share the bounded decompressor and reject ambiguous metadata', async () => {
+  for (const compressed of [{}, {unpacked: 1}, {unpacked: 0}, {unpacked: 67_108_865}, {codec: 'raw'}]) {
+    const {source, reference} = await fixture({compressed});
+    const read = async () => (await openEdition(source, reference)).registry('guide');
+    if (!Object.keys(compressed).length) assert.equal((await read()).snapshotId, snapshotId);
+    else await assert.rejects(read, {code: 'damaged'});
+  }
+});
 
 test('a fresh query fetches the manifest, its index shard and one intact pack', async () => {
   const { source, reference, calls } = await fixture();

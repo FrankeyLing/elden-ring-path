@@ -78,7 +78,7 @@ export async function unpack(bytes: Bytes, size: number): Promise<Bytes> {
     return result;
   } catch (error) {
     if (error instanceof ResourceError) throw error;
-    throw new ResourceError('damaged', 'Cannot decompress route package');
+    throw new ResourceError('damaged', 'Cannot decompress resource');
   }
 }
 
