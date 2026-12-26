@@ -18,7 +18,15 @@ test('each permanent seal charges the right key once and leaves its own door ind
   assert.equal(portal.keys, 1);
   assert.equal(portal.key.itemId, 'item_imbued_sword_key');
   assert.throws(() => gate('rauh_seal', 2047440610, 1));
+  const tomb = gate('wyndhamStatue', 30070570, 1);
+  assert.equal(tomb.id, 'flag:30070570');
+  assert.equal(tomb.keys, 1);
+  assert.equal(tomb.key.itemId, 'item_stonesword_key');
+  assert.equal(gate('wyndhamSeal', 30070570), undefined);
   assert.equal(gate('wyndhamStatue', undefined, 1), undefined);
+  assert.equal(gate('wyndhamSeal'), undefined);
+  assert.throws(() => gate('wyndhamStatue', 1038520570, 1));
+  assert.throws(() => gate('wyndhamStatue', 30070570, 2));
 });
 
 const version = {manifest: 'a'.repeat(64), snapshotId: 'b'.repeat(64), programVersion: '1', toolVersion: '2', rulesVersion: 'first'};

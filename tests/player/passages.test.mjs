@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {gateFor} from '../../core/dist/journey/index.js';
 import {routeGrant} from '../../player/platform/passages.js';
+import {previewReasons} from '../../player/platform/sharing.js';
+
+test('opening Wyndham Ruins does not clear the Catacombs seal on a shared route', () => {
+  const gaps = [
+    {mechanism: {kind: 'wyndhamStatue', flag: 30070570, stoneswordKeys: 1}},
+    {mechanism: {kind: 'wyndhamSeal', flag: 30070570}},
+  ];
+  const opened = new Set(['flag:1038520570']);
+  const reasons = () => previewReasons({state: 'ready'}, [{trace: {receipt: {gaps}}}], opened);
+  assert.deepEqual(reasons(), ['请核对威达姆地下墓地雕像封印是否已打开。']);
+  opened.add('flag:30070570');
+  assert.deepEqual(reasons(), []);
+});
 
 test('a gate cost must not hide a key pickup or a second kind of key', () => {
   const {key} = gateFor({mechanism: {kind: 'stonesword_seal', flag: 18000570, stoneswordKeys: 2}});
