@@ -21,6 +21,19 @@ function open(sources, extra = {}) {
   return createCatalog(data, snapshot, 'internal');
 }
 
+test('a quest links to a distinct reward only when the consequence is disclosed', () => {
+  const quest = source('任务', 'choice', ['helm']);
+  const other = source('任务', 'other', ['coat']);
+  quest.details.related = ['coat'];
+  assert.throws(() => open([quest, other]), /related/);
+  quest.details.warning = '交付后将无法再选另一件。';
+  assert.doesNotThrow(() => open([quest, other]));
+  for (const related of [[], ['coat', 'coat'], ['helm'], ['unknown']]) {
+    quest.details.related = related;
+    assert.throws(() => open([quest, other]), /related/);
+  }
+});
+
 test('independent drops, shared treasure and a reversible group use the same record key everywhere', () => {
   const items = ['helm', 'coat'];
   const enemy = source('敌人掉落', 'soldier', items, 'item');

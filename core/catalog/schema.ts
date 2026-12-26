@@ -60,6 +60,7 @@ export type Details = Readonly<{
   repeat: string;
   alternatives: readonly string[];
   warning?: string;
+  related?: readonly string[];
   initialSlots?: readonly InitialSlot[];
   conversion?: Readonly<{inputItemId: string; outputItemId: string; rank: number}>;
 }>;
@@ -148,6 +149,9 @@ function checkDetails(source: Source, items: Set<string>, registry: Map<string, 
   if (details.warning !== undefined) valid(text(details.warning), key + '.warning');
   if (source.method === '制作') valid(details.rewards.length === 1 &&
     details.needs.some(n => n.role === 'material'), key + '.recipe');
+  const related = details.related;
+  if (related !== undefined) valid(text(details.warning) && array(related, k => items.has(k) && !source.items.includes(k))
+    && related.length > 0 && new Set(related).size === related.length, key + '.related');
   const swap = details.conversion;
   if (swap !== undefined) valid(swap && text(details.warning) && Number.isSafeInteger(swap.rank) && swap.rank >= 0 &&
     swap.inputItemId !== swap.outputItemId && details.needs.some(n => n.itemId === swap.inputItemId) &&
