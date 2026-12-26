@@ -115,11 +115,16 @@ export function prepare(page, grant, reward) {
   const details = grant.details;
   for (const text of new Set([...grant.requirements, ...details.flags])) page.append(node('p', text));
   const needs = reward?.needs ?? details.needs;
+  const link = need => button('查看' + quantity(need) + '的取法', 'item', need.itemId, 'link');
+  const alternatives = [];
   for (const need of needs) {
     if (grant.method === '制作' && ['material', 'container'].includes(need.role)) continue;
-    page.append(button('查看' + quantity(need) + '的取法', 'item', need.itemId, 'link'));
+    if (need.role === 'oneOf') alternatives.push(link(need));
+    else page.append(link(need));
   }
-  if (reward?.price) page.append(node('p', [reward.price, reward.stock && '库存 ' + reward.stock].filter(Boolean).join(' · ')));
+  if (alternatives.length) page.append(node('p', '以下物品任选一种', 'secondary'), ...alternatives);
+  const terms = [reward?.price, reward?.stock && '库存 ' + reward.stock].filter(Boolean);
+  if (terms.length) page.append(node('p', terms.join(' · ')));
 }
 
 export function receipt(page, item, grant, reward, id, progress) {
