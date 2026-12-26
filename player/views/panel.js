@@ -1,5 +1,6 @@
 import {actions, button, node, row, title} from './elements.js';
 export * from './elements.js';
+import {nextButton, todo} from './continuation.js';
 import {sharePanel, sharedNotice} from './share.js';
 import {prepare, receipt, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
@@ -41,6 +42,7 @@ export function locations(page, result, context) {
   page.replaceChildren(...title(item.name, kinds[item.kind], item.en));
   if (result.state === 'withdrawn') page.append(node('p', '原地点已撤回，请重新选择。', 'callout warn'));
   else if (result.state === 'missing' && choices.length) page.append(node('p', '旧地点无法还原，请重新选择。', 'callout warn'));
+  todo(page, item, progress);
   collection(page, result, progress);
   for (const task of tasks) {
     if (task.method === '制作') taskPanel(page, item, task, context);
@@ -264,6 +266,7 @@ export function guide(page, detail, walk, active, progress, view) {
   if (detail.shared) sharedNotice(page, detail.shared);
   else {
     if (view.replanned) page.append(actions(button('已重新规划 · 返回原路线', 'back')));
+    if (active == null) todo(page, item, progress);
     collection(page, detail, progress);
   }
   if (active != null && steps[active]) {
@@ -296,6 +299,7 @@ export function guide(page, detail, walk, active, progress, view) {
   if (!preview && (active == null || active + 1 === steps.length)) {
     page.append(node('h2', '领取方式'));
     receipt(page, item, grant, detail.reward, detail.recordId, progress);
+    if (!detail.shared) nextButton(page, detail);
   }
   if (active == null) {
     stepList(page, steps);

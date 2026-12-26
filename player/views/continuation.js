@@ -1,0 +1,128 @@
+import {actions, button, node, row, title} from './elements.js';
+import {mapProjection} from './geometry.js';
+import {prepare, receipt} from './methods.js';
+
+export function todo(page, item, progress) {
+  const saved = progress.value('todo', item.id) === true;
+  const mark = button(saved ? '移出待办' : '加入待办', 'todo', item.id, 'link');
+  mark.setAttribute('aria-pressed', String(saved));
+  page.append(mark);
+}
+
+export function checklist(page, progress) {
+  const ids = progress.marked('todo');
+  page.append(node('h2', '我的待办 · ' + ids.length));
+  if (!ids.length) page.append(node('p', '查到目标后点“加入待办”，接着找下一件时会优先查这些目标。', 'secondary'));
+  for (const id of ids) {
+    const line = node('div', '', 'todo');
+    line.append(row(progress.name(id), '查取法 ›', '', 'item', id), button('移出', 'todo', id, 'link'));
+    page.append(line);
+  }
+}
+
+export function nextButton(page, detail) {
+  if (detail.site.access.routeId && detail.state === 'resolved')
+    page.append(actions(button('接着找', 'nearby', detail.site.siteId)));
+}
+
+function description(entry, fromGrace) {
+  const {junction, backtrack, saved, origin} = entry;
+  if (fromGrace) return '从「' + origin.name + '」出发。';
+  const turn = junction.marker ? '在第 ' + junction.marker + ' 个标记转向' : '从岔口转向';
+  const back = backtrack >= 0.5 ? '沿原路折返约 ' + Math.round(backtrack) + ' 米，' : '';
+  const saving = saved >= 0.5 ? '比先回赐福再出发少走约 ' + Math.round(saved) + ' 米。' : '';
+  return back + turn + entry.place + '。' + saving;
+}
+
+export const keyOf = entry => entry.siteId + '/' + entry.target.itemId;
+
+export function plot(map, entry, plane, keepCamera) {
+  const {origin, parts, projectionAnchor, site, junction} = entry;
+  const pins = [], lines = [];
+  const base = origin.position;
+  const project = base?.layer === plane && projectionAnchor && mapProjection(base, projectionAnchor);
+  if (project) {
+    for (const part of parts) {
+      if (part.points.length > 1)
+        lines.push({kind: part.reverse ? 'return' : 'walk', points: part.points.map(project)});
+    }
+    pins.push({id: 'departure', label: '当前出发位置', kind: 'start', point: project(parts[0].points[0])});
+    if (entry.backtrack > 0) pins.push({id: 'junction', label: '在此转向', kind: 'fork', point: project(junction.position)});
+  }
+  if (site.position.layer === plane) pins.push({id: 'arrival', label: entry.name, kind: 'end', point: site.position.point});
+  map.setLines(lines);
+  map.setPins(pins);
+  if (!keepCamera && pins.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(l => l.points)], {padding: 55, maxZoom: 6});
+}
+
+function origins(page, fromGrace, grace) {
+  const choices = actions();
+  for (const [id, name] of [['here', '我还在原处'], ['grace', '从「' + grace.name + '」出发']]) {
+    const chosen = (id === 'grace') === !!fromGrace;
+    const option = button(name, 'standing', id, chosen ? 'primary' : '');
+    option.setAttribute('aria-pressed', String(chosen));
+    choices.append(option);
+  }
+  page.append(choices);
+}
+
+export function suggestions(page, current, fromGrace, result, preview) {
+  page.replaceChildren(...title('接着找', current.item.name, current.site.name));
+  origins(page, fromGrace, current.origin);
+  if (!result) {
+    page.append(node('p', '正在核对岔口、方向和换层位置…'));
+    return;
+  }
+  const {checked, total, state, rows, fallback} = result;
+  page.append(node('p', '已查 ' + checked + ' / ' + total + ' 条路线 · 距离包含折返', 'secondary'));
+  for (const entry of rows) {
+    const selected = preview === keyOf(entry);
+    const choice = row('约 ' + Math.round(entry.meters) + ' 米 · ' + entry.name, entry.todo ? '待办' : '查看 ›',
+      entry.place + ' · ' + description(entry, fromGrace), 'junction', keyOf(entry));
+    choice.setAttribute('aria-current', String(selected));
+    page.append(choice);
+    if (selected) {
+      for (const text of entry.requirements) page.append(node('p', text));
+      page.append(actions(button('就去这里', 'follow', keyOf(entry), 'primary')));
+    }
+  }
+  if (state === 'empty') page.append(node('p', '从这里暂时接不上完整的路线，可以换到赐福出发或直接搜索。'));
+  if (state === 'retry') page.append(node('p', '有一段路没能读取，已保留查到的结果。', 'callout warn'));
+  if (result.cursor) page.append(actions(button(state === 'retry' ? '原处重试' : '继续查询', 'more')));
+  if (fallback.length) {
+    page.append(node('h2', '从其他起点找待办'));
+    for (const option of fallback) page.append(row(option.name, '查看 ›',
+      '当前站位缺少完整的接续路线，可以从「' + option.origin.name + '」出发。', 'fallback', option.siteId));
+  }
+  page.append(button('返回原目标', 'back', null, 'link'));
+}
+
+export function follow(page, current, entry, fromGrace, progress) {
+  const {item, grant, reward} = current;
+  page.replaceChildren(...title(item.name, '接续路线 · 约 ' + Math.round(entry.meters) + ' 米', entry.place),
+    node('p', description(entry, fromGrace), 'callout'));
+  prepare(page, grant, reward);
+  if (grant.details.warning) page.append(node('p', grant.details.warning, 'callout warn'));
+  let turn = false;
+  for (const part of entry.parts) {
+    if (part.reverse && !turn) {
+      page.append(node('h2', '沿青色线返回岔口'));
+      turn = true;
+    } else if (!part.reverse && turn) {
+      page.append(node('h2', '在岔口接上金色线'));
+      turn = false;
+    }
+    for (const cue of part.cues ?? []) {
+      const step = node('details');
+      step.append(node('summary', cue.title), node('p', cue.hint));
+      if (cue.next) step.append(node('p', cue.next));
+      if (cue.lost) step.append(node('p', cue.lost, 'secondary'));
+      page.append(step);
+    }
+    if (part.action) page.append(node('p', part.action, 'callout warn'));
+  }
+  page.append(node('h2', '领取方式'));
+  receipt(page, item, grant, reward, current.recordId, progress);
+  nextButton(page, current);
+  page.append(button('查看从赐福出发的完整攻略', 'local-guide', null, 'link'));
+}

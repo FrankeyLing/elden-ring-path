@@ -3,7 +3,8 @@ import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
 import {walkView, pathView} from './views/geometry.js';
-import {unavailable} from './views/share.js';
+import * as next from './views/continuation.js';
+import {publicAddress, unavailable} from './views/share.js';
 import {classes} from './views/methods.js';
 import {records} from './views/records.js';
 import {guidance} from './views/landmarks.js';
@@ -16,7 +17,7 @@ const page = $('page'), input = $('search');
 const request = startClient();
 const home = {page: 'explore'};
 let session, sheet, progress, directory, current, lastWalk, graces;
-let graceById, cycles;
+let graceById, cycles, nearby, continuation;
 let travelAvailable = false;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane = 0;
@@ -27,6 +28,7 @@ const map = createMap($('map'), {
     page.querySelector('[data-id="' + CSS.escape(id.slice(5)) + '"]')?.setAttribute('data-hover', '');
   },
   onSelect(id) {
+    if (id.startsWith('next:')) return junction(id.slice(5));
     if (id.startsWith('step:')) return step(Number(id.slice(5)));
     if (id.startsWith('site:')) return preview(id.slice(5));
     if (!id.startsWith('grace_')) return;
@@ -132,6 +134,54 @@ function preview(id) {
   return render(entry);
 }
 
+function drawCandidates(key, keepCamera = false) {
+  const match = nearby.rows.find(entry => next.keyOf(entry) === key);
+  next.suggestions(page, current, session.current.view.fromGrace, nearby, key);
+  if (match) return next.plot(map, match, plane, keepCamera);
+  map.setLines([]);
+  const pins = nearby.rows.filter(entry => entry.site.position.layer === plane).map(entry => ({
+    id: 'next:' + next.keyOf(entry), label: entry.name + ' · ' + entry.place, kind: 'item', point: entry.site.position.point,
+  }));
+  map.setPins(pins);
+  if (pins.length && !keepCamera) map.fit(pins.map(p => p.point), {maxZoom: 4});
+}
+
+function junction(key) {
+  if (!nearby?.rows.some(entry => next.keyOf(entry) === key)) return;
+  session.remember({previewId: key, camera: undefined});
+  drawCandidates(key);
+  page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
+}
+
+async function findConnections(task, cursor) {
+  const {location, view} = session.current;
+  const joining = location.page === 'chain';
+  const fromGrace = joining ? !!location.origin : !!view.fromGrace;
+  if (!joining && !cursor) next.suggestions(page, current, fromGrace);
+  const data = {siteId: location.via ?? location.siteId, fromGrace,
+    origin: joining ? location.origin : undefined, only: joining ? current.target : undefined,
+    todo: progress.marked('todo'), claims: [...progress.marked('claim'), ...progress.usedPlaces()],
+    mechanisms: progress.marked('mechanism'), cursor, budget: cursor ? 32 : 10};
+  const prior = progress.store.state.view.revision;
+  const result = await session.load('connections/' + task, signal => request('connections', data, signal));
+  if (task !== revision) return;
+  if (prior !== progress.store.state.view.revision) return render(session.current);
+  if (!joining) {
+    nearby = result;
+    drawCandidates(view.previewId, !!view.camera);
+    return;
+  }
+  continuation = result.rows[0];
+  if (!continuation) {
+    page.replaceChildren(...ui.title(current.item.name, '接续路线',
+      result.problem ? '读取中断，请重试。' : '当前站位没有可核实的接续路线。'),
+      ui.actions(ui.button('原处重试', 'retry'), ui.button('从赐福出发', 'local-guide'), ui.button('返回', 'back')));
+    return;
+  }
+  next.follow(page, current, continuation, fromGrace, progress);
+  next.plot(map, continuation, plane, !!view.camera);
+}
+
 async function showEntry({location, view}, task) {
   const {itemId, siteId, sourceId, claimId} = location;
   const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
@@ -188,6 +238,8 @@ async function showEntry({location, view}, task) {
       ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'),
       ui.actions(ui.button('设为起点', 'origin', g.id, 'primary'), ui.button('步行到其他赐福', 'depart', g.id)),
       ui.button(progress.value('grace', g.id) ? '取消点亮' : '登记为已点亮', 'toggle-grace', g.id, 'link'));
+  } else if (detail.state === 'resolved' && ['nearby', 'chain'].includes(location.page)) {
+    await findConnections(task);
   } else if (detail.state !== 'resolved' && detail.state !== 'march') {
     showLocations(view);
     if (preview && !restore) map.focus(position.point, 2);
@@ -211,7 +263,7 @@ async function showEntry({location, view}, task) {
       const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
       if (task !== revision) return;
       if (plan.revision !== progress.store.state.view.revision) return render(session.current);
-      lastWalk = pathView(plan, detail);
+      lastWalk = pathView({...plan, publicUrl: directory.publicUrl}, detail);
     }
     if (location.mode && lastWalk.plan && location.mode !== lastWalk.plan.mode) {
       session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
@@ -229,11 +281,10 @@ async function showEntry({location, view}, task) {
 async function render(entry) {
   const task = ++revision;
   const {location, view} = entry;
-  current = null;
-  lastWalk = null;
+  current = lastWalk = nearby = continuation = null;
   clearTimeout(scrollTimer);
   input.value = view.query ?? '';
-  const labels = {shared: '原路线', classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
+  const labels = {nearby: '接着找', chain: '接续路线', shared: '原路线', classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
   $('caption').textContent = labels[location.page] ?? (location.itemId ? '领取地点' : view.query ? '查询' : '探索');
   $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
   $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
@@ -270,7 +321,7 @@ function reportSave(status) {
     showGuide(current.shared ? session.current.view.sharedStep : session.current.location.section);
     page.scrollTop = y;
   }
-  else if (current?.choices) {
+  else if (current?.choices || continuation) {
     saveReading();
     void render(session.current);
   }
@@ -285,6 +336,41 @@ async function act(action, id, element) {
   const {location: target, view} = session.current;
   const section = target.page === 'shared' ? view.sharedStep : target.section;
   switch (action) {
+    case 'todo': {
+      if (current?.item?.id !== id && !(target.page === 'cycle' && progress.value('todo', id))) return;
+      reportSave((await progress.change('todo', id)).status);
+      if (target.page === 'cycle') await cycles.show();
+      return;
+    }
+    case 'nearby':
+      if (current?.target && current.site.siteId === id)
+        return visit({page: 'nearby', ...current.target}, {fromGrace: false});
+      return;
+    case 'standing': return visit(target, {fromGrace: id === 'grace'}, true);
+    case 'more': {
+      if (!nearby?.cursor || element.disabled) return;
+      element.disabled = true;
+      const y = page.scrollTop;
+      const task = ++revision;
+      try {
+        await findConnections(task, nearby.cursor);
+        if (task === revision) page.scrollTop = y;
+      } finally { element.disabled = false; }
+      return;
+    }
+    case 'junction': return junction(id);
+    case 'follow': {
+      const entry = nearby?.rows.find(e => next.keyOf(e) === id);
+      if (entry && view.previewId === id) return visit({page: 'chain', ...entry.target,
+        via: current.site.siteId, origin: view.fromGrace ? entry.origin.id : undefined});
+      return;
+    }
+    case 'fallback': {
+      const option = nearby?.fallback.find(row => row.siteId === id);
+      if (option) return visit({page: 'guide', itemId: option.itemId, siteId: option.siteId});
+      return;
+    }
+    case 'local-guide': return visit({page: 'guide', ...current.target});
     case 'guide': {
       const run = guidance(lastWalk.steps, progress.value('journey', current.site.siteId), id);
       session.remember({frequency: id});
@@ -388,6 +474,8 @@ async function act(action, id, element) {
       if (task !== revision) return;
       map.setLines([]);
       if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, section);
+      else if (nearby) drawCandidates(view.previewId);
+      else if (continuation) next.plot(map, continuation, plane, false);
       else if (target.page === 'graces') graces.syncMap();
       else if (current?.choices) showLocations(entry.view);
       else map.setPins(gracePins());
@@ -489,7 +577,7 @@ async function start() {
   const root = new URL(config.root, document.baseURI).href;
   const metadata = await request('open', {root, pin: config.pin});
   const index = await request('catalog');
-  directory = {...index, ...metadata};
+  directory = {...index, ...metadata, publicUrl: publicAddress(config.publicUrl, location)};
   progress = await cycle(index, metadata.version.snapshotId, incoming => {
     const arrivals = Object.values(incoming.records).filter(row => row.kind === 'journey');
     if (arrivals.length) return request('verify-arrivals', arrivals);
@@ -517,7 +605,7 @@ async function start() {
   progress.shelf.events.addEventListener('invalidate', async () => {
     if (progress.store.state.pending || progress.store.state.busy) return;
     await progress.store.refresh();
-    if ((current?.target && lastWalk) || current?.choices) {
+    if ((current?.target && lastWalk) || current?.choices || continuation || nearby) {
       saveReading();
       await render(session.current);
     }

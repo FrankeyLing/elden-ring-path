@@ -1,4 +1,5 @@
 import {actions, button, node, title} from './panel.js';
+import {checklist} from './continuation.js';
 import {previewUndo} from '../../core/dist/progress/index.js';
 
 function summary({groups, conflicts}) {
@@ -69,6 +70,7 @@ export function records({page, progress, render, report, session}) {
         page.append(node('p', '撤销时会保留之后又改过的 ' + undo.protectedEdits.length + ' 项。'));
     }
     if (shelf.importing) return;
+    checklist(page, progress);
     page.append(button('接续本机旧记录', 'legacy', null, 'link'));
     const list = node('div');
     page.append(node('h2', '切换周目'), list,

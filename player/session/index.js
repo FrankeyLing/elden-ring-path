@@ -1,9 +1,9 @@
 const format = 'player-view@1';
 const fields = {
-  share: 'share', page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
+  via: 'via', share: 'share', page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
   routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then', start: 'start', compare: 'compare', gift: 'gift',
 };
-const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes'];
+const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes', 'nearby', 'chain'];
 const modes = ['local', 'walk', 'travel'];
 const text = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f]/.test(value);
 const identifier = value => text(value) && !!value.trim();
@@ -32,6 +32,9 @@ function route(value) {
     params.set(name, item);
   }
   requireField(pages.includes(location.page), 'page');
+  if (location.page === 'chain' || location.page === 'nearby')
+    requireField(location.itemId && location.siteId && !location.section, 'connection');
+  requireField((location.page === 'chain') === !!location.via, 'via');
   if (location.world) requireField(['intact', 'crater'].includes(location.world), 'world');
   if (location.mode) requireField(modes.includes(location.mode), 'mode');
   return {location: Object.freeze(location), search: '?' + params.toString()};
@@ -91,7 +94,7 @@ function reading(value) {
     term: text, area: text, walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
-    replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
+    fromGrace: flag => typeof flag === 'boolean', replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
     if (item == null) continue;

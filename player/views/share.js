@@ -39,16 +39,28 @@ function copyBox(label, text) {
   return box;
 }
 
+export function publicAddress(configured, page) {
+  if (typeof configured !== 'string') return null;
+  try {
+    const url = new URL(configured);
+    const host = url.hostname;
+    if (url.protocol !== 'https:' || url.origin !== page.origin || url.pathname !== page.pathname ||
+        url.username || url.password || url.search || url.hash || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host) ||
+        /\.(?:localhost|internal|local|lan|home|arpa)$/i.test(host)) return null;
+    return url.href;
+  } catch { return null; }
+}
+
 export function sharePanel(page, detail, walk) {
   const info = node('details', '', 'share');
-  const link = new URL(location.pathname, location.href);
+  const link = new URL(walk.plan.publicUrl || location.pathname, location.href);
   if (walk.plan.share) link.searchParams.set('share', walk.plan.share);
-  const accessible = link.protocol === 'https:' && walk.plan.share && link.href.length <= 4096;
+  const accessible = walk.plan.publicUrl && walk.plan.share && link.href.length <= 4096;
   info.append(node('summary', accessible ? '分享原路线' : '复制文字走法'));
   info.addEventListener('toggle', () => {
     if (!info.open || info.childElementCount > 1) return;
     if (accessible) info.append(copyBox('原路线链接', link.href));
-    else info.append(node('p', !walk.plan.share || link.protocol !== 'https:' ?
+    else info.append(node('p', !walk.plan.share || !walk.plan.publicUrl ?
       '当前版本仅供本地查阅，可以复制文字走法。' : '完整链接太长，可以复制文字走法。', 'secondary'));
     info.append(copyBox('文字走法', instructions(detail, walk)));
   });

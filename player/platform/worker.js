@@ -3,11 +3,12 @@ import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, journeyCatalog, loadPath, planPickup} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
+import {createConnections} from './connections.js';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {prepareLegacy} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess} from './places.js';
 
-let edition, guide, catalog, network, book;
+let edition, guide, catalog, network, book, connections;
 const pickups = new Map();
 const requests = new Map();
 
@@ -28,6 +29,7 @@ async function loadIndex(signal) {
       pickups.set(site.siteId, site.access);
     }
   }
+  connections = createConnections(edition, catalog, pickups);
   return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]), claims: catalog.claimIds(), sites, mausoleums: catalog.mausoleums(),
     featured: book.featured, entries: book.entries};
 }
@@ -209,6 +211,7 @@ async function query(action, data, signal) {
       return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
+    case 'connections': return connections(data, signal);
     case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);
     case 'link': {
