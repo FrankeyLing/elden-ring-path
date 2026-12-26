@@ -43,13 +43,26 @@ export async function cycle({items, graces, claims}, dataVersion) {
   const store = await openProgressStore({program: progress, scope, accepts, beforeWrite});
   const value = (kind, id) => progress.readProgress(store.state.view, kind, id);
 
-  async function change(kind, id) {
-    const before = store.state.view;
-    const transaction = progress.editProgress(before, {
-      operationId: crypto.randomUUID(), expectedRevision: before.revision,
-      changes: [{kind, id, value: !value(kind, id)}],
-    }, accepts);
-    return store.save(transaction);
+  function stamp() {
+    return {operationId: crypto.randomUUID(), expectedRevision: store.state.view.revision};
+  }
+
+  function change(kind, id) {
+    const edit = {...stamp(), changes: [{kind, id, value: !value(kind, id)}]};
+    return store.save(progress.editProgress(store.state.view, edit, accepts));
+  }
+
+  function markGraces(ids, mode) {
+    return store.save(progress.editGraces(store.state.view, {...stamp(), ids, mode}, accepts));
+  }
+
+  function undo(slot) {
+    return store.save(progress.undoProgress(store.state.view, {...stamp(), slot}));
+  }
+
+  function marked(kind) {
+    return Object.values(store.state.view.records)
+      .filter(row => row.kind === kind && value(kind, row.id) === true).map(row => row.id);
   }
 
   function download() {
@@ -59,5 +72,5 @@ export async function cycle({items, graces, claims}, dataVersion) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
-  return {store, download, change, value, temporary: !!beforeWrite};
+  return {store, download, change, marked, markGraces, undo, value, temporary: !!beforeWrite};
 }

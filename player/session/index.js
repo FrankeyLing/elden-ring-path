@@ -1,9 +1,9 @@
 const format = 'player-view@1';
 const fields = {
   page: 'page', itemId: 'item', sourceId: 'source', siteId: 'site', claimId: 'claim',
-  routeId: 'route', origin: 'from', mode: 'mode', section: 'section',
+  routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then',
 };
-const pages = ['explore', 'guide', 'journey', 'cycle'];
+const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march'];
 const modes = ['local', 'walk', 'travel'];
 const text = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f]/.test(value);
 const identifier = value => text(value) && !!value.trim();
@@ -25,6 +25,7 @@ function route(value) {
     params.set(name, item);
   }
   requireField(pages.includes(location.page), 'page');
+  if (location.world) requireField(['intact', 'crater'].includes(location.world), 'world');
   if (location.mode) requireField(modes.includes(location.mode), 'mode');
   return {location: Object.freeze(location), search: '?' + params.toString()};
 }
@@ -32,6 +33,13 @@ function route(value) {
 function parseRoute(fallback) {
   const params = new URLSearchParams(window.location.search);
   const location = {};
+  if (params.has('walk')) {
+    requireField(params.getAll('walk').length === 1 && (!params.has('then') || params.getAll('then').length === 1)
+      && !['item', 'depart', 'destination', 'page'].some(k => params.has(k)), 'walk');
+    requireField(!params.has('route'), 'walk');
+    location.routeId = params.get('walk');
+    location.page = 'march';
+  }
   for (const [key, name] of Object.entries(fields)) {
     if (!params.has(name)) continue;
     requireField(params.getAll(name).length === 1, name);
@@ -49,6 +57,7 @@ function reading(value) {
   const rules = {
     panel: panel => ['closed', 'summary', 'reading'].includes(panel),
     scrollTop: y => Number.isFinite(y) && y >= 0,
+    term: text, area: text, walkable: v => typeof v === 'boolean',
     focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {

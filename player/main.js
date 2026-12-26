@@ -3,6 +3,7 @@ import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle} from './platform/cycle.js';
 import {walkView} from './views/geometry.js';
+import {graceDirectory} from './views/graces.js';
 import {bindPanel} from './views/layout.js';
 import * as ui from './views/panel.js';
 
@@ -10,7 +11,8 @@ const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
 const request = startClient();
 const home = {page: 'explore'};
-let session, sheet, progress, directory, current, lastWalk;
+let session, sheet, progress, directory, current, lastWalk, graces;
+let graceById;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane = 0;
 const map = createMap($('map'), {
@@ -22,7 +24,12 @@ const map = createMap($('map'), {
   onSelect(id) {
     if (id.startsWith('step:')) return step(Number(id.slice(5)));
     if (id.startsWith('site:')) return preview(id.slice(5));
-    if (id.startsWith('grace_')) visit({page: 'explore', itemId: id});
+    if (!id.startsWith('grace_')) return;
+    if (session.current.location.page === 'graces') {
+      page.querySelector('[data-action="lit"][data-id="' + CSS.escape(id) + '"]')?.focus();
+      return;
+    }
+    visit({page: 'explore', itemId: id, origin: session.current.location.origin});
   },
 });
 
@@ -84,14 +91,15 @@ function drawWalk(selection, walk, active, restore) {
 }
 
 function showGuide(section) {
+  if (current.state === 'march') return ui.march(page, current, lastWalk, section);
   const {site} = current;
   ui.guide(page, current, lastWalk, section, progress.value('claim', site.claimId), !!progress.store.state.pending);
 }
 
 function step(index) {
-  if (!current?.target || !lastWalk) return;
+  if (!lastWalk || !current) return;
   if (index != null && !lastWalk.steps[index]) return;
-  const target = {page: 'guide', ...current.target, section: index};
+  const target = {...session.current.location, ...current.target, section: index};
   session.replace(target, {panel: 'reading'});
   sheet.layout('reading');
   showGuide(index);
@@ -126,7 +134,10 @@ function showCycle() {
 async function showEntry({location, view}, task) {
   const {itemId, siteId, sourceId, claimId, section} = location;
   const ref = {itemId, siteId, sourceId, claimId, offset: view.step ?? 0};
-  const detail = itemId && await session.load('item/' + JSON.stringify(ref), signal => request('detail', ref, signal));
+  const detail = location.page === 'march'
+    ? await session.load('march', signal => request('march', location, signal))
+    : itemId && location.page !== 'graces' && await session.load('item/' + JSON.stringify(ref),
+      signal => request('detail', ref, signal));
   if (task !== revision) return;
   current = detail;
   const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
@@ -138,11 +149,15 @@ async function showEntry({location, view}, task) {
   map.setPins([]);
   const restore = view.camera?.plane === plane;
   if (restore) map.restore(view.camera);
-  if (location.page === 'cycle') {
+  if (location.page === 'graces') {
+    await graces.show({location, view});
+  } else if (location.page === 'cycle') {
     showCycle();
-  } else if (!itemId) {
+  } else if (detail?.state === 'terrain') {
+    ui.terrain(page, detail);
+  } else if (!itemId && location.page !== 'march') {
     map.setPins(gracePins());
-    if (!view.query) ui.explore(page, directory.featured);
+    if (!view.query) ui.explore(page, directory.featured, graceById.get(location.origin));
     else {
       const results = await request('search', {text: view.query, offset: view.step ?? 0});
       if (task !== revision) return;
@@ -156,8 +171,10 @@ async function showEntry({location, view}, task) {
     if (position && !restore) map.focus(position.point, 1.8);
     map.highlight(g.id);
     page.replaceChildren(...ui.title(g.name, g.area + '  /  赐福', g.en),
-      ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'));
-  } else if (detail.state !== 'resolved') {
+      ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'),
+      ui.actions(ui.button('设为起点', 'origin', g.id, 'primary'), ui.button('步行到其他赐福', 'depart', g.id)),
+      ui.button(progress.value('grace', g.id) ? '取消点亮' : '登记为已点亮', 'toggle-grace', g.id, 'link'));
+  } else if (detail.state !== 'resolved' && detail.state !== 'march') {
     showLocations(view);
     if (preview && !restore) map.focus(position.point, 2);
     else if (!restore && detail.choices.length) {
@@ -166,10 +183,10 @@ async function showEntry({location, view}, task) {
     }
   } else {
     $('caption').textContent = detail.item.name;
-    page.replaceChildren(...ui.title(detail.item.name, detail.site.area, '正在读取当地路线…'));
+    page.replaceChildren(...ui.title(detail.item.name, detail.site.area ?? detail.item.area, '正在读取当地路线…'));
     const before = map.camera();
     const route = await session.load('route/' + detail.site.access.routeId,
-      signal => request('walk', detail.target, signal));
+      signal => detail.edge ? request('link', detail.edge, signal) : request('walk', detail.target, signal));
     if (task !== revision) return;
     lastWalk = walkView(route, detail);
     showGuide(section);
@@ -187,8 +204,8 @@ async function render(entry) {
   lastWalk = null;
   clearTimeout(scrollTimer);
   input.value = view.query ?? '';
-  $('caption').textContent = location.page === 'cycle' ? '本周目' : location.itemId ? '领取地点' :
-    view.query ? '查询' : '探索';
+  const labels = {cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
+  $('caption').textContent = labels[location.page] ?? (location.itemId ? '领取地点' : view.query ? '查询' : '探索');
   $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
   $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
   sheet.layout(view.panel ?? 'reading');
@@ -210,7 +227,7 @@ async function render(entry) {
 
 function search(text, offset = 0, replace = false) {
   const view = {query: text.trim(), step: offset, panel: 'reading', camera: map.camera()};
-  return visit(home, view, replace);
+  return visit({...home, origin: session.current.location.origin}, view, replace);
 }
 
 function reportSave(status) {
@@ -230,7 +247,24 @@ async function act(action, id) {
   if (!session) return;
   const {location: target, view} = session.current;
   switch (action) {
-    case 'home': return visit(home, {camera: map.camera(), panel: 'reading'});
+    case 'graces': return visit({page: 'graces', ...current?.target, origin: target.origin});
+    case 'walks': return visit({page: 'graces'}, {walkable: true});
+    case 'origin': {
+      const next = target.page === 'graces' && target.itemId ?
+        {...target, page: 'guide', origin: id, depart: undefined} : {...home, origin: id};
+      return visit(next, {camera: map.camera()}, target.page === 'graces');
+    }
+    case 'reset-origin': return visit(home, {camera: map.camera()}, true);
+    case 'toggle-grace':
+      reportSave((await progress.change('grace', id)).status);
+      return render(session.current);
+    case 'depart': return visit({page: 'graces', depart: id});
+    case 'continue-item': return visit({page: 'guide', ...current.continuation});
+    case 'world': return visit({...target, world: id}, {}, true);
+    case 'destination': return visit({page: 'march', depart: target.depart, destination: id});
+    case 'select': case 'clear': case 'invert': case 'undo-graces': case 'served': case 'reset-area':
+    case 'lit': case 'locate': return graces.act(action, id);
+    case 'home': return visit({...home, origin: target.origin}, {camera: map.camera(), panel: 'reading'});
     case 'cycle': return visit({page: 'cycle'}, {camera: map.camera()});
     case 'expand': return sheet.change('reading');
     case 'collapse': return sheet.change('closed');
@@ -242,7 +276,7 @@ async function act(action, id) {
     case 'preview': return preview(id);
     case 'choose': {
       const selected = current?.choices?.find(c => c.site.siteId === id);
-      if (selected) return visit({page: 'guide', ...selected.target});
+      if (selected) return visit({page: 'guide', ...selected.target, origin: target.origin});
       break;
     }
     case 'plane': {
@@ -252,11 +286,12 @@ async function act(action, id) {
       if (task !== revision) return;
       map.setLines([]);
       if (current?.site?.position.layer === plane && lastWalk) drawWalk(current, lastWalk, target.section);
+      else if (target.page === 'graces') graces.syncMap();
       else if (current?.choices) showLocations(entry.view);
       else map.setPins(gracePins());
       break;
     }
-    case 'item': return visit({page: 'guide', itemId: id});
+    case 'item': return visit({page: 'guide', itemId: id, origin: target.origin});
     case 'step': return step(Number(id));
     case 'all': return step();
     case 'claim':
@@ -327,18 +362,30 @@ async function start() {
   const index = await request('catalog');
   directory = {...index, ...metadata};
   progress = await cycle(index, metadata.version.snapshotId);
+  graceById = new Map(directory.graces.map(g => [g.id, g]));
   const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
   session = createSession({
     initial: {location: home, view: {panel: innerWidth < innerHeight ? 'summary' : 'reading'}},
-    validateTarget: target => !target.itemId || known.has(target.itemId),
+    validateTarget: target => (!target.itemId || known.has(target.itemId)) &&
+      [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
     onRestore: render,
   });
   sheet = bindPanel(map, session);
+  graces = graceDirectory({page, progress, graces: directory.graces, map, request, session, report: reportSave,
+    async locate(grace) {
+      const task = revision;
+      await setPlane(grace.position.layer, task);
+      if (task !== revision) return;
+      graces.syncMap();
+      map.focus(grace.position.point, 1.3);
+    },
+  });
   progress.store.events.addEventListener('invalidate', async () => {
     if (progress.store.state.pending || progress.store.state.busy) return;
     await progress.store.refresh();
     if (current?.target && lastWalk) showGuide(session.current.location.section);
     else if (session.current.location.page === 'cycle') showCycle();
+    else if (session.current.location.page === 'graces') graces.updateMarks();
   });
   if (session.rejected) toast('链接中的目标无法还原，请重新选择。');
   if (progress.temporary || progress.store.state.status === 'unavailable')

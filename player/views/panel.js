@@ -36,9 +36,11 @@ export function title(name, label, sub) {
   return [node('div', label, 'eyebrow'), node('h1', name), node('p', sub, 'subtitle')];
 }
 
-export function explore(page, routes) {
+export function explore(page, routes, origin) {
   page.replaceChildren(...title('从哪里出发？', '交界地  /  探索', '搜索想拿到的物品，或先在地图上选一处赐福。'),
-    node('h2', '常用查找'));
+    actions(button(origin ? '从' + origin.name + '出发' : '选择出发赐福', 'graces', null, 'primary'),
+      button('赐福间步行', 'walks')), node('h2', '常用查找'));
+  if (origin) page.insertBefore(button('取消起点', 'reset-origin', null, 'link'), page.lastChild);
   for (const item of ['锻造石【４】', '黄金种子', '石剑钥匙']) page.append(row(item, '查地点 ›', '', 'query', item));
   const featured = node('details');
   featured.append(node('summary', '精选路线'));
@@ -98,21 +100,53 @@ export function instruction(step) {
   return group;
 }
 
+function navigateStep(page, steps, active) {
+  const step = steps[active];
+  page.append(node('div', '第 ' + (active + 1) + ' / ' + steps.length + ' 步 · ' + step.level, 'eyebrow'),
+    instruction(step));
+  const buttons = [button('全部步骤', 'all')];
+  if (active) buttons.push(button('上一步', 'step', active - 1));
+  if (active + 1 < steps.length) buttons.push(button('下一步', 'step', active + 1, 'primary'));
+  page.append(actions(...buttons));
+}
+
+function stepList(page, steps) {
+  for (const [i, step] of steps.entries())
+    page.append(row((i + 1) + '  ·  ' + step.title, '查看 ›', step.hint, 'step', i));
+}
+
+export function terrain(page, detail) {
+  page.replaceChildren(...title(detail.item.name, '赐福间步行', '这段路会经过陨石坑。请先确认当前地形。'));
+  for (const [key, description] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
+    page.append(row(description, detail[key].cost + ' 米', '从「' + detail.origin.name + '」出发', 'world', key));
+  }
+}
+
+export function march(page, detail, walk, active) {
+  const {origin, item, edge, then, continuation} = detail;
+  const {steps} = walk;
+  page.replaceChildren(...title(item.name, '赐福间步行  /  ' + item.area,
+    '从「' + origin.name + '」出发  ·  ' + edge.cost + ' 米  ·  ' + steps.length + ' 步'));
+  if (steps[active]) navigateStep(page, steps, active);
+  else page.append(actions(button('开始引导', 'step', 0, 'primary'), button('查看最后一步', 'step', steps.length - 1)));
+  if (active == null || active + 1 === steps.length) {
+    if (then && !continuation) page.append(node('p', '原链接中的后续目标无法从这里接上，请重新选择。', 'callout warn'));
+    if (continuation) page.append(actions(button('继续查看物品攻略', 'continue-item')));
+    page.append(actions(button('从这里步行到其他赐福', 'depart', item.id)));
+  }
+  if (active == null) stepList(page, steps);
+}
+
 export function guide(page, detail, walk, active, claimed, pending) {
   const {item, grant, site, origin} = detail;
   const {steps} = walk;
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
   page.replaceChildren(...title(item.name, where, site.name));
   if (active != null && steps[active]) {
-    const step = steps[active];
-    page.append(node('div', '第 ' + (active + 1) + ' / ' + steps.length + ' 步 · ' + step.level, 'eyebrow'),
-      instruction(step));
-    const buttons = [button('全部步骤', 'all')];
-    if (active) buttons.push(button('上一步', 'step', active - 1));
-    if (active + 1 < steps.length) buttons.push(button('下一步', 'step', active + 1, 'primary'));
-    page.append(actions(...buttons));
+    navigateStep(page, steps, active);
   } else {
     page.append(node('p', '从「' + origin.name + '」出发  ·  ' + site.access.meters + ' 米  ·  ' + steps.length + ' 步', 'callout'));
+    page.append(button('从其他赐福出发', 'graces', null, 'link'));
     for (const text of grant.requirements) page.append(node('p', text));
     const gaps = steps.filter(step => step.crossing);
     if (gaps.length) {
@@ -128,8 +162,6 @@ export function guide(page, detail, walk, active, claimed, pending) {
       actions(button(pending ? (claimed ? '取消本次领取' : '取消本次撤销') : claimed ? '撤销领取' : '已拿到物品', 'claim', site.claimId, claimed ? '' : 'primary')));
   }
   if (active == null) {
-    for (const [i, step] of steps.entries()) {
-      page.append(row((i + 1) + '  ·  ' + step.title, '查看 ›', step.hint, 'step', i));
-    }
+    stepList(page, steps);
   }
 }
