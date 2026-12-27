@@ -746,7 +746,7 @@ async function act(action, id, element) {
     case 'continue-item': return visit({page: 'guide', ...current.continuation});
     case 'world': return visit({...target, world: id, mode: undefined, section: undefined}, {}, true);
     case 'destination': return visit({page: 'march', depart: target.depart, origin: target.origin, world: target.depart ? undefined : target.world, destination: id});
-    case 'select': case 'clear': case 'invert': case 'undo-graces': case 'manage-graces': case 'served': case 'reset-area':
+    case 'select': case 'clear': case 'invert': case 'undo-graces': case 'manage-graces': case 'served': case 'overland': case 'reset-area':
     case 'lit': case 'locate': return graces.act(action, id);
     case 'home': return visit({...home, origin: target.origin, world: target.world}, {camera: map.camera(), panel: 'reading'});
     case 'cycle': return visit({page: 'cycle', origin: target.origin}, {camera: map.camera()});

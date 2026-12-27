@@ -97,7 +97,7 @@ function reading(value) {
     panel: panel => ['closed', 'summary', 'reading'].includes(panel), fromKit: flag => typeof flag === 'boolean',
     scrollTop: y => Number.isFinite(y) && y >= 0,
     term: text, area: text, layer: value => ['all', 'M00', 'M01', 'M10'].includes(value), walkable: v => typeof v === 'boolean',
-    unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
+    overland: flag => typeof flag === 'boolean', unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
     approach: identifier, closedMethods: value => Array.isArray(value) && value.every(identifier),
     method: identifier, resume: flag => typeof flag === 'boolean', fromGrace: flag => typeof flag === 'boolean', replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,

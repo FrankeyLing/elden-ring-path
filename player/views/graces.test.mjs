@@ -26,6 +26,16 @@ test('a destination filter keeps terrain choices separate from distances and exc
   ]);
 });
 
+test('overland includes complete directions without treating them as measured walks or transfers', () => {
+  const routes = {...reach, guided: new Set(['island']), transfers: new Map([['island', {meters: 12}]])};
+  const options = {fixed: 'gate', tail: 9};
+  const rows = walkingChoices(matches, routes, {...options, overland: true});
+  assert.deepEqual(rows.find(row => row.id === 'island'), {id: 'island', guided: true});
+  assert.equal(rows.find(row => row.id === 'town').meters, 129);
+  assert(!rows.some(row => row.id === 'gate'));
+  assert(!walkingChoices(matches, routes, {...options, only: true}).some(row => row.id === 'island'));
+});
+
 test('a pickup keeps its local grace and adds the last leg exactly once even when it is zero', () => {
   assert.deepEqual(walkingChoices(matches, reach, {tail: 99, only: true}), [
     {id: 'gate', meters: 99}, {id: 'town', meters: 219}, {id: 'far', meters: 439},
