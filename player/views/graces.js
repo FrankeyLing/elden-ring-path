@@ -170,8 +170,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
             reach.complete ? '暂无完整步行路线' : '步行待核实';
           primary.append(node('small', text, meters != null ? 'distance' : ''));
         }
-        const label = action === 'origin' ? '从这里出发' : action === 'destination' ? '步行到这里' :
-          meters != null || conditional ? '选作终点' : '查看附近物品';
+        const label = action === 'origin' ? '从这里出发' : action === 'destination' ? '步行到这里' : '选作终点';
         primary.append(node('span', label + ' ›', 'grace-choice'));
       }
       const pin = button('定位', 'locate', id);
@@ -235,7 +234,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       '点名称或地图标记选择起点。勾选只登记本周目点亮的赐福。';
     const heading = from ? '从' + from.name + '步行' : pickingEnd ? '选择终点' : '选择起点';
     const guide = from ? '选择有直达步行记录的赐福。' : pickingEnd ?
-      '从「' + origin.name + '」出发。点选暂无步行路线的赐福也能查看附近物品。' : intro;
+      '从「' + origin.name + '」出发。选定终点后可查看步行路线、快速旅行和附近物品。' : intro;
     if (head) page.replaceChildren(head, node('p', guide, 'subtitle'));
     else page.replaceChildren(...title(heading, '本周目  /  赐福', guide));
     const scope = node('div', '', 'grace-scope');

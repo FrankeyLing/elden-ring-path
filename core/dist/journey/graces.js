@@ -1,6 +1,7 @@
 import { check, label } from './contract.js';
 import { createPlanner } from './solve.js';
 import { gateIds } from './sections.js';
+import { itineraryHints } from './waypoints.js';
 function finiteMeters(n) {
     return Number.isFinite(n) && n > 0;
 }
@@ -72,6 +73,7 @@ export function graceNetwork(book, version, ids, policy) {
         returns.set(id, edge);
         walks.set(edge.id, edge);
     }
+    const hints = itineraryHints(book.waypoints, graces, outgoing);
     function network(world) {
         const entries = [...walks.values()].filter(edge => {
             if (variants.has(edge.id))
@@ -81,7 +83,8 @@ export function graceNetwork(book, version, ids, policy) {
         // Reverse only the terrain-approved walks for the origin lookup. Navigation keeps the recorded direction.
         // 反查起点时只反转当前地形允许的步行边。实际导航沿登记方向行进。
         const reversed = entries.map(edge => ({ ...edge, from: edge.to, to: edge.from }));
-        return { forward: createPlanner(entries, rules), incoming: createPlanner(reversed, null) };
+        return { forward: createPlanner(entries, rules), incoming: createPlanner(reversed, null),
+            hint: hints?.(entries) };
     }
     const stable = network();
     const intact = network('intact');
@@ -183,7 +186,9 @@ export function graceNetwork(book, version, ids, policy) {
             return { state: 'terrain', costs };
         if (missing)
             return { state: 'locked', gates: missing };
-        return current;
+        const waypoints = planners(world).hint?.({ from, to, budget, preference: 'balanced',
+            facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } });
+        return waypoints ? { ...current, waypoints } : current;
     }
     function direct(from, to, terrain) {
         const id = book.pairs[from]?.[to];

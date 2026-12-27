@@ -1,7 +1,7 @@
 import {anchorValue} from '../views/landmarks.js';
 import {displayPart} from '../views/geometry.js';
 import {openEdition, webSource} from '../../core/dist/release/index.js';
-import {gateLabels, graceNetwork, journeyCatalog, loadPath, planPickup, readLeg} from '../../core/dist/journey/index.js';
+import {gateLabels, graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, travelBlock} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
 import {directoryFor} from './directory.js';
@@ -70,7 +70,8 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
     const from = selection.origin;
     const graph = item.position && await networkForEdition(signal);
     const approach = graph && from && from !== item.id && graceWalk(graph, from, item.id, selection);
-    return {state: 'grace', item, approach, connected: graph?.starts().has(item.id), groups: directory.groupsFor(item.id)};
+    const travel = approach && travelToGrace(graph, from, item.id, selection);
+    return {state: 'grace', item, approach, travel, connected: graph?.starts().has(item.id), groups: directory.groupsFor(item.id)};
   }
   const specific = requested.siteId || requested.sourceId || requested.claimId;
   const tasks = catalog.sources(itemId, filters.form).filter(row => !row.sites.length)
@@ -139,10 +140,34 @@ async function networkForEdition(signal) {
 }
 
 const gateNames = new Map(gateLabels());
+function travelConfirmation(reason, from, to, facts, rules) {
+  if (!['unlit-departure', 'unlit-arrival', 'condition'].includes(reason)) return;
+  const endpoints = [from, to].map(id => ({id, name: catalog.grace(id).name}));
+  return {from: endpoints[0], to: endpoints[1], allowed: facts.fulfilled.has(rules.rule),
+    missing: [from, to].filter(id => !facts.lit.has(id))};
+}
+
+function travelToGrace(graph, from, to, selection) {
+  const {facts, preference, world, budget} = localAccess(edition.version, selection, graph, searchBudget);
+  const {travel} = graph.solve({from, to, preference, facts, budget}, world);
+  if (travel.state === 'budget') return {state: 'budget', reason: 'budget'};
+  if (travel.state === 'available') {
+    const steps = travel.route.map(edge => ({
+      kind: edge.kind, from: catalog.grace(edge.from), to: catalog.grace(edge.to),
+      ...(edge.kind === 'walk' && {meters: edge.cost}),
+    }));
+    return {state: 'available', steps};
+  }
+  const reason = travelBlock(graph.rules, facts, from, to) ?? 'no-transfer';
+  return {state: 'blocked', reason, confirm: travelConfirmation(reason, from, to, facts, graph.rules)};
+}
+
 function graceWalk(graph, from, to, {world, opened}, pickup) {
   const walk = graph.inspect(from, to, searchBudget, world, new Set(opened), pickup);
   if (walk.gates) walk.gates = walk.gates.map(id => ({id, label: gateNames.get(id), open: opened?.includes(id)}));
   if (walk.state === 'blocked') {
+    if (walk.waypoints) walk.waypoints = walk.waypoints.map(point =>
+      point.name ? point : catalog.grace(point.id));
     const range = graph.walkingRange(from, false, searchBudget, world, new Set(opened));
     const arrivals = graph.walkingRange(to, true, searchBudget, world, new Set(opened));
     if (range.complete && arrivals.complete) {
@@ -196,7 +221,8 @@ async function plan(data, signal) {
   const {origin, revision, preference} = options;
   const query = {origin, revision, target, sequence, preference, version};
   const result = planPickup(query, edition, catalog, graph, options);
-  const chosen = result.answers[mode ?? (origin ? 'walk' : 'local')];
+  const onlyTravel = result.answers.travel?.state === 'available' && result.answers.walk?.state !== 'available';
+  const chosen = result.answers[mode ?? (!origin ? 'local' : onlyTravel ? 'travel' : 'walk')];
   const selected = chosen?.state === 'available' || result.answers.local ? result :
     planPickup({...query, origin: null}, edition, catalog, graph, options);
   const path = (chosen?.state === 'available' ? chosen : selected.answers.local).path;
@@ -206,7 +232,8 @@ async function plan(data, signal) {
   const access = graceWalk(graph, origin ?? local, local, data, pickup);
   if (access.state === 'blocked' && graph.pending(pickup, options.world, options.facts.fulfilled))
     access.local = graceWalk(graph, local, local, data, pickup);
-  return {access, mode: path.mode, parts: await project(path, signal), meters: path.walkingMeters,
+  const confirm = travelConfirmation(result.answers.travel?.reason, origin, local, options.facts, graph.rules);
+  return {access, confirm, mode: path.mode, parts: await project(path, signal), meters: path.walkingMeters,
     share: sharePayload(selected, path.mode, journeyCatalog(edition, catalog, graph)),
     answers: result.answers, origin: origin && catalog.grace(origin), available, revision};
 }

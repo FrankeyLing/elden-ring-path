@@ -11,6 +11,7 @@ import {records} from './views/records.js';
 import {resolveDraft} from './views/changes.js';
 import {guidance} from './views/landmarks.js';
 import {graceDirectory} from './views/graces.js';
+import {waypointPreview} from './views/comparison.js';
 import {bindPanel} from './views/layout.js';
 import * as ui from './views/panel.js';
 
@@ -62,6 +63,8 @@ const map = createMap($('map'), {
   },
 });
 
+const waypoint = waypointPreview({page, map, setPlane});
+
 // A second grace completes the pair. Only an explicit origin choice replaces the start.
 // 选第二处赐福时补上终点。只有明确选择出发地才更换起点。
 function selectGrace(id) {
@@ -108,7 +111,7 @@ function announce() {
 
 function saveReading() {
   if (!session) return;
-  const camera = map.camera();
+  const camera = waypoint.camera();
   session.remember({camera, scrollTop: page.scrollTop});
 }
 
@@ -124,7 +127,7 @@ function readingPlace() {
     current.site.name + ' · 共 ' + lastWalk.steps.length + ' 步';
   const guide = {
     location: current.shared ? location : {...location, page: 'guide', ...current.target},
-    view: {camera: map.camera(), frequency: view.frequency, sharedStep: view.sharedStep},
+    view: {camera: waypoint.camera(), frequency: view.frequency, sharedStep: view.sharedStep},
   };
   return {depth: session.depth, name: current.item.name, step, guide};
 }
@@ -199,8 +202,11 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
   const pins = [];
   if (site.position.layer === plane)
     pins.push({id: 'end', kind: 'end', label: item.name, point: site.position.point});
-  if (origin.position?.layer === plane)
-    pins.push({id: origin.id, kind: 'start', label: origin.name, point: origin.position.point});
+  if (origin.position?.layer === plane) {
+    const local = walk.plan?.mode === 'local' && walk.plan.origin && walk.plan.origin.id !== origin.id;
+    pins.push({id: origin.id, kind: local ? 'grace' : 'start',
+      label: local ? '当地起点 · ' + origin.name : origin.name, point: origin.position.point});
+  }
   if (walk.markers) pins.push(...walk.markers.filter(m => m.layer === plane));
   walk.steps.forEach((s, i) => {
     if (!s.point || s.layer !== plane) return;
@@ -228,6 +234,7 @@ function showGuide(section) {
 function step(index) {
   if (!lastWalk || !current) return;
   if (index != null && !lastWalk.steps[index]) return;
+  waypoint.clear();
   const {location, view} = session.current;
   if (current.shared) session.remember({sharedStep: index, panel: 'reading'});
   else session.replace({...location, ...current.target, section: index},
@@ -482,6 +489,7 @@ function recovery(error, opening = false) {
 }
 
 async function render(entry, retain = false) {
+  waypoint.clear();
   clearTimeout(searchTimer);
   graces.invalidate();
   const task = ++revision;
@@ -655,6 +663,28 @@ async function act(action, id, element) {
       return visit({page: 'guide', ...current.target, origin, mode: origin ? 'walk' : 'local'}, {replanned: true});
     }
     case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {replanned: view.replanned}, true);
+    case 'waypoint': return waypoint.toggle(element);
+    case 'travel-walk': {
+      const {from, to} = element.dataset;
+      const leg = current?.travel?.steps?.find(step =>
+        step.kind === 'walk' && step.from.id === from && step.to.id === to);
+      if (leg) return visit({page: 'march', origin: from, destination: to, world: target.world});
+      return;
+    }
+    case 'confirm-travel': {
+      const prompt = current?.travel?.confirm ?? lastWalk?.plan?.confirm;
+      if (!prompt || prompt.from.id !== target.origin) return;
+      const task = revision;
+      if (prompt.missing.length) {
+        const {status} = await progress.markGraces(prompt.missing, 'select');
+        if (task !== revision) return;
+        if (status !== 'saved') return reportSave(status);
+      }
+      travelAvailable = true;
+      if (current?.target)
+        return visit({...target, ...current.target, mode: 'travel', section: undefined}, {replanned: view.replanned}, true);
+      return render(session.current);
+    }
     case 'availability':
       travelAvailable = !travelAvailable;
       return render(session.current);
@@ -673,12 +703,14 @@ async function act(action, id, element) {
     }
     case 'reachable': return visit({page: 'graces', origin: target.origin, world: target.world}, {walkable: true});
     case 'choose-end': return visit({page: 'graces', origin: target.origin, world: target.world});
+    case 'walking-origins':
     case 'graces': {
       if (current?.shared || !current?.item) return visit({page: 'graces'});
       const goal = current.state === 'grace' ? {destination: current.item.id} :
         {itemId: target.itemId, form: target.form, sourceId: target.sourceId, ...current.target};
       return visit({page: 'graces', ...goal, world: target.world, origin: target.origin},
-        {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins, lookup: view.lookup});
+        {walkable: action === 'walking-origins', unclaimed: view.unclaimed, guided: view.guided,
+          origins: view.origins, lookup: view.lookup});
     }
     case 'filter': {
       const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
@@ -739,6 +771,7 @@ async function act(action, id, element) {
     }
     case 'grace-layer':
     case 'plane': {
+      waypoint.clear();
       if (target.page === 'graces') {
         const patch = {layer: id, area: '', camera: undefined, scrollTop: 0, focusId: undefined};
         return render(session.remember(patch));
