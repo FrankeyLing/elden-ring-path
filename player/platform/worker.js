@@ -164,11 +164,11 @@ function travelToGrace(graph, from, to, selection) {
   return {state: 'blocked', reason, confirm: travelConfirmation(graph, from, to, options)};
 }
 
-function inspectWalk(graph, from, to, world, opened, pickup) {
+function inspectWalk(graph, from, to, world, opened, {pickup, segment = false}) {
   const walk = graph.inspect(from, to, searchBudget, world, opened, pickup);
-  // A preview may show a locked route. Its permissions and the player's saved facts stay unchanged.
-  // 总览可显示待确认的路线，原通行状态和玩家存档保持不变。
-  if (walk.state === 'locked' && !walk.waypoints) {
+  // A detour can replace a whole trip, but each numbered segment previews its own gate.
+  // 整趟行程可优先绕行。展开指定路段时须保留该段的门槛和轨迹。
+  if (walk.state === 'locked' && (segment || !walk.waypoints)) {
     const preview = graph.inspect(from, to, searchBudget, world, new Set([...opened, ...walk.gates]), pickup);
     if (preview.state === 'available') walk.preview = preview.legs;
   }
@@ -177,7 +177,7 @@ function inspectWalk(graph, from, to, world, opened, pickup) {
 
 function graceWalk(graph, from, to, {world, opened}, pickup) {
   const facts = new Set(opened);
-  const walk = inspectWalk(graph, from, to, world, facts, pickup);
+  const walk = inspectWalk(graph, from, to, world, facts, {pickup});
   if (walk.gates) walk.gates = walk.gates.map(id => ({id, label: gateNames.get(id), open: opened?.includes(id)}));
   if (walk.waypoints) walk.waypoints = walk.waypoints.map((point, index, points) => {
     const place = point.name ? point : {...catalog.grace(point.id), ...point};
@@ -186,7 +186,7 @@ function graceWalk(graph, from, to, {world, opened}, pickup) {
     // Opening a leg can choose a shorter multi-stop walk. Draw the same walk in the overview.
     // 打开单段时可能会途经其他赐福来缩短路程。总览也采用这条走法。
     if (point.walk !== next) throw new Error('Unmatched itinerary leg');
-    const part = inspectWalk(graph, point.id, point.walk, world, facts);
+    const part = inspectWalk(graph, point.id, point.walk, world, facts, {segment: true});
     return {...place, preview: part.legs ?? part.preview};
   });
   if (walk.state === 'blocked') {
