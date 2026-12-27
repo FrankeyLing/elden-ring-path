@@ -61,9 +61,9 @@ export function graceDescriptions(graces, counts) {
 
 // Keep a zero-distance local start for a pickup, but never count a grace as its own destination.
 // 取物时保留当地起点。同一处赐福不能计为从这里步行可达的另一处赐福。
-export function walkingChoices(matches, reach, {fixed, tail = 0, only, term}) {
+export function walkingChoices(matches, reach, {fixed, tail = 0, only, overland, term}) {
   const rows = [];
-  const filter = only && reach.complete;
+  const filter = (only || overland) && reach.complete;
   for (const row of matches) {
     const cost = reach.costs.get(row.id);
     if (row.id === fixed) {
@@ -71,12 +71,13 @@ export function walkingChoices(matches, reach, {fixed, tail = 0, only, term}) {
       continue;
     }
     const conditional = !cost && reach.conditional.has(row.id);
-    if (filter && !cost && !conditional) continue;
+    const guided = !cost && !conditional && reach.guided?.has(row.id);
+    if (filter && !cost && !conditional && !(overland && guided)) continue;
     const transfer = !filter && reach.transfers?.get(row.id);
     const choice = {...row};
     if (cost) choice.meters = cost.meters + tail;
     if (conditional) choice.conditional = true;
-    if (!filter && !conditional && !cost && reach.guided?.has(row.id)) choice.guided = true;
+    if (guided) choice.guided = true;
     if (transfer) choice.transfer = {...transfer, meters: transfer.meters + tail};
     rows.push(choice);
   }
@@ -97,8 +98,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
   const area = node('select');
   area.setAttribute('aria-label', '赐福地区');
   const walkable = button('', 'served');
+  const overland = button('不用传送', 'overland');
+  overland.title = '包括全程步行和分段走法。部分路段需要骑马或先开门。';
   const filters = node('div', '', 'grace-filters');
-  filters.append(layers, area, walkable);
+  filters.append(layers, area, walkable, overland);
 
   function region(layer, selected) {
     for (const tab of layers.children) tab.setAttribute('aria-pressed', String(tab.dataset.id === layer));
@@ -200,12 +203,13 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     if (token !== revision || session.current.location.page !== 'graces') return;
     const restore = refresh && keepPosition();
     reach = result;
-    walkable.disabled = !!reach && !reach.complete;
+    walkable.disabled = overland.disabled = !!reach && !reach.complete;
     walkable.setAttribute('aria-pressed', String(!walkable.disabled && !!view.walkable));
-    if (walkable.disabled) walkable.textContent = '步行路线尚未查全';
+    overland.setAttribute('aria-pressed', String(!overland.disabled && !!view.overland));
+    walkable.textContent = walkable.disabled ? '查询未完成' : anchor ? '全程步行' : '有直达其他赐福的路';
     list.inert = false;
     rows = reach ? walkingChoices(matches, reach, {fixed: anchor.site ? undefined : anchor.grace.id,
-      tail: anchor.site?.access.meters, only: view.walkable, term: query.term}) : matches;
+      tail: anchor.site?.access.meters, only: view.walkable, overland: view.overland, term: query.term}) : matches;
     const fragment = document.createDocumentFragment();
     for (const {id, connected, same, conditional, meters, transfer, guided} of rows) {
       const g = byId.get(id);
@@ -244,7 +248,8 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     }
     list.replaceChildren(fragment);
     if (!rows.length) {
-      const empty = reach?.complete && view.walkable ? '当前范围内没有匹配的步行路线。' : '没有匹配的赐福。';
+      const empty = reach?.complete && (view.walkable || view.overland)
+        ? '当前范围内没有匹配的走法。' : '没有匹配的赐福。';
       list.append(node('p', empty), button('清除筛选', 'reset-area'));
     }
     paintMarks();
@@ -305,12 +310,13 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     batch.hidden = !!item;
     page.append(filters, scope, batch, list);
     walkable.hidden = !!from || ((!!item || pickingEnd) && !anchor);
-    walkable.textContent = pickingEnd ? '仅看可步行的终点' : anchor ? '仅可步行到终点' : '有直达其他赐福的路';
+    overland.hidden = !anchor || walkable.hidden;
     preparing = filters.inert = batch.inert = false;
     if (search.value !== (view.term ?? '')) session.remember({term: search.value});
     const applied = await load();
     if (applied && reach && !view.camera) {
-      const points = rows.filter(row => row.meters != null || row.conditional || row.transfer).map(row => byId.get(row.id).position)
+      const points = rows.filter(row => row.meters != null || row.conditional || row.transfer || row.guided)
+        .map(row => byId.get(row.id).position)
         .filter(position => position?.layer === map.camera()?.plane).map(position => position.point);
       const fixed = (anchor.site ?? anchor.grace).position;
       if (fixed.layer === map.camera()?.plane) points.push(fixed.point);
@@ -318,10 +324,9 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     }
   }
 
-  function filter(walk = session.current.view.walkable) {
+  function filter(change = {}) {
     if (preparing || session.current.location.page !== 'graces') return;
-    session.remember({term: search.value, area: area.value, walkable: walk, scrollTop: 0, focusId: undefined});
-    walkable.setAttribute('aria-pressed', String(!walkable.disabled && !!walk));
+    session.remember({term: search.value, area: area.value, ...change, scrollTop: 0, focusId: undefined});
     return load();
   }
   area.addEventListener('change', () => filter());
@@ -345,9 +350,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       layer = 'all';
       region(layer);
       session.remember({layer});
-      return filter(false);
+      return filter({walkable: false, overland: false});
     }
-    if (action === 'served') return filter(!session.current.view.walkable);
+    if (action === 'served') return filter({walkable: !session.current.view.walkable, overland: false});
+    if (action === 'overland') return filter({overland: !session.current.view.overland, walkable: false});
     if (action === 'locate' || action === 'lit') {
       if (action === 'lit') report((await progress.change('grace', id)).status);
       if (session.current.location.page !== 'graces') return;
