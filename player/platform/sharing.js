@@ -1,3 +1,4 @@
+import {passagePrompt} from './passages.js';
 import {gateLabels, encodeShare, restoreShare, travelBlock, gateFor} from '../../core/dist/journey/index.js';
 
 export function sharePayload(journey, mode, routes) {
@@ -21,7 +22,7 @@ export function openShare(text, routes, graph, facts) {
         blockers.push('请核对传送条件 · 从「' + from.name + '」到「' + to.name + '」。');
       const required = graph.requirements(ref.routeId);
       for (const key of required.gates) {
-        if (!facts.fulfilled.has(key)) blockers.push('请核对' + seals.get(key) + '是否已解除。');
+        if (!facts.fulfilled.has(key)) blockers.push(passagePrompt({id: key, label: seals.get(key)}).reminder);
       }
       if (required.terrain) blockers.push('原路采用陨石坑' + (required.terrain === 'intact' ? '出现前' : '出现后') + '的地形。');
       if (ref.sectionId === 'approach' && graph.direct(from.nodeId, to.nodeId)?.state === 'terrain')

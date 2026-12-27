@@ -1,3 +1,4 @@
+import {passagePrompt} from '../platform/passages.js';
 import {actions, button, node} from './elements.js';
 
 const locations = new WeakMap();
@@ -163,8 +164,9 @@ export function prerequisites(page, access, tail = 0) {
       '这段路只核实了下方地形。请确认游戏中的陨石坑状态。', 'callout'), options);
   }
   for (const gate of access?.gates ?? []) {
-    page.append(node('p', '途中经过' + gate.label + '。', 'secondary'),
-      button(gate.open ? '本周目已解除 · 撤销' : '确认本周目已解除', 'seal', gate.id, gate.open ? 'link' : 'primary'));
+    const {text, action} = passagePrompt(gate);
+    page.append(node('p', text, 'secondary'),
+      button(action, 'seal', gate.id, gate.open ? 'link' : 'primary'));
   }
 }
 
