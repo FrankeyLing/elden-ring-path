@@ -197,9 +197,10 @@ test('reference stops preserve direction, terrain and locks without inventing wa
     assert.throws(() => graceNetwork({...book, waypoints: {nodes: {}, edges: [pair]}}, version, known, null));
 });
 
-test('the two Loretta battles, the hippo and the catacomb seal unlock independently', () => {
+test('nearby battlefields and the two Loretta battles unlock independently', () => {
   const version = {snapshotId: 'test', rulesVersion: 'guide'};
-  const flags = ['flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570'];
+  const flags = ['flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570',
+    'flag:1042550800', 'flag:12030800', 'flag:12020800', 'flag:12010800'];
   for (const key of flags) {
     const book = {schema: 1, ...version, routes: {passage: ['gate', 'exit', 10, 1]},
       pairs: {gate: {exit: 'passage'}}, crater: {},
