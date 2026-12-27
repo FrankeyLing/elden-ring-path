@@ -18,7 +18,7 @@ node launcher/stage.mjs "$Web" "$Data" "$Inventory" "$InventoryDigest" "$NewDire
 
 `stage.mjs` 会逐项核对文件名、属性和副本内容。网页的 `launch.json` 必须使用本机资料目录 `../data/`，并与 `manifest.json` 的程序版本、分发范围、字节数及摘要相符。资料清单的 `projection` 必须为 `player`。内部试装包和正式版都通过同一条命令装配。只有 `audience` 为 `internal` 的试装包才会附上内部使用提示。
 
-制作与网站同版的本机包时，须在网页装配命令中指定正式站址和本机资料目录。成品检查器会按验收记录核对站址和自绘底图。程序从 `/atlas/` 加载，地图和路线都从随包的 `data/` 读取。正式站址用于生成分享链接。
+制作与网站同版的本机包时，须在网页装配命令中指定正式站址和本机资料目录。成品检查器会核对分享站址，并按验收记录逐层检查游戏底图的来源和文件摘要。程序从 `/atlas/` 加载，地图和路线都从随包的 `data/` 读取。正式站址用于生成分享链接。
 
 ```powershell
 node stage.mjs "$InstalledReader" "$Data" "$Web" ../data/ "$Website"
