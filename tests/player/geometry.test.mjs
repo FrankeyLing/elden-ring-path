@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {atlasOffset} from '../../core/dist/catalog/atlas.js';
 import {displayPart, guidedLines, pathView, walkView} from '../../player/views/geometry.js';
 import {guidance, pendingAnchor} from '../../player/views/landmarks.js';
 
@@ -31,14 +32,33 @@ test('crop each registered origin once and leave an ordinary walk unchanged', ()
   assert.deepEqual(displayPart({points}, assets), {points});
 });
 
-test('align both sides of a lift with the correct patch of a stitched atlas', () => {
+test('keep lift landings and nearby pins aligned across the old underground cut', () => {
   const assets = {M01: ['underworld-readable-atlas/underground-native-runtime.webp', 6400, 6912, -512, -2048]};
   const frame = {layer: 'M01', point: [2300, 4500]};
-  for (const [x, y, dy] of [[1650, 4050, -1536], [2850, 4990, -1536], [1649, 4050, -2048],
-    [2850, 4991, -2048], [2132.586, 4384.014, -1536], [2405.615, 4460.487, -1536]]) {
+  for (const [x, y] of [[1650, 4050], [2850, 4990], [1649, 4050], [2850, 4991],
+    [2132.586, 4384.014], [2405.615, 4460.487], [5278.0649, 6673.5182]]) {
     const points = [[x - frame.point[0], 0, frame.point[1] - y]];
     const part = displayPart({points, frame}, assets);
-    assert.deepEqual(part.frame.point, [frame.point[0] - 512, frame.point[1] + dy]);
+    assert.deepEqual(part.frame.point, [1788, 2964]);
+  }
+});
+
+test('correct each known sheet once and preserve unrelated registrations', () => {
+  for (const [layer, sheet, expected] of [
+    ['M01', ['/assets/maps/underworld-readable-atlas/underground-native-runtime.webp',
+      6400, 6912, -512, -2048], [-512, -1536]],
+    ['M10', ['/assets/maps/elden-ring-game-snapshot-review/tiles/M10/map-runtime.webp',
+      5120, 6144, -2816, -2560], [-2816, -1792]],
+  ]) {
+    const [file, w, h, dx, dy] = sheet;
+    const offset = registration => atlasOffset(layer, registration, 5100, 5900);
+    assert.deepEqual(offset(sheet), expected);
+    assert.deepEqual(offset([file, w, h, ...expected]), expected);
+    assert.deepEqual(atlasOffset('M00', sheet, 5100, 5900), [dx, dy]);
+    for (const variant of [
+      ['copy' + file, w, h, dx, dy], [file, w + 1, h, dx, dy], [file, w, h + 1, dx, dy],
+      [file, w, h, dx + 1, dy], [file, w, h, dx, dy + 1],
+    ]) assert.deepEqual(offset(variant), variant.slice(3));
   }
 });
 

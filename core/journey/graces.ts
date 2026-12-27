@@ -107,7 +107,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     // 反查起点时只反转当前地形允许的步行边。实际导航沿登记方向行进。
     const reversed = entries.map(edge => ({...edge, from: edge.to, to: edge.from}));
     const backward = rules && {...rules, noDeparture: rules.noArrival, noArrival: rules.noDeparture};
-    return {forward: createPlanner(entries, rules), incoming: createPlanner(reversed, backward),
+    return {entries, forward: createPlanner(entries, rules), incoming: createPlanner(reversed, backward),
       hint: hints?.(entries)};
   }
 
@@ -270,6 +270,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
   return {rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, pending, direct,
+    walkingEdges: (world?: Terrain) => planners(world).entries.values(),
     byId: (id: string) => walks.get(id),
     returning: (id: string) => returns.get(id),
     starts: () => new Set(outgoing.keys()), destinations: (id: string) => new Set(outgoing.get(id))};

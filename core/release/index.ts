@@ -127,10 +127,36 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     return data;
   }
 
+  const prefixFor = async (id: string) => (await digest(encoder.encode(id))).slice(0, 2);
+
+  // Scan one bucket at a time and keep walks from the same compressed pack together.
+  // 批量读取时逐桶扫描，把同一压缩包内的路线排在一起。
+  async function* routeOrder(ids: Iterable<string>, signal?: AbortSignal) {
+    const buckets = new Map<string, string[]>();
+    for (const id of ids) {
+      signal?.throwIfAborted();
+      const prefix = await prefixFor(id);
+      const group = buckets.get(prefix) ?? [];
+      group.push(id);
+      buckets.set(prefix, group);
+    }
+    for (const prefix of [...buckets.keys()].sort()) {
+      const entries = await table('routes/' + prefix, signal);
+      const packs = new Map<string, string[]>();
+      for (const id of buckets.get(prefix)!) {
+        const key = file(object(entries[id], id).pack, id).sha256;
+        const rows = packs.get(key) ?? [];
+        rows.push(id);
+        packs.set(key, rows);
+      }
+      for (const rows of packs.values()) yield* rows;
+    }
+  }
+
   async function routeEntry(id: string, origin: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
     check(/^[a-z][a-z0-9_-]{0,127}$/.test(id) && !!origin, 'Invalid route request');
-    const prefix = (await digest(encoder.encode(id))).slice(0, 2);
+    const prefix = await prefixFor(id);
     const bucket = await table('routes/' + prefix, signal);
     if (!Object.hasOwn(bucket, id)) throw new ResourceError('missing', id);
     const entry = object(bucket[id], id);
@@ -170,7 +196,7 @@ export async function openEdition(source: Source, expected: Edition, signal?: Ab
     return value;
   }
 
-  return Object.freeze({ version, audience: expected.audience, resource, registry, route, connection });
+  return Object.freeze({ version, audience: expected.audience, resource, registry, route, connection, routeOrder });
 }
 
 export type OpenEdition = Awaited<ReturnType<typeof openEdition>>;

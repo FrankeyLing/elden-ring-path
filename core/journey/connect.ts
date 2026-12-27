@@ -12,7 +12,7 @@ type Proof = {
 };
 type Index = {part: number; point: number};
 type Stop = Index & {distance: number; position: Point; key: string | null};
-type Track = {trace: Trace; evidence: Proof; stops: Stop[]; length: number};
+export type Track = {trace: Trace; evidence: Proof; stops: Stop[]; length: number};
 
 function distance(a: Point, b: Point) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -57,6 +57,12 @@ export async function readTrack(edition: Pick<OpenEdition, 'route' | 'connection
   return track(route as Trace, proof as Proof);
 }
 
+export function reverseStep({evidence, stops}: Track, index: number) {
+  const p = stops[index]!;
+  const link = p.point === 0 ? evidence.links[p.part - 1] : undefined;
+  return {link, allowed: link ? link.reverse : evidence.parts[p.part]!.reverse};
+}
+
 export function connectFrom(start: Track, fromGrace = false) {
   const junctions = new Map<string, Stop>();
   const {evidence, stops} = start;
@@ -67,10 +73,10 @@ export function connectFrom(start: Track, fromGrace = false) {
       const p = stops[i]!;
       if (p.key && !junctions.has(p.key)) junctions.set(p.key, p);
       if (!i) break;
-      const link = p.point === 0 ? evidence.links[p.part - 1]! : undefined;
+      const {link, allowed} = reverseStep(start, i);
       // Keep the reachable side of the first blocked crossing for the map.
       // 地图标出折返时最先受阻的位置，标记落在玩家能走到的这一侧。
-      if (link ? !link.reverse : !evidence.parts[p.part]!.reverse) {
+      if (!allowed) {
         if (link?.kind === 'native_transfer' && link.rise < 0) rim = i - 1;
         obstruction = link ? {stop: p, link} : {stop: p};
         break;
