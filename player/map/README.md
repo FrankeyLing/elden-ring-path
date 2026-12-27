@@ -52,6 +52,7 @@ The map recalculates the automatic route overview when the usable area changes. 
 
 - `setInsets({left, right, top, bottom})` 接收遮挡地图的面板边距，单位为屏幕像素。页面应先设置边距，再调用 `fit(points, options)`。省略点列可显示全图。
 - `camera()` 返回图层 `plane`、逻辑中心 `center`、缩放倍率 `zoom` 和手动操作标记 `manual`。转屏和面板变动会保留逻辑中心。关闭临时查询后可以用 `restore(camera)` 恢复同一图层的视野。
+- 从长途行程打开一段受封印阻挡的步行路线时，地图会暂时保留行程总览。玩家确认通行后，地图会缩放到这段路线。返回总览时，浏览器会恢复原来的视野。
 - `bookmark()` 会记录当前视野、标记、折线、高亮地点和自动缩放范围。玩家预览途经地点后，调用方应先切回书签的 `view.plane` 图层，再调用书签的 `restore()` 恢复行程地图。
 - `focus(point, zoom)` 定位到指定点，省略倍率就沿用当前倍率。`zoom(factor)` 可按比例缩放。更新标记或折线时，地图会保留玩家手动调整过的视野。
 - 玩家可以拖动、滚轮缩放或双指缩放。键盘聚焦地图后，方向键可平移，加减键可缩放，Home 键可查看全图。若页面自带工具栏，可在创建地图时传入 `controls: false`。
