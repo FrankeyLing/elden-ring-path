@@ -23,8 +23,43 @@ test('terrain-dependent walks require an explicit world and a verified forward b
   assert.equal(api.solve(plan, 'intact').walk.score, 52);
   assert.equal(api.solve(plan, 'crater').walk.score, 74);
   assert.equal(api.solve(plan, 'crater').travel.state, 'blocked');
+  assert.equal(api.walkingOrigins('ruins', 1).costs.has('gate'), false);
+  assert.deepEqual(api.walkingOrigins('ruins', 1, 'intact').costs.get('gate'), {meters: 52, transfers: 0});
+  assert.deepEqual(api.walkingOrigins('ruins', 1, 'crater').costs.get('gate'), {meters: 74, transfers: 0});
   assert.throws(() => graceNetwork({...book, pairs: {}}, version, known, null));
   assert.throws(() => graceNetwork(book, version, known, {...version, rule: 'on', graces: [...known]}));
+});
+
+test('walking origins match forward walks, including indirect, one-way and isolated graces', () => {
+  const version = {snapshotId: 'test', rulesVersion: facts.version};
+  const ids = [...known, 'exit', 'island'];
+  const book = {schema: 1, ...version, crater: {}, routes: {
+    ridge: ['gate', 'ruins', 52, 6], lane: ['gate', 'church', 7, 0],
+    steps: ['church', 'ruins', 12, 1], drop: ['ruins', 'exit', 3, 3],
+  }, pairs: {gate: {ruins: 'ridge', church: 'lane'}, church: {ruins: 'steps'}, ruins: {exit: 'drop'}}};
+  const api = graceNetwork(book, version, ids, {...version, rule: rules.rule, graces: ids,
+    noDeparture: [], noArrival: []});
+  const lit = new Set(ids);
+  const result = api.walkingOrigins('ruins', 3);
+  assert.equal(result.complete, true);
+  assert.equal(result.examined, 3);
+  assert.deepEqual(result.costs, new Map([
+    ['ruins', {meters: 0, transfers: 0}],
+    ['church', {meters: 12, transfers: 0}],
+    ['gate', {meters: 19, transfers: 0}],
+  ]));
+  for (const to of ids) {
+    const {costs} = api.walkingOrigins(to, query.budget);
+    for (const from of ids) {
+      const {walk} = api.solve({...query, facts: {...facts, lit}, from, to});
+      assert.equal(costs.has(from), walk.state === 'available');
+      if (costs.has(from)) assert.deepEqual(costs.get(from), {meters: walk.score, transfers: 0});
+    }
+  }
+  assert.equal(api.walkingOrigins('ruins', 1).complete, false);
+  assert.throws(() => api.walkingOrigins('missing', 1), /grace destination/);
+  assert.throws(() => api.walkingOrigins('ruins', 0), /budget/);
+  assert.throws(() => api.walkingOrigins('ruins', 1, 'unknown'), /terrain/);
 });
 
 test('a cheaper walk does not suppress a distinct transfer to the same chest', () => {
