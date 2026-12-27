@@ -70,7 +70,11 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
   let status = 'loading', queued = 0, closed = false, notifications = 0, seen = 0;
   let channel, tail = Promise.resolve();
 
-  const state = () => Object.freeze({status, busy: queued > 0, saved, pending, error,
+  // The empty view keeps the map usable during a read failure. Only a verified profile or real draft can be exported.
+  // 读档失败时，地图可以用空视图继续显示。只有读到的周目和实际暂存的修改可以导出。
+  let temporary = !!beforeWrite;
+  const state = () => Object.freeze({status, busy: queued > 0, saved, pending, error, temporary,
+    canExport: !!pending || (!!saved && !temporary),
     view: pending?.after ?? saved ?? empty, invalidated: notifications !== seen});
 
   function invalidate() {
@@ -136,6 +140,7 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
 
   async function persist(revision, next) {
     await beforeWrite?.();
+    temporary = false;
     const raw = program.encodeProgress(next);
     return atomic(key, decode, revision, next, raw);
   }
@@ -197,7 +202,11 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
       const original = pending;
       return run(() => original === pending ? commit(original) : {status: 'stale', saved, pending});
     },
-    exportText() { return program.encodeProgress(state().view); },
+    exportText() {
+      const {canExport, view} = state();
+      if (!canExport) throw new DOMException('No readable progress to export', 'InvalidStateError');
+      return program.encodeProgress(view);
+    },
     close() {
       if (queued) throw new DOMException('Progress transaction is active', 'InvalidStateError');
       closed = true;

@@ -58,7 +58,15 @@ export function records({page, progress, request, render, report, session}) {
 
   async function show() {
     const token = ++serial;
-    const snapshot = progress.store.state.view;
+    const {view: snapshot, canExport, temporary, pending, saved, status} = progress.store.state;
+    if (!canExport || status === 'unavailable') {
+      const detail = canExport ? '本次读取失败。可以导出上次读到的进度。' : '请检查浏览器是否允许保存网站数据，再重新读取。';
+      const toolbar = actions(button('重新读取周目', temporary ? 'restart' : 'refresh-cycle', null, 'primary'));
+      if (canExport) toolbar.append(button('导出上次的进度', 'export'));
+      toolbar.append(button('返回', 'back'));
+      page.replaceChildren(...title('暂时无法读取本周目', '本周目', detail), toolbar);
+      return;
+    }
     const total = progress.marked('claim').length;
     const edit = node('input');
     edit.placeholder = '角色与周目名称';
@@ -75,6 +83,8 @@ export function records({page, progress, request, render, report, session}) {
     const undo = previewUndo(snapshot, 'import');
     page.replaceChildren(...title('本周目', shelf.label(snapshot), '已领取 ' + total + ' 组奖励'),
       toolbar, picker, showReview());
+    if (pending && (!saved || temporary))
+      page.append(node('p', '本次导出只包含本页暂存的修改。请保留原来的备份，等周目恢复后再合并。'));
     if (shelf.importing) return;
     if (undo.receipt) {
       if (review?.status !== 'saved' || review.other || review.legacy) {
@@ -135,7 +145,9 @@ export function records({page, progress, request, render, report, session}) {
       if (action === 'import') return page.querySelector('#cycle-file').click();
       if (action === 'legacy-report')
         return progress.download(JSON.stringify(review.legacy, null, 2), '交界地行路图-旧记录待核对清单.json');
-      if (action === 'review-claim') {
+      if (action === 'refresh-cycle') {
+        await progress.store.refresh();
+      } else if (action === 'review-claim') {
         if (!progress.pendingClaims().includes(id)) return;
         report((await progress.change('claim', id, false)).status);
         review = null;

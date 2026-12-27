@@ -664,7 +664,7 @@ async function act(action, id, element) {
     case 'cycle': return visit({page: 'cycle', origin: target.origin}, {camera: map.camera()});
     case 'legacy': case 'legacy-report': case 'legacy-open': case 'review-claim':
     case 'import': case 'merge': case 'cancel-import': case 'undo-import': case 'switch':
-    case 'new-character': case 'new-cycle': case 'rename':
+    case 'new-character': case 'new-cycle': case 'rename': case 'refresh-cycle':
       if (target.page !== 'cycle') return;
       if (['switch', 'new-character', 'new-cycle', 'legacy-open'].includes(action)) travelAvailable = false;
       return cycles.perform(action, id);
@@ -863,8 +863,8 @@ async function start() {
     else if (session.current.location.page === 'graces') graces.updateMarks();
   });
   if (session.rejected) toast('链接中的目标无法还原，请重新选择。');
-  if (progress.temporary || progress.store.state.status === 'unavailable')
-    toast('无法读取本周目。可以继续浏览，修改后请导出备份。');
+  if (!demo && !progress.store.state.canExport)
+    toast('暂时无法读取本周目。可以继续浏览，或到“本周目”重新读取。');
   input.disabled = false;
   await render(session.current);
   if (demo) {

@@ -169,5 +169,5 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
     pendingClaims: awards.pending,
     name: (id, kind) => kind === 'todo' && grouped.has(id) ? labels.get(id) + ' · 全部款式与等级' : labels.get(id),
     todoTarget: key => variants.get(key) ?? {itemId: key},
-    rememberTrip, lastTrip, temporary: !!beforeWrite};
+    rememberTrip, lastTrip};
 }
