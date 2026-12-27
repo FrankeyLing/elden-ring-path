@@ -1,6 +1,6 @@
 export { createJourneyQuery, JourneyError, } from './contract.js';
 export { connectFrom, rankConnections, readTrack } from './connect.js';
-export { loadPath, gateFor, gateIds, gateLabels } from './sections.js';
+export { loadPath, readLeg, gateFor, gateIds, gateLabels } from './sections.js';
 export { planPickup, journeyCatalog } from './plan.js';
 export { graceNetwork } from './graces.js';
 export { createPlanner } from './solve.js';

@@ -59,6 +59,24 @@ export function graceDescriptions(graces, counts) {
   return g => labels.get(g.id);
 }
 
+// Keep a zero-distance local start for a pickup, but never count a grace as its own destination.
+// 取物时保留当地起点。同一处赐福不能计为从这里步行可达的另一处赐福。
+export function walkingChoices(matches, reach, {fixed, tail = 0, only, term}) {
+  const rows = [];
+  const filter = only && reach.complete;
+  for (const row of matches) {
+    const cost = reach.costs.get(row.id);
+    if (row.id === fixed) {
+      if (!filter) rows.push({...row, same: true});
+    } else if (cost) rows.push({...row, meters: cost.meters + tail});
+    else if (reach.conditional.has(row.id)) rows.push({...row, conditional: true});
+    else if (!filter) rows.push(row);
+  }
+  const rank = row => row.meters != null ? 0 : row.conditional ? 1 : 2;
+  if (!term) rows.sort((a, b) => rank(a) - rank(b) || (a.meters ?? 0) - (b.meters ?? 0));
+  return rows;
+}
+
 export function graceDirectory({page, progress, graces, counts, map, request, session, locate, report, search}) {
   const byId = new Map(graces.map(g => [g.id, g]));
   const hint = graceDescriptions(graces, counts);
@@ -86,10 +104,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
   const undo = button('撤销', 'undo-graces');
   const batch = actions(button('全选', 'select'), button('全部取消', 'clear'), button('反选', 'invert'), undo);
   const list = node('div', '', 'grace-list');
-  let rows = [], revision = 0, goal, reach, layer, preparing;
+  let rows = [], revision = 0, anchor, reach, layer, preparing;
 
-  // Invalidate old rows before a map download or a new reverse search can yield.
-  // 下载底图或反查步行起点之前先让旧列表失效，避免异步返回时覆盖新选择。
+  // Invalidate old rows before a map download or route query can yield.
+  // 下载底图或查询路线前先让旧列表失效，避免异步返回时覆盖新选择。
   function invalidate() {
     ++revision;
     preparing = true;
@@ -104,6 +122,12 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
   function updateMarks() {
     const lit = rows.filter(row => progress.value('grace', row.id) === true).length;
     summary.textContent = (area.value || '全部地区') + ' · 共 ' + rows.length + ' 处，已点亮 ' + lit + ' 处';
+    if (reach) {
+      const known = rows.filter(row => row.meters != null).length;
+      const pending = rows.filter(row => row.conditional).length;
+      summary.append(' · ' + (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处');
+      if (pending) summary.append(' · 需确认条件 ' + pending + ' 处');
+    }
     for (const el of list.querySelectorAll('[data-action="lit"]')) {
       const current = progress.value('grace', el.dataset.id);
       el.textContent = stateText(current);
@@ -118,21 +142,17 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     const {location, view} = session.current;
     const action = selection();
     const query = {term: search.value, area: area.value, layer: layer === 'all' ? undefined : layer,
-      walkable: !goal && view.walkable, from: location.depart};
+      walkable: !anchor && !walkable.hidden && view.walkable, from: location.depart};
     const token = ++revision;
     list.inert = true;
     for (const el of batch.children) el.disabled = true;
     const matches = await request('graces', query);
     if (token !== revision || session.current.location.page !== 'graces') return;
     list.inert = false;
-    rows = matches;
-    if (reach) {
-      const cost = row => reach.costs.get(row.id)?.meters ?? Infinity;
-      if (view.walkable && reach.complete) rows = rows.filter(row => reach.costs.has(row.id));
-      if (!query.term) rows.sort((a, b) => cost(a) - cost(b));
-    }
+    rows = reach ? walkingChoices(matches, reach, {fixed: anchor.site ? undefined : anchor.grace.id,
+      tail: anchor.site?.access.meters, only: view.walkable, term: query.term}) : matches;
     const fragment = document.createDocumentFragment();
-    for (const {id, connected} of rows) {
+    for (const {id, connected, same, conditional, meters} of rows) {
       const g = byId.get(id);
       const el = node('div', '', 'grace-row');
       const label = g.name + '，' + hint(g);
@@ -144,13 +164,14 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       if (!query.from && g.position) primary.setAttribute('aria-keyshortcuts', 'ArrowRight');
       primary.append(node('strong', g.name), node('small', hint(g)));
       if (g.position) {
-        if (goal) {
-          const approach = reach?.costs.get(id);
-          const text = approach ? '步行 ' + (approach.meters + goal.meters) + ' 米' :
-            !reach?.complete ? '步行待核实' : '暂无完整步行路线';
-          primary.append(node('small', text, approach ? 'distance' : ''));
+        if (reach) {
+          const text = same ? (action === 'end' ? '当前起点' : '当前终点') :
+            meters != null ? '步行 ' + meters + ' 米' : conditional ? '需确认地形或封印' :
+            reach.complete ? '暂无完整步行路线' : '步行待核实';
+          primary.append(node('small', text, meters != null ? 'distance' : ''));
         }
-        const label = action === 'origin' ? '从这里出发' : action === 'end' ? '选作终点' : '步行到这里';
+        const label = action === 'origin' ? '从这里出发' : action === 'destination' ? '步行到这里' :
+          meters != null || conditional ? '选作终点' : '查看附近物品';
         primary.append(node('span', label + ' ›', 'grace-choice'));
       }
       const pin = button('定位', 'locate', id);
@@ -166,7 +187,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     }
     list.replaceChildren(fragment);
     if (!rows.length) {
-      const empty = goal && view.walkable ? '当前范围内没有能步行到「' + goal.grace.name + '」的赐福。' : '没有匹配的赐福。';
+      const empty = reach?.complete && view.walkable ? '当前范围内没有匹配的步行路线。' : '没有匹配的赐福。';
       list.append(node('p', empty), button('清除筛选', 'reset-area'));
     }
     updateMarks();
@@ -176,10 +197,13 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
 
   function syncMap() {
     const layer = map.camera()?.plane;
-    const pins = rows.map(row => byId.get(row.id)).filter(g => g.position && g.position.layer === layer)
+    const pins = rows.filter(row => !row.same).map(row => byId.get(row.id))
+      .filter(g => g.position && g.position.layer === layer)
       .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point}));
-    if (goal?.site?.position.layer === layer) {
-      pins.push({id: 'end', kind: 'end', label: goal.item.name, point: goal.site.position.point});
+    if (anchor) {
+      const position = (anchor.site ?? anchor.grace).position;
+      const kind = selection() === 'end' ? 'start' : 'end';
+      if (position.layer === layer) pins.push({id: kind, kind, label: (anchor.item ?? anchor.grace).name, point: position.point});
     }
     map.setPins(pins);
     const selected = session.current.view.focusId;
@@ -199,17 +223,19 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     const from = byId.get(location.depart);
     const origin = byId.get(location.origin);
     const item = detail?.item;
-    const local = detail?.state === 'resolved' ? detail.origin : detail?.state === 'grace' ? item : undefined;
-    goal = local?.position && {grace: local, item, site: detail.site, meters: detail.site?.access.meters ?? 0};
+    const pickingEnd = selection() === 'end';
+    const local = pickingEnd ? origin : detail?.state === 'resolved' ? detail.origin :
+      detail?.state === 'grace' ? item : undefined;
+    anchor = local?.position && {grace: local, item, site: detail?.site};
     reach = undefined;
     layer = selectedLayer;
     region(layer, view.area);
     const head = item ? itinerary(origin, item, {picking: true, note: detail.site?.name ?? hint(item)}) : null;
-    const intro = goal && detail.site ? '先走到「' + local.name + '」，再走 ' + goal.meters + ' 米到领取点。' :
+    const intro = anchor?.site ? '先走到「' + local.name + '」，再走 ' + anchor.site.access.meters + ' 米到领取点。' :
       '点名称或地图标记选择起点。勾选只登记本周目点亮的赐福。';
-    const heading = from ? '从' + from.name + '步行' : selection() === 'end' ? '选择终点' : '选择起点';
-    const guide = from ? '选择有直达步行记录的赐福。' : selection() === 'end' ?
-      '从「' + origin.name + '」出发，点赐福查看附近物品。' : intro;
+    const heading = from ? '从' + from.name + '步行' : pickingEnd ? '选择终点' : '选择起点';
+    const guide = from ? '选择有直达步行记录的赐福。' : pickingEnd ?
+      '从「' + origin.name + '」出发。点选暂无步行路线的赐福也能查看附近物品。' : intro;
     if (head) page.replaceChildren(head, node('p', guide, 'subtitle'));
     else page.replaceChildren(...title(heading, '本周目  /  赐福', guide));
     const scope = node('div', '', 'grace-scope');
@@ -221,24 +247,29 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     }
     batch.hidden = !!item;
     page.append(filters, scope, batch, list);
-    walkable.hidden = !!from || (!!item && !goal) || selection() === 'end';
-    walkable.textContent = goal ? '仅可步行到终点' : '有直达其他赐福的路';
-    walkable.setAttribute('aria-pressed', String(!!view.walkable));
-    if (goal) {
-      const to = local.id;
-      const result = await session.load('walking-origins/' + to, signal =>
-        request('walking-origins', {to, world: location.world}, signal));
+    walkable.hidden = !!from || ((!!item || pickingEnd) && !anchor);
+    walkable.textContent = pickingEnd ? '仅看可步行的终点' : anchor ? '仅可步行到终点' : '有直达其他赐福的路';
+    if (anchor) {
+      const action = pickingEnd ? 'walking-destinations' : 'walking-origins';
+      const endpoint = pickingEnd ? {from: local.id} : {to: local.id};
+      const pickup = anchor.site?.access.routeId;
+      const opened = progress.marked('mechanism');
+      const key = [action, local.id, location.world, pickup, ...opened].join('/');
+      const result = await session.load(key, signal => request(action, {...endpoint, world: location.world, opened, pickup}, signal));
       if (token !== revision) return;
       reach = result;
     }
     walkable.disabled = !!reach && !reach.complete;
-    if (walkable.disabled) walkable.textContent = '步行起点尚未查全';
+    walkable.setAttribute('aria-pressed', String(!walkable.disabled && !!view.walkable));
+    if (walkable.disabled) walkable.textContent = '步行路线尚未查全';
     preparing = filters.inert = batch.inert = false;
     if (search.value !== (view.term ?? '')) session.remember({term: search.value});
     const applied = await load();
     if (applied && reach && !view.camera) {
-      const points = rows.filter(row => reach.costs.has(row.id)).map(row => byId.get(row.id).position)
+      const points = rows.filter(row => row.meters != null || row.conditional).map(row => byId.get(row.id).position)
         .filter(position => position?.layer === map.camera()?.plane).map(position => position.point);
+      const fixed = (anchor.site ?? anchor.grace).position;
+      if (fixed.layer === map.camera()?.plane) points.push(fixed.point);
       if (points.length) map.fit(points, {maxZoom: 1.6, padding: 48});
     }
   }
@@ -246,7 +277,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
   function filter(walk = session.current.view.walkable) {
     if (preparing || session.current.location.page !== 'graces') return;
     session.remember({term: search.value, area: area.value, walkable: walk, scrollTop: 0, focusId: undefined});
-    walkable.setAttribute('aria-pressed', String(!!walk));
+    walkable.setAttribute('aria-pressed', String(!walkable.disabled && !!walk));
     return load();
   }
   area.addEventListener('change', () => filter());

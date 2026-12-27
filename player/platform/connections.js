@@ -223,7 +223,7 @@ function commonAnchor(session, track, site, parts) {
   return previous && previous.every((x, i) => Math.abs(anchor[i] - x) < 0.001) ? anchor : null;
 }
 
-export function createConnections(edition, catalog, pickups) {
+export function createConnections(edition, catalog, pickups, network) {
   const starts = new Map();
   for (const entry of pickups) {
     const {routeId, origin} = entry[1];
@@ -242,7 +242,11 @@ export function createConnections(edition, catalog, pickups) {
     const target = only && pickups.get(only.siteId);
     let nearby = fromGrace || access?.routeId ? starts.get(origin) ?? [] : [];
     if (only) nearby = nearby.length && target?.routeId && target.origin === origin ? [[only.siteId, target]] : [];
-    const queue = candidates(catalog, nearby, source, context);
+    // A common turn on the map cannot bridge two different versions of the ground.
+    // 接续的两段必须属于当前地形，并且沿途封印已解除。
+    const ready = row => !network.pending(row?.routeId, input.world, context.mechanisms);
+    const choices = fromGrace || ready(access) ? nearby.filter(([, row]) => ready(row)) : [];
+    const queue = candidates(catalog, choices, source, context);
     const restart = queue.reduce((best, group) => !best || group.access.meters < best.access.meters ? group : best, null);
     return {...context, queue, restart};
   }
@@ -253,7 +257,7 @@ export function createConnections(edition, catalog, pickups) {
     if (![budget, limit].every(n => Number.isSafeInteger(n) && n > 0)) throw new RangeError('Invalid search budget');
     signal?.throwIfAborted();
     const token = ++serial;
-    const key = JSON.stringify([siteId, !!fromGrace, origin, todo, claims, mechanisms, input.only]);
+    const key = JSON.stringify([siteId, !!fromGrace, origin, todo, claims, mechanisms, input.only, input.world]);
     const session = cursor && cursor === current?.cursor && key === current.key ? current : begin(key, input);
     current = session;
     function active() {

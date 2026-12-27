@@ -28,7 +28,8 @@ export function searchLimit(value = defaultLimit) {
 export function localAccess(source, selection, graph, budget) {
   const {origin, revision, lit, available, world} = selection;
   const facts = {version: source.rulesVersion, lit: new Set(lit), keys: 0,
-    fulfilled: new Set(available && graph.rules ? [graph.rules.rule] : [])};
+    fulfilled: new Set(selection.opened)};
+  if (available && graph.rules) facts.fulfilled.add(graph.rules.rule);
   return {origin, revision, facts, world, preference: 'balanced', budget};
 }
 
@@ -70,6 +71,7 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
   if (reach && !reach.complete)
     throw Object.assign(new Error('Incomplete origin sweep'), {code: 'budget', examined: reach.examined});
   const costs = reach?.costs;
+  const ready = site => !graph.pending(site.access.routeId, world, facts.fulfilled);
   const batch = catalog.choicePage(item.id, filters, offset, 30, {
     groupScenes: true,
     usedMausoleums: new Set(selection.used),
@@ -77,13 +79,13 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
     origins: origins && origin ? new Set([origin]) : undefined,
     approaches: costs,
     guided: guided ? site => (site.access.level === 'here' || !!site.access.routeId) &&
-      (!origin || costs.has(site.access.origin)) : undefined,
+      (!origin || costs.has(site.access.origin) && ready(site)) : undefined,
   });
   const hints = batch.rows.length > 1 ? disambiguate(catalog.choices(item.id, filters)) : new Map();
   const describe = ({target, site, source, recordId}) => ({
     target, site, recordId, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
     form: !filters.form && catalog.forms(item.id).length ? catalog.atSite(item.id, site.siteId).name : undefined,
-    hint: hints.get(site.siteId), approach: costs?.get(site.access.origin),
+    hint: hints.get(site.siteId), approach: ready(site) ? costs?.get(site.access.origin) : undefined,
   });
   const choices = batch.rows.map(row => row.alternatives
     ? {...describe(row), alternatives: row.alternatives.map(describe)} : describe(row));
