@@ -827,7 +827,8 @@ async function start() {
   const root = new URL(config.root, document.baseURI).href;
   const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
   const index = await request('catalog');
-  directory = {...index, ...metadata, publicUrl: publicAddress(config.publicUrl, location)};
+  const offline = config.pin.audience === 'public' && config.root === '../data/';
+  directory = {...index, ...metadata, publicUrl: publicAddress(config.publicUrl, location, offline)};
   progress = await cycle(index, metadata.version.snapshotId, incoming => {
     const arrivals = Object.values(incoming.records).filter(row => row.kind === 'journey');
     if (arrivals.length) return request('verify-arrivals', arrivals);

@@ -44,12 +44,14 @@ function copyBox(label, text) {
   return box;
 }
 
-export function publicAddress(configured, page) {
+export function publicAddress(configured, page, offline = false) {
   if (typeof configured !== 'string') return null;
   try {
     const url = new URL(configured);
     const host = url.hostname;
-    if (url.protocol !== 'https:' || url.origin !== page.origin || url.pathname !== page.pathname ||
+    const installed = offline && page.origin === 'http://127.0.0.1:48620' && page.pathname === '/atlas/';
+    if (!installed && (url.origin !== page.origin || url.pathname !== page.pathname)) return null;
+    if (url.protocol !== 'https:' ||
         url.username || url.password || url.search || url.hash || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host) ||
         /\.(?:localhost|internal|local|lan|home|arpa)$/i.test(host)) return null;
     return url.href;

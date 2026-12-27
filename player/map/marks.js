@@ -288,6 +288,8 @@ function placeLabel(ctx, slot, label, bounds, occupied, segments) {
 export function drawPins(ctx, layer, items, selected, project, bounds, zoom, segments) {
   const slots = arrange(items, selected, project, bounds, zoom >= 0.65);
   const occupied = slots.concat(bounds.controls ?? []);
+  const showRuler = bounds.legend && !slots.some(pin => overlaps(pin, bounds.legend));
+  if (showRuler) occupied.push(bounds.legend);
   const existing = new Map(Array.from(layer.children, el => [el.dataset.id, el]));
   ctx.font = '600 13px system-ui';
   for (const slot of slots) {
@@ -325,4 +327,5 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     if (!el.isConnected) layer.append(el);
   }
   for (const el of existing.values()) el.remove();
+  return showRuler;
 }
