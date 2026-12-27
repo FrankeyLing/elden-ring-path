@@ -109,7 +109,20 @@ export function gateFor(gap) {
     return { id: 'flag:' + rule.flag, label: rule.label, keys: rule.keys, key: rule.key };
 }
 export function gateLabels() {
-    return durable.map(({ flag, label }) => ['flag:' + flag, label]);
+    // A battle can close several exits. Confirm it once per cycle, independently of nearby doors.
+    // 同一场战斗可能封住多个出口。每周目只确认一次战场解封，附近的门单独记录。
+    return [
+        ...durable.map(({ flag, label }) => ['flag:' + flag, label]),
+        ['flag:10000850', '玛尔基特的战场封锁（击败「恶兆妖鬼」玛尔基特后解除）'],
+        ['stormveil:portcullis-open', '史东薇尔正门的铁闸（门卫或门旁小屋的拉杆可以升起铁闸）'],
+        ['flag:10000800', '葛瑞克的战场封锁（击败「接肢」葛瑞克后解除）'],
+        ['flag:10008540', '史东薇尔城的圣堂双扇门（须从葛瑞克的战场一侧推开）'],
+        ['flag:1051570800', '索尔城屋顶的封锁（击败老将尼奥后解除）'],
+        ['flag:12020850', '仿身泪滴的战场封锁（击败仿身泪滴后解除）'],
+        ['flag:35000800', '弃置恶兆的大教堂封锁（击败「恶兆之子」蒙格后解除）'],
+        ['flag:39200800', '古遗迹断崖的封锁（击败「熔岩土龙」马卡尔后解除）'],
+        ['flag:2044450800', '花蕾教堂的封锁（击败「花蕾圣女」萝蜜娜后解除）'],
+    ];
 }
 export function gateIds() {
     return gateLabels().map(([id]) => id);
