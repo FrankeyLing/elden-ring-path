@@ -27,6 +27,31 @@ test('browsing destinations preserves direction, unlock changes and limited sear
   assert.equal(planner.walkTo(start).state, 'blocked');
 });
 
+test('a preview never displaces or unlocks the current walk while browsing the same start', () => {
+  let probes = 0;
+  class Conditions extends Set {
+    has(value) { probes++; return super.has(value); }
+  }
+  const planner = createPlanner([walk, {...last, conditions: ['open']}], null);
+  const request = (fulfilled, from = 'gate') => planner.walkTo({
+    ...query, from, facts: {...facts, keys: 0, lit: new Set(), fulfilled: new Conditions(fulfilled)},
+  });
+  assert.equal(request([]).state, 'blocked');
+  assert.equal(request(['open', 'extra']).score, 12.5);
+  assert.equal(probes, 2);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(request([]).state, 'blocked');
+    assert.equal(request(['extra', 'open']).score, 12.5);
+  }
+  assert.equal(probes, 2);
+  assert.equal(request(['extra']).state, 'blocked');
+  assert.equal(request([]).state, 'blocked');
+  assert.equal(probes, 4);
+  assert.equal(request(['open', 'extra'], 'ruins').score, 12);
+  assert.equal(request([], 'ruins').state, 'blocked');
+  assert.equal(probes, 6);
+});
+
 test('terrain-dependent walks require an explicit world and a verified forward binding', () => {
   const version = {snapshotId: 'test', rulesVersion: 'first'};
   const book = {schema: 1, ...version, routes: {ridge: ['gate', 'ruins', 52, 6]},

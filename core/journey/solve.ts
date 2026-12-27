@@ -145,23 +145,27 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
     return run(query, query.to);
   }
 
-  // Reuse one settled search when the player browses destinations from the same start.
-  // 玩家从同一起点浏览不同终点时，复用一次搜索已确定的路线。
-  let row: {key: string; paths: Map<string, Candidate>} | undefined;
+  // Keep the actual and preview searches together. Switching origins releases both trees.
+  // 同一起点交替查询实际走法和开门后的预览时，各自复用搜索结果。换起点就释放两份记录。
+  type Row = {from: string; key: string; paths: Map<string, Candidate>};
+  let recent: Row | undefined;
+  let previous: Row | undefined;
   function walkTo(query: Search) {
     const {from, to, facts, budget, preference} = query;
     check(label(to), 'destination');
     if (facts.keys !== 0 || facts.lit.size || budget < simpleBudget) return solve(query).walk;
-    const key = JSON.stringify([from, preference, budget, facts.version, [...facts.fulfilled].sort()]);
-    if (row?.key !== key) {
+    const key = JSON.stringify([preference, budget, facts.version, [...facts.fulfilled].sort()]);
+    if (recent?.from === from && previous?.key === key) [recent, previous] = [previous, recent];
+    if (recent?.from !== from || recent.key !== key) {
       const paths = new Map<string, Candidate>();
       const result = run(query, undefined, candidate => {
         if (!paths.has(candidate.node)) paths.set(candidate.node, candidate);
       });
       if (result.walk.state === 'budget') return {state: 'budget'} as const;
-      row = {key, paths};
+      previous = recent?.from === from ? recent : undefined;
+      recent = {from, key, paths};
     }
-    const path = row.paths.get(to);
+    const path = recent.paths.get(to);
     return path ? {state: 'available' as const, route: path.route.slice(), score: path.score} :
       {state: 'blocked' as const};
   }
