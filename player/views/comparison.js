@@ -134,9 +134,10 @@ function option(mode, label, plan, notices) {
   card.append(node('strong', label));
   if (card.disabled) {
     const waiting = result.reason === 'missing-approach' && ['terrain', 'locked'].includes(plan.access?.state);
-    const guided = mode === 'walk' && plan.access?.waypoints?.some(p => p.directions);
+    const guided = mode === 'walk' && plan.access?.waypoints?.some(p => p.directions || p.walk);
+    const detour = guided && plan.access.state === 'locked';
     const permission = mode === 'travel' && plan.confirm && !plan.confirm.missing.length;
-    card.append(node('small', guided ? '下方有分段走法' : permission ? '请确认游戏当前允许传送' :
+    card.append(node('small', detour ? '可按上方指引绕行' : guided ? '下方有分段走法' : permission ? '请确认游戏当前允许传送' :
       waiting ? '请先确认沿途通行条件' : reasons[result.reason] ?? '暂时无法连接'));
     return card;
   }
@@ -153,6 +154,8 @@ function option(mode, label, plan, notices) {
 }
 
 export function prerequisites(page, access, tail = 0) {
+  if (access?.state === 'locked' && access.waypoints)
+    page.append(node('strong', '另一条路线 · 通行条件'));
   if (access?.state === 'terrain') {
     const options = actions();
     for (const [key, label] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
@@ -234,7 +237,7 @@ export function graceTravel(page, travel) {
 
 function waypoints(page, points, crossing) {
   const block = node('section', '', 'waypoints');
-  const guided = points.some(point => point.directions);
+  const guided = points.some(point => point.directions || point.walk);
   const complete = points.slice(0, -1).every(point => point.directions || point.walk);
   const conditions = [...new Set(points.flatMap(point => point.requires ?? []))];
   block.append(node('strong', complete ? '沿途走法 · 不用传送' : '途经地点参考'));
@@ -244,7 +247,7 @@ function waypoints(page, points, crossing) {
     const summary = [walks && walks + ' 段可跟线走', instructions && instructions + ' 段按文字走'].filter(Boolean);
     block.append(node('small', summary.join(' · '), 'passage-summary'));
     const key = node('div', '', 'passage-key');
-      if (walks) key.append(node('span', '沿金色实线走', 'passage-walk'));
+    if (walks) key.append(node('span', '沿金色实线走', 'passage-walk'));
     if (instructions) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
     block.append(key);
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));

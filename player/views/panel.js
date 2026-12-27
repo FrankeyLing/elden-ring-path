@@ -40,6 +40,7 @@ export function grace(page, detail, origin, hint, lit) {
   } else {
     page.replaceChildren(itinerary(origin, item, {edit: button('换起点', 'graces'), note: hint(item)}));
     if (approach?.state === 'locked') {
+      if (approach.waypoints) coverage(page, approach, origin, item);
       prerequisites(page, approach);
     } else if (approach?.state === 'available' || approach?.state === 'terrain') {
       const label = approach.state === 'terrain' ? '确认地形并查看步行路线' :
@@ -194,6 +195,7 @@ function stepList(page, steps, start = 0, end = steps.length) {
 
 export function terrain(page, detail) {
   page.replaceChildren(...title(detail.item.name, '赐福间步行', '从「' + detail.origin.name + '」出发'));
+  if (detail.waypoints) coverage(page, detail, detail.origin, detail.item);
   prerequisites(page, detail);
 }
 
@@ -337,7 +339,11 @@ export function guide(page, detail, walk, active, progress, view) {
     page.replaceChildren(itinerary(walk.plan.origin, item, {
       edit: button('从其他赐福出发', 'graces'), note: site.name,
     }), node('div', where, 'eyebrow'));
-    if (localOnly && walk.plan.origin.id !== origin.id) {
+    const access = walk.plan.access;
+    if (access?.state === 'locked' && access.waypoints) {
+      page.append(node('div', '可先绕行到「' + origin.name + '」，再按当地攻略取物。', 'secondary'));
+      coverage(page, access, walk.plan.origin, origin);
+    } else if (localOnly && walk.plan.origin.id !== origin.id) {
       page.append(node('div', '下方显示当地攻略，从「' + origin.name + '」开始，不含前段路程。', 'secondary'));
     }
   } else page.replaceChildren(...title(item.name, where, site.name));

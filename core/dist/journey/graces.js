@@ -237,13 +237,12 @@ export function graceNetwork(book, version, ids, policy) {
         }
         if (Object.keys(costs).length)
             return { state: 'terrain', costs };
-        if (missing)
-            return { state: 'locked', gates: missing };
+        const result = missing ? { state: 'locked', gates: missing } : current;
         if (pending(pickup, world, opened))
-            return current;
+            return result;
         const waypoints = planners(world).hint?.path({ from, to, budget, preference: 'balanced',
-            facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } }, seals);
-        return waypoints ? { ...current, waypoints } : current;
+            facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } }, missing ? undefined : seals);
+        return waypoints ? { ...result, waypoints } : result;
     }
     function direct(from, to, terrain) {
         const id = book.pairs[from]?.[to];
