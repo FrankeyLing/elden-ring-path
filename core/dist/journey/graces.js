@@ -83,7 +83,8 @@ export function graceNetwork(book, version, ids, policy) {
         // Reverse only the terrain-approved walks for the origin lookup. Navigation keeps the recorded direction.
         // 反查起点时只反转当前地形允许的步行边。实际导航沿登记方向行进。
         const reversed = entries.map(edge => ({ ...edge, from: edge.to, to: edge.from }));
-        return { forward: createPlanner(entries, rules), incoming: createPlanner(reversed, null),
+        const backward = rules && { ...rules, noDeparture: rules.noArrival, noArrival: rules.noDeparture };
+        return { forward: createPlanner(entries, rules), incoming: createPlanner(reversed, backward),
             hint: hints?.(entries) };
     }
     const stable = network();
@@ -110,6 +111,57 @@ export function graceNetwork(book, version, ids, policy) {
     }
     function requirements(id) {
         return { terrain: id ? terrain.get(id) : undefined, gates: id ? locks.get(id) ?? [] : [] };
+    }
+    // Try the player's actual unlocks first. A preview must never mark a grace or open a gate.
+    // 先用玩家已点亮的赐福试算。预览不会写入赐福或解除封印。
+    function preview(query, world) {
+        const { from, to, facts } = query;
+        if (!rules || from === to || facts.version !== rules.version)
+            return;
+        const allowed = facts.fulfilled.has(rules.rule);
+        const fulfilled = new Set(facts.fulfilled).add(rules.rule);
+        const unlit = [from, to].filter(id => !facts.lit.has(id) && rules.graces.has(id));
+        const choices = [[], ...unlit.map(id => [id])];
+        if (unlit.length === 2)
+            choices.push(unlit);
+        let best;
+        for (const missing of choices) {
+            if (best && missing.length > best.missing.length)
+                break;
+            const lit = new Set([...facts.lit, ...missing]);
+            if (lit.size < 2 || (allowed && !missing.length))
+                continue;
+            const { travel } = solve({ ...query, facts: { ...facts, lit, fulfilled } }, world);
+            if (travel.state === 'budget')
+                return;
+            if (travel.state !== 'available')
+                continue;
+            const index = travel.route.findIndex(edge => edge.kind === 'travel');
+            const jump = travel.route[index];
+            const before = travel.route.slice(0, index).reduce((sum, edge) => sum + edge.cost, 0);
+            const after = travel.score - before - jump.cost;
+            if (!best || before + after < best.before + best.after)
+                best = { origin: from, from: jump.from, to: jump.to, allowed, missing, before, after };
+        }
+        return best;
+    }
+    function range(id, reverse, query, world, pickup) {
+        const { facts, budget } = query;
+        const walk = walkingRange(id, reverse, budget, world, facts.fulfilled, pickup);
+        const allowed = !!rules && facts.fulfilled.has(rules.rule);
+        const transfers = new Map();
+        const paths = planners(world);
+        const ready = !pending(pickup, world, facts.fulfilled);
+        const guided = ready ? paths.hint?.range({ ...query, from: id }, reverse) : undefined;
+        if (ready && rules && facts.lit.size > 1) {
+            const planner = paths[reverse ? 'incoming' : 'forward'];
+            const fulfilled = new Set(facts.fulfilled).add(rules.rule);
+            const travel = planner.approaches({ ...query, from: id, facts: { ...facts, fulfilled } });
+            for (const [key, cost] of travel.costs)
+                if (cost.transfers)
+                    transfers.set(key, cost);
+        }
+        return { ...walk, allowed, transfers, guided };
     }
     function pending(id, world, opened) {
         const required = requirements(id);
@@ -186,7 +238,9 @@ export function graceNetwork(book, version, ids, policy) {
             return { state: 'terrain', costs };
         if (missing)
             return { state: 'locked', gates: missing };
-        const waypoints = planners(world).hint?.({ from, to, budget, preference: 'balanced',
+        if (pending(pickup, world, opened))
+            return current;
+        const waypoints = planners(world).hint?.path({ from, to, budget, preference: 'balanced',
             facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } });
         return waypoints ? { ...current, waypoints } : current;
     }
@@ -207,7 +261,7 @@ export function graceNetwork(book, version, ids, policy) {
         check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
         return { state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id) };
     }
-    return { rules, solve, approaches, walkingOrigins, walkingRange, inspect, requirements, pending, direct,
+    return { rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, pending, direct,
         byId: (id) => walks.get(id),
         returning: (id) => returns.get(id),
         starts: () => new Set(outgoing.keys()), destinations: (id) => new Set(outgoing.get(id)) };

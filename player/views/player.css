@@ -175,6 +175,9 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   display: block; margin-top: 4px; color: var(--muted); font-size: .86rem; line-height: 1.55;
 }
 .waypoints ol { margin: 8px 0 0; padding: 0; }
+.waypoints .directions, .waypoints [data-action="travel-walk"] { grid-column: 1 / -1; margin: 0; }
+.waypoints .directions { font-size: .92rem; line-height: 1.7; }
+.passage-condition { color: var(--gold); margin: .55rem 0; font-size: .9rem; }
 .waypoints li {
   display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px; min-height: 44px;
@@ -189,6 +192,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 [data-action="waypoint"][aria-pressed="true"] { color: var(--ink); background: var(--jade); }
 .waypoints li:has([aria-pressed="true"]) { color: var(--jade); }
 .travel-confirm { margin-top: 8px; }
+.travel-preview { line-height: 1.5; }
 #page > .travel-confirm { margin-bottom: 12px; }
 .travel-confirm button { width: 100%; margin-top: 8px; color: var(--ink); font-weight: 600; background: var(--gold); }
 .travel-confirm button:hover { background: #f5ddab; }
@@ -277,6 +281,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .grace-row .distance { color: var(--gold); }
 .grace-row strong { font-size: 1rem; }
 .grace-row small { display: block; color: var(--muted); }
+.grace-row .via-travel { color: var(--jade); }
 .grace-row [role="checkbox"] { border: 1px solid var(--rim); min-width: 4.6em; color: var(--muted); }
 .grace-row [aria-checked="true"] { background: var(--gold); color: var(--ink); }
 .grace-row [aria-checked="false"] { color: #f9bda1; }

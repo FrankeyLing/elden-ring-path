@@ -52,12 +52,12 @@ export function grace(page, detail, origin, hint, lit) {
         '尚未收录步行路线。';
       page.append(node('p', info, 'secondary'));
     }
-    graceTravel(page, detail.travel);
     if (approach?.state === 'blocked') {
       coverage(page, approach, origin, item, {transfer: detail.travel?.state === 'available'});
       if (approach.departures > 0)
         page.append(button('查看可步行的终点 · ' + approach.departures + ' 处', 'reachable', null, 'link'));
     }
+    graceTravel(page, detail.travel);
   }
   page.append(mark);
 }
@@ -364,7 +364,7 @@ export function guide(page, detail, walk, active, progress, view) {
     const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) prerequisites(page, walk.plan.access?.local ?? walk.plan.access, site.access.meters);
-    if (compare) approaches(page, walk.plan, {steps, opened, planes, keys});
+    if (compare) approaches(page, walk.plan, {steps, opened, planes, keys, pickupMeters: site.access.meters});
     const start = (walk.origin ?? origin).name;
     page.append(node('p', (localOnly ? '当地路段 · ' : '') + '从「' + start + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));

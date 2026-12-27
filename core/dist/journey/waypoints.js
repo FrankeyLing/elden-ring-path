@@ -11,23 +11,55 @@ export function itineraryHints(book, graces, outgoing) {
     for (const [id, name] of names)
         check(label(id) && label(name) && !graces.has(id), 'waypoint name');
     const known = (id) => graces.has(id) || names.has(id);
-    const edges = book.edges.map(pair => {
+    const instructions = new Map();
+    const key = (a, b) => 'waypoint:' + JSON.stringify([a, b]);
+    for (const [a, b, directions, requires] of book.directions ?? []) {
+        check(known(a) && known(b) && a !== b && label(directions) && Array.isArray(requires)
+            && requires.every(label) && !instructions.has(key(a, b)), 'passage directions');
+        instructions.set(key(a, b), { directions, requires });
+    }
+    const pairs = [...book.edges, ...(book.directions ?? []).map(([a, b]) => [a, b])];
+    const edges = new Map();
+    for (const pair of pairs) {
         check(Array.isArray(pair) && pair.length === 2, 'waypoint pair');
         const [from, to] = pair;
         check(known(from) && known(to) && !outgoing.get(from)?.has(to), 'waypoint direction');
-        return { id: 'waypoint:' + JSON.stringify(pair), from, to, risk: 0, cost: 1 };
-    });
-    if (!edges.length)
+        const id = key(from, to);
+        // A chain of usable instructions wins over a bare pair of place names.
+        // 有逐段走法时优先选用，避免只有地名的近路挤掉完整指引。
+        edges.set(id, { id, from, to, risk: 0, cost: instructions.has(id) ? 1 : graces.size + names.size + 1 });
+    }
+    if (!edges.size)
         return;
     // Minimize uncovered sections first. The existing planner breaks ties by number of legs.
     // 先让缺少轨迹的段数最少，同分时由现有规划器选择段数更少的行程。
     return (walks) => {
-        const planner = createPlanner([...edges, ...walks.map(edge => ({ ...edge, cost: 0 }))], null);
-        return (query) => {
+        const entries = [...edges.values(), ...walks.map(edge => ({ ...edge, cost: 0 }))];
+        const planner = createPlanner(entries, null);
+        const incoming = createPlanner(entries.map(edge => ({ ...edge, from: edge.to, to: edge.from })), null);
+        function range(query, reverse) {
+            const { costs } = (reverse ? incoming : planner).approaches(query);
+            const guided = new Set();
+            for (const [id, { meters: penalty }] of costs)
+                if (graces.has(id) && penalty > 0 && penalty <= graces.size + names.size)
+                    guided.add(id);
+            return guided;
+        }
+        function path(query) {
             const { walk } = planner.solve(query);
             if (walk.state !== 'available' || !walk.score)
                 return;
-            return [query.from, ...walk.route.map(edge => edge.to)].map(id => names.has(id) ? { id, name: names.get(id) } : { id });
-        };
+            const guided = walk.route.some(edge => instructions.has(edge.id));
+            return [query.from, ...walk.route.map(edge => edge.to)].map((id, index) => {
+                const edge = walk.route[index];
+                const point = names.has(id) ? { id, name: names.get(id) } : { id };
+                if (!guided || !edge)
+                    return point;
+                if (!edges.has(edge.id))
+                    return { ...point, walk: edge.to };
+                return { ...point, ...instructions.get(edge.id) };
+            });
+        }
+        return { path, range };
     };
 }
