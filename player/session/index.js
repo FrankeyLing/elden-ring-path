@@ -96,7 +96,7 @@ function reading(value) {
   const rules = {
     panel: panel => ['closed', 'summary', 'reading'].includes(panel), fromKit: flag => typeof flag === 'boolean',
     scrollTop: y => Number.isFinite(y) && y >= 0,
-    term: text, area: text, walkable: v => typeof v === 'boolean',
+    term: text, area: text, layer: value => ['all', 'M00', 'M01', 'M10'].includes(value), walkable: v => typeof v === 'boolean',
     unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
     approach: identifier, closedMethods: value => Array.isArray(value) && value.every(identifier),

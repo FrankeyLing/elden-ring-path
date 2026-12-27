@@ -2,7 +2,9 @@ import {button, node, row} from './elements.js';
 
 export function aroundGrace(page, groups, progress, session) {
   if (!groups.length) return;
-  page.append(node('h2', '从这里出发 · ' + groups.length + ' 组来源'));
+  const heading = session.current.location.origin ? '附近可取 · ' : '从这里出发 · ';
+  page.append(node('h2', heading + groups.length + ' 组来源'));
+  if (session.current.location.origin) page.append(node('p', '下列距离从这处赐福算起。选中物品后可比较两种走法。', 'secondary'));
   const methods = new Map();
   for (const group of groups) {
     if (!methods.has(group.method)) methods.set(group.method, []);

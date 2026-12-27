@@ -4,6 +4,10 @@ The planner supplies both options for the same pickup. `panel.js` passes the sel
 
 规划器会为同一个领取点返回两种走法。`panel.js` 把当前步骤、机关状态和剩余的钥匙需求交给 `comparison.js`。玩家选中走法后，下方的详细步骤就会切换。暂时无法选用的走法会显示规划器给出的原因。
 
+The origin picker uses the planner’s reverse walking search from the local grace. Each distance includes the fixed pickup leg. If the approach is unavailable, the guide identifies both ends of the missing leg and labels the local distance separately.
+
+玩家更换起点时，规划器会从当地赐福沿步行路段反向查找可用起点。列表显示的距离包含到领取点的末段。如果前段缺失，手册会标明缺失路段的两端，并单独列出当地距离。
+
 Each approach lists the changes of map layer and fast travel instructions before the total walking distance and number of trips. A crossing can move into the common list only once for each match of route and direction. The comparison reads both plans from the index and uses the selected pickup trace for their common last section.
 
 每张卡都会先列出换层位置和传送动作，再显示累计步行距离和传送次数。两条路经过同一条路段时，只有行进方向相同的两次经过才会合并显示。比较两条路时，页面会读取索引中的路段信息，再复用当前走法的末段轨迹，所以不用下载另一条路的全部坐标。

@@ -200,17 +200,49 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .filter { margin: 14px 0; gap: 6px; }
 .filter button { font-size: .88rem; padding: 6px 9px; }
 .filter button[aria-pressed="true"] { color: var(--ink); background: var(--jade); }
+.itinerary {
+  border-block: 1px solid var(--rim);
+  padding-block: 5px;
+  margin: 0 0 14px;
+}
+.itinerary .stop {
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 9px; align-items: center; padding: 6px 0; min-height: 52px;
+}
+.stop > span { color: var(--gold); font-size: .82rem; display: flex; align-items: center; gap: 9px; }
+.stop > span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--jade); }
+.stop:last-child > span::before { border-color: var(--gold); border-radius: 1px; transform: rotate(45deg); }
+.stop strong { font-size: 1.1rem; }
+.stop small { display: block; color: var(--muted); line-height: 1.5; }
+.stop button { color: var(--jade); padding: 6px; font-size: .84rem; }
+#page:has(.grace-filters) .itinerary {
+  position: sticky; top: -14px; z-index: 1; background: #182e2c; box-shadow: 0 5px 9px #0d1a193d;
+  padding-block: 0; margin-bottom: 6px;
+}
+#page:has(.itinerary) .grace-list button { scroll-margin-top: 104px; }
+@media (max-height: 540px) {
+  #page:has(.grace-filters) .itinerary { position: static; }
+}
+.grace-layers { display: grid; flex-basis: 100%; grid-template-columns: repeat(3, 1fr) 1.45fr; gap: 4px; }
+.grace-filters .grace-layers button { font-size: .88rem; padding-inline: 2px; }
+.grace-filters .grace-layers [aria-pressed="true"] { background: var(--gold); color: var(--ink); font-weight: bold; }
 .grace-filters { display: flex; flex-wrap: wrap; gap: 8px; }
-.grace-filters input, .grace-filters select, .grace-filters button {
+.grace-filters select, .grace-filters button {
   font: inherit; flex: 1 1 130px; min-width: 0; padding: 8px 10px; border: 1px solid var(--rim);
   color: var(--pale); background: var(--ink); border-radius: 6px;
 }
-.grace-filters input { flex-basis: 100%; }
-.grace-filters input:focus { border-color: var(--gold); }
+.grace-scope { display: flex; align-items: center; justify-content: space-between; }
+.grace-scope p { margin: 6px 0; }
+.grace-scope button { flex: none; font-size: .84rem; color: var(--jade); padding-inline: 4px; }
+#page .stop h1 { font: 600 1.12rem/1.42 system-ui, sans-serif; letter-spacing: 0; }
+#page:has(.grace-filters) .stop { min-height: 0; padding-block: 4px; }
+#page:has(.grace-filters) .subtitle { margin-bottom: 10px; }
 .grace-filters button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
 .grace-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 8px 0; border-top: 1px solid var(--rim); }
 .grace-row button { font-size: .82rem; padding: 7px; color: var(--jade); }
 .grace-row button:nth-child(2) { text-align: left; color: var(--pale); flex: 1 0 96px; }
+.grace-row .grace-choice { color: var(--jade); font-size: .88rem; }
+.grace-row .distance { color: var(--gold); }
 .grace-row strong { font-size: 1rem; }
 .grace-row small { display: block; color: var(--muted); }
 .grace-row [role="checkbox"] { border: 1px solid var(--rim); min-width: 4.6em; color: var(--muted); }
