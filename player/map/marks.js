@@ -1,4 +1,5 @@
 const icons = {
+  directions: '',
   grace: '<path d="M8 20q8 4 16 0M11 24h10M17 19c-8-3 2-9 2-14 5 8-2 9-2 14Z"/>',
   start: '<path d="M10 26V6l14 5-14 6"/>',
   fork: '<path d="M16 26V16M16 16l-8-8m0 6V8h6m2 8 8-8m-6 0h6v6"/>',
@@ -9,9 +10,9 @@ const icons = {
   landmark: '<path d="m6 12 10-6 10 6Zm3 3v7m7-7v7m7-7v7M6 25h20"/>',
   item: '<path d="m16 7 3 6 6 3-6 3-3 6-3-6-6-3 6-3Z"/>',
 };
-const titles = {grace: '赐福', start: '起点', fork: '岔口', level: '换层', return: '折返',
+const titles = {directions: '文字走法', grace: '赐福', start: '起点', fork: '岔口', level: '换层', return: '折返',
   end: '终点', danger: '危险', landmark: '地标', item: '物品'};
-const colors = {walk: '#ffe498', active: '#fff8d4', return: '#99e4dc', both: '#ffdb89', preview: '#ebeee9'};
+const colors = {walk: '#ffe498', active: '#fff8d4', return: '#99e4dc', both: '#ffdb89', preview: '#ebeee9', directions: '#91e4dc'};
 const shifts = [[0, -48], [48, 0], [0, 48], [-48, 0], [48, -48], [-48, -48], [48, 48], [-48, 48]];
 
 export function point(p) {
@@ -173,7 +174,7 @@ export function drawLines(ctx, lines, project) {
       }
       previous = next;
     }
-    ctx.setLineDash(kind === 'preview' ? [6, 7] : []);
+    ctx.setLineDash(kind === 'directions' ? [1, 10] : kind === 'preview' ? [6, 7] : []);
     const stroke = (width, color) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
@@ -207,10 +208,19 @@ export function drawLines(ctx, lines, project) {
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const overlaps = (a, b) => Math.abs(a.x - b.x) < a.w + b.w && Math.abs(a.y - b.y) < a.h + b.h;
 
-function arrange(items, selected, project, bounds, local) {
+// Give each instruction its own target, even when several steps share the same exit.
+// 多段走法可能共用一个出口。每个编号都要有独立的点击位置。
+const offsets = [...shifts];
+for (let ring = 2; ring <= 5; ring++)
+  for (let n = -ring; n < ring; n++)
+    offsets.push([n * 46, -ring * 46], [ring * 46, n * 46], [-n * 46, ring * 46], [-ring * 46, -n * 46]);
+offsets.sort(([x, y], [u, v]) => x * x + y * y - u * u - v * v);
+
+function arrange(items, selected, project, bounds, local, segments) {
   const slots = [];
   const {left, right, top, bottom} = bounds;
-  const rank = pin => pin.id === selected ? 2 : Number(pin.primary);
+  const rank = pin => pin.kind === 'start' || pin.kind === 'end' ? 4 :
+    pin.kind === 'directions' ? 3 : pin.id === selected ? 2 : Number(pin.primary);
   const ordered = items.slice().sort((a, b) => rank(b) - rank(a));
   for (const pin of ordered) {
     const [tx, ty] = project(pin.anchor);
@@ -219,21 +229,29 @@ function arrange(items, selected, project, bounds, local) {
     const overTools = bounds.controls?.some(control => Math.abs(y - control.y) < control.h + 22);
     const x = clamp(tx, left + 22, right - (overTools ? 82 : 22));
     const origin = {x, y, w: 22, h: 22};
+    const instruction = pin.kind === 'directions';
+    const obscures = ({x, y}) => segments.some(pair => crosses({x, y, w: 15, h: 15}, pair));
+    if (pin.kind === 'grace' && !local && obscures(origin)) continue;
     const close = slots.find(other => overlaps(origin, other));
     let placed = close ? null : origin;
-    if (close && (local || pin.primary)) {
-      for (const [dx, dy] of shifts) {
+    if (instruction || (close && (local || pin.primary))) {
+      for (const [dx, dy] of instruction ? offsets : shifts) {
         const candidate = {...origin, x: x + dx, y: y + dy};
         if (candidate.x >= left + 22 && candidate.x <= right - 22 && candidate.y >= top + 22 &&
             candidate.y <= bottom - 22 && !bounds.controls?.some(other => overlaps(candidate, other)) &&
             !slots.some(other => overlaps(candidate, other))) {
+          if (instruction && obscures(candidate)) {
+            placed ??= candidate;
+            continue;
+          }
           placed = candidate;
           break;
         }
       }
     }
     if (placed) slots.push({...placed, tx, ty, pin, ids: [pin.id]});
-    else close.ids.push(pin.id);
+    else if (close.pin.kind !== 'directions' && !(segments.length && close.pin.primary && pin.kind === 'grace'))
+      close.ids.push(pin.id);
   }
   return slots;
 }
@@ -286,7 +304,7 @@ function placeLabel(ctx, slot, label, bounds, occupied, segments) {
 // Keep the original buttons when the camera moves so keyboard focus survives a repaint.
 // 移动视野时复用标记按钮，避免重绘丢失键盘焦点。
 export function drawPins(ctx, layer, items, selected, project, bounds, zoom, segments) {
-  const slots = arrange(items, selected, project, bounds, zoom >= 0.65);
+  const slots = arrange(items, selected, project, bounds, zoom >= 0.65, segments);
   const occupied = slots.concat(bounds.controls ?? []);
   const existing = new Map(Array.from(layer.children, el => [el.dataset.id, el]));
   ctx.font = '600 13px system-ui';
@@ -303,21 +321,23 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     const group = ids.length > 1;
     const number = group ? ids.length : zoom >= 0.65 && pin.count > 1 ? pin.count : 0;
     const endpoint = pin.kind === 'start' || pin.kind === 'end';
+    const instruction = pin.kind === 'directions';
     const title = group ? (endpoint ? pin.label + '等 ' : '') + ids.length + ' 处地点' :
       titles[pin.kind] + ' · ' + pin.label;
-    el.setAttribute('aria-label', title + (!group && number ? '，' + number + ' 组来源' : ''));
+    el.setAttribute('aria-label', title + (!group && number && !instruction ? '，' + number + ' 组来源' : ''));
     el.setAttribute('aria-pressed', String(active));
     el.title = title;
     const face = el.firstElementChild;
-    const icon = number && !endpoint ? String(number) : pin.kind;
+    const icon = instruction ? 'directions:' + pin.count : number && !endpoint ? String(number) : pin.kind;
     if (face.dataset.icon !== icon) {
       face.dataset.icon = icon;
-      face.innerHTML = number && !endpoint ? String(number) : '<svg viewBox="0 0 32 32">' + icons[pin.kind] + '</svg>';
+      if (instruction) face.textContent = String(pin.count);
+      else face.innerHTML = number && !endpoint ? String(number) : '<svg viewBox="0 0 32 32">' + icons[pin.kind] + '</svg>';
     }
     const label = el.lastElementChild;
     const text = group ? title : pin.label;
     const box = placeLabel(ctx, slot, text, bounds, occupied, pin.primary || active ? segments : []);
-    const show = pin.primary && !box.crowded;
+    const show = pin.primary && !instruction && !box.crowded;
     if (show || active) occupied.push(box);
     label.textContent = text;
     label.style.cssText = 'left:' + (22 + box.x - x) + 'px;top:' + (22 + box.y - y) + 'px;max-width:' + (2 * box.w) + 'px';

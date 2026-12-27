@@ -107,6 +107,27 @@ export function guidedLines(walk, run) {
   });
 }
 
+// Each instruction is anchored at its departure. A dotted bearing has no distance or walking steps.
+// 编号标记放在文字段的出发处。方向虚线只供识别走向，不计入里程或步数。
+export function itineraryOverlay(points) {
+  const lines = [], pins = [];
+  let position, number = 0;
+  for (const [index, point] of points.entries()) {
+    position = point.position ?? position;
+    if (!point.directions) continue;
+    const next = points[index + 1];
+    number++;
+    if (!position || !next) continue;
+    const destination = next.position;
+    const label = number + ' · ' + point.name + ' → ' + next.name;
+    pins.push({id: 'directions:' + index, kind: 'directions', count: number,
+      label: point.position ? label : label + '（从上一处标记接续）', ...position});
+    if (point.position && destination?.layer === position.layer)
+      lines.push({kind: 'directions', layer: position.layer, points: [position.point, destination.point]});
+  }
+  return {lines, pins};
+}
+
 export function pathView(plan, detail) {
   const lines = [], steps = [], markers = [];
   for (const {trace, origin, arrival, section} of plan.parts) {
