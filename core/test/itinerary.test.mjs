@@ -91,6 +91,20 @@ test('a different crater state or a closed seal disqualifies both approaches to 
   }
 });
 
+test('a cleared battlefield leaves the one-sided cathedral door independent', () => {
+  const boss = 'flag:10000800', door = 'flag:10008540';
+  const network = graceNetwork({...version, schema: 1, crater: {},
+    pairs: {start: {ruins: 'enter'}, ruins: {start: 'exit'}},
+    routes: {enter: ['start', 'ruins', 15, 0], exit: ['ruins', 'start', 16, 0]},
+    restrictions: {terrain: {}, gates: {enter: [boss, door], exit: [boss]}}},
+    version, ids, null);
+  const cleared = new Set([boss]);
+  assert.deepEqual(network.inspect('start', 'ruins', 100, undefined, cleared), {state: 'locked', gates: [door]});
+  assert.equal(network.inspect('ruins', 'start', 100, undefined, cleared).state, 'available');
+  assert.equal(network.inspect('start', 'ruins', 100, undefined, new Set([door, boss])).state, 'available');
+  assert.deepEqual(network.inspect('start', 'ruins', 100, undefined, new Set([door])).gates, [boss]);
+});
+
 test('a verified return retains its step labels and uses the stored outward resource', async () => {
   const book = {...version, schema: 1, pairs: {ruins: {start: 'out'}}, crater: {},
     routes: {out: ['ruins', 'start', 15, 0]}, restrictions: {gates: {}, terrain: {}, returns: {out: 15}}};
