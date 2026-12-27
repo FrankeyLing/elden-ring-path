@@ -140,7 +140,44 @@ test('an invalid detour cannot be displayed or hide a longer legal approach', ()
   const alternate = createPlanner([...edges, edge('ruins', 'chest', 9)], rules).solve(query);
   assert.equal(alternate.travel.score, 10);
   assert.equal(alternate.walk.score, 2);
-  assert.equal(createPlanner(edges, rules).solve({...query, budget: 12}).travel.state, 'budget');
+  const limited = createPlanner(edges, rules).solve({...query, budget: short.examined - 1});
+  assert.equal(limited.travel.state, 'budget');
+});
+
+test('a fully lit map shares transfer expansions without dropping a blocked departure', () => {
+  const lit = new Set(Array.from({length: 610}, (_, i) => 'site-' + i));
+  const settings = {...rules, graces: lit, noDeparture: new Set(['site-0']), noArrival: new Set(['site-9'])};
+  const access = {...query, facts: {...facts, lit}, from: 'site-0', to: 'site-8'};
+  const planner = createPlanner([edge('site-0', 'site-2', 50)], settings);
+  const sweep = planner.approaches(access);
+  assert.equal(sweep.complete, true);
+  assert.equal(sweep.costs.size, 609);
+  assert.equal(sweep.costs.has('site-9'), false);
+  assert.deepEqual(sweep.costs.get('site-8'), {meters: 50, transfers: 1});
+  assert.equal(planner.solve(access).travel.score, 51);
+  assert.equal(planner.solve({...access, to: 'site-9'}).travel.state, 'blocked');
+});
+
+test('reference stops preserve direction, terrain and locks without inventing walking distance', () => {
+  const version = {snapshotId: 'test', rulesVersion: facts.version};
+  const flag = 'flag:1050390201';
+  const book = {schema: 1, ...version, routes: {lane: ['gate', 'ruins', 30, 1]},
+    pairs: {gate: {ruins: 'lane'}}, crater: {lane: ['alternate', 45, 2]},
+    restrictions: {gates: {lane: [flag]}, terrain: {}},
+    waypoints: {nodes: {fork: 'Lower trail'}, edges: [['ruins', 'fork'], ['fork', 'church']]}};
+  const api = graceNetwork(book, version, known, null);
+  const unlocked = new Set([flag]);
+  assert.equal(api.inspect('gate', 'church', 50, 'intact').waypoints, undefined);
+  assert.equal(api.inspect('gate', 'church', 50, undefined, unlocked).waypoints, undefined);
+  const hint = api.inspect('gate', 'church', 50, 'crater', unlocked);
+  assert.equal(hint.state, 'blocked');
+  assert.equal(hint.meters, undefined);
+  assert.deepEqual(hint.waypoints, [{id: 'gate'}, {id: 'ruins'}, {id: 'fork', name: 'Lower trail'}, {id: 'church'}]);
+  assert.equal(api.inspect('church', 'ruins', 50).waypoints, undefined);
+  assert.equal(api.walkingOrigins('church', 50, 'crater', unlocked).costs.size, 1);
+  assert.equal(api.inspect('gate', 'ruins', 50, 'crater', unlocked).meters, 45);
+  for (const pair of [['gate', 'ruins'], ['ruins', 'unknown'], ['ruins', 'ruins'], ['ruins']])
+    assert.throws(() => graceNetwork({...book, waypoints: {nodes: {}, edges: [pair]}}, version, known, null));
 });
 
 test('one sweep uses the same gates, walking distance and transfer eligibility as point planning', () => {

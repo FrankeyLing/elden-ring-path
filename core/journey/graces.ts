@@ -2,10 +2,12 @@ import {check, label, type JourneyQuery} from './contract.js';
 import {createPlanner, type Search} from './solve.js';
 import {gateIds} from './sections.js';
 import type {Passage, TravelRules} from './passage.js';
+import {itineraryHints, type WaypointBook} from './waypoints.js';
 
 type Terrain = 'intact' | 'crater';
 type WalkBook = Readonly<{
   schema: 1;
+  waypoints?: WaypointBook;
   restrictions?: {gates: Record<string, string[]>; terrain: Record<string, Terrain>; returns?: Record<string, number>};
   snapshotId: string;
   rulesVersion: string;
@@ -95,6 +97,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     returns.set(id, edge);
     walks.set(edge.id, edge);
   }
+  const hints = itineraryHints(book.waypoints, graces, outgoing);
   function network(world?: Terrain) {
     const entries = [...walks.values()].filter(edge => {
       if (variants.has(edge.id)) return world === 'crater';
@@ -103,7 +106,8 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     // Reverse only the terrain-approved walks for the origin lookup. Navigation keeps the recorded direction.
     // 反查起点时只反转当前地形允许的步行边。实际导航沿登记方向行进。
     const reversed = entries.map(edge => ({...edge, from: edge.to, to: edge.from}));
-    return {forward: createPlanner(entries, rules), incoming: createPlanner(reversed, null)};
+    return {forward: createPlanner(entries, rules), incoming: createPlanner(reversed, null),
+      hint: hints?.(entries)};
   }
 
   const stable = network();
@@ -197,7 +201,9 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     }
     if (Object.keys(costs).length) return {state: 'terrain' as const, costs};
     if (missing) return {state: 'locked' as const, gates: missing};
-    return current;
+    const waypoints = planners(world).hint?.({from, to, budget, preference: 'balanced',
+      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}});
+    return waypoints ? {...current, waypoints} : current;
   }
 
   function direct(from: string, to: string, terrain?: Terrain) {

@@ -1,5 +1,56 @@
 import {actions, button, node} from './elements.js';
 
+const locations = new WeakMap();
+
+function indicate(control, selected) {
+  const {place, caption} = locations.get(control);
+  control.textContent = selected ? '返回' : caption;
+  control.setAttribute('aria-label', selected ? '返回行程地图' : '在地图上定位「' + place.name + '」');
+  control.setAttribute('aria-pressed', String(selected));
+}
+
+function locator(place, caption = '定位') {
+  if (!place.position) return;
+  const control = button('', 'waypoint', place.id);
+  locations.set(control, {place, caption});
+  indicate(control, false);
+  return control;
+}
+
+// Previewing a landmark changes only the map. History keeps the original route and camera.
+// 查看途经地点时只切换地图，浏览记录保留原行程和原视野。
+export function waypointPreview({page, map, setPlane}) {
+  let active, saved, sequence = 0;
+  function clear(restore = true) {
+    sequence++;
+    if (active) indicate(active, false);
+    if (restore && saved && saved.view.plane === map.camera()?.plane) saved.restore();
+    active = saved = undefined;
+  }
+  async function toggle(control) {
+    const target = locations.get(control);
+    if (!target || !page.contains(control)) return;
+    const {id, name, position} = target.place;
+    const task = ++sequence;
+    const original = saved ?? map.bookmark();
+    const returning = control === active;
+    await setPlane(returning ? original.view.plane : position.layer);
+    if (task !== sequence || !page.contains(control)) return;
+    clear(false);
+    if (returning) return original.restore();
+    saved = original;
+    active = control;
+    indicate(active, true);
+    const pin = 'waypoint:' + id;
+    const kind = target.place.kind === 'grace' ? 'grace' : 'landmark';
+    map.setLines([]);
+    map.setPins([{id: pin, label: name, kind, point: position.point}]);
+    map.highlight(pin);
+    map.focus(position.point, 1.8);
+  }
+  return {toggle, clear, camera: () => saved?.view ?? map.camera()};
+}
+
 const reasons = {
   'unlit-arrival': '请确认落点赐福已点亮',
   'unlit-departure': '请确认出发赐福已点亮',
@@ -114,28 +165,101 @@ export function prerequisites(page, access, tail = 0) {
   }
 }
 
-export function coverage(page, access, from, to, crossing = '') {
-  const missing = access?.isolated ? '尚未收录通往「' + to.name + '」的步行路段。' :
-    '暂未收录从「' + from.name + '」步行到「' + to.name + '」的完整路线。';
-  page.append(node('p', crossing + missing, 'callout warn'));
-  if (access?.departures > 0)
-    page.append(button('查看可步行的终点 · ' + access.departures + ' 处', 'reachable', null, 'link'));
+function permission(allowed, pending) {
+  const label = pending ? '只确认当前允许传送' : '游戏当前允许传送';
+  const control = button(allowed ? '本次允许传送 · 取消' : label, 'availability');
+  control.setAttribute('aria-pressed', String(allowed));
+  return control;
+}
+
+function confirmTravel(parent, {from, to, missing, allowed}) {
+  const names = [from, to].filter(g => missing.includes(g.id)).map(g => '「' + g.name + '」');
+  const scope = names.length === 2 ? '两端' : names[0];
+  const label = scope ? '确认' + scope + '已点亮' + (allowed ? '' : '并允许传送') : '确认游戏当前允许传送';
+  const info = node('div', '', 'travel-confirm');
+  info.append(node('div', '传送落点 · 「' + to.name + '」'));
+  if (names.length) info.append(node('small', '确认后会把' + names.join('和') + '登记为本周目已点亮。'));
+  info.append(button(label, 'confirm-travel', null, 'primary'));
+  parent.append(info);
+}
+
+export function graceTravel(page, travel) {
+  if (!travel) return;
+  const block = node('section', '', 'grace-travel');
+  block.dataset.travel = travel.state;
+  block.append(node('strong', '快速旅行'));
+  if (travel.state === 'available') {
+    for (const {kind, from, to, meters} of travel.steps) {
+      const jump = kind === 'travel';
+      const leg = node('div', '', jump ? 'transfer-leg' : 'walking-leg');
+      const text = node('div', '从「');
+      text.append(node('span', from.name, 'waypoint-name'), jump ? '」传送至「' : '」步行至「',
+        node('span', to.name, 'waypoint-name'), jump ? '」' : '」 · ' + meters + ' 米');
+      leg.append(text);
+      const controls = actions();
+      if (!jump) {
+        const walk = button('查看这段步行', 'travel-walk');
+        walk.dataset.from = from.id;
+        walk.dataset.to = to.id;
+        controls.append(walk);
+      }
+      for (const control of [locator(from, '定位出发地'), locator(to, jump ? '定位落点' : '定位终点')]) {
+        if (control) controls.append(control);
+      }
+      if (controls.childElementCount) leg.append(controls);
+      block.append(leg);
+    }
+    block.append(permission(true));
+  } else if (travel.confirm) {
+    confirmTravel(block, travel.confirm);
+    if (travel.confirm.allowed) block.append(permission(true));
+  } else {
+    block.append(node('small', reasons[travel.reason ?? travel.state] ?? '未找到可用传送'));
+  }
+  page.append(block);
+}
+
+function waypoints(page, points, crossing) {
+  const block = node('section', '', 'waypoints');
+  block.append(node('strong', '途经地点参考'),
+    node('small', crossing + '这段路缺少完整步行指引，可按下列地点辨认方向。'));
+  const list = node('ol');
+  for (const [index, point] of points.entries()) {
+    const row = node('li');
+    const role = index === 0 ? '出发' : index === points.length - 1 ? '到达' : '途经';
+    row.append(node('span', role, 'waypoint-role'), node('span', point.name, 'waypoint-name'));
+    const control = locator(point);
+    if (control) row.append(control);
+    list.append(row);
+  }
+  block.append(list);
+  page.append(block);
+}
+
+export function coverage(page, access, from, to, {crossing = '', transfer = false} = {}) {
+  if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing);
+  else {
+    const missing = access?.isolated ? '尚未收录通往「' + to.name + '」的步行路段。' :
+      '暂未收录从「' + from.name + '」步行到「' + to.name + '」的完整路线。';
+    page.append(node('p', crossing + missing, transfer ? 'callout warn alternate' : 'callout warn'));
+  }
 }
 
 export function approaches(page, plan, context) {
   const {walk, travel, common} = differences(plan.answers, context.planes);
   const shared = preparation(plan, common, context);
   const local = plan.parts.at(-1).origin;
-  if (plan.access?.state === 'blocked') {
-    const layers = [plan.origin, local].map(g => context.planes[g.position?.layer]);
-    const crossing = layers.every(Boolean) && layers[0] !== layers[1] ? layers.join(' → ') + ' · ' : '';
-    coverage(page, plan.access, plan.origin, local, crossing);
-  }
+  const pending = plan.confirm?.missing.length;
+  if (pending) confirmTravel(page, plan.confirm);
   if (shared) page.append(shared);
   const group = node('div', '', 'comparison');
   group.append(option('walk', '全程步行', plan, walk), option('travel', '快速旅行', plan, travel));
-  const declaration = button(plan.available ? '本次允许传送 · 取消' : '游戏当前允许传送', 'availability');
-  declaration.setAttribute('aria-pressed', String(plan.available));
-  page.append(group, actions(declaration, button('当地攻略', 'mode', 'local')));
-  if (plan.mode === 'local') page.append(node('p', '下方显示当地攻略，距离不含到达「' + local.name + '」之前的路程。', 'secondary'));
+  page.append(group);
+  page.append(actions(permission(plan.available, pending), button('当地攻略', 'mode', 'local')));
+  if (plan.access?.state === 'blocked') {
+    const layers = [plan.origin, local].map(g => context.planes[g.position?.layer]);
+    const crossing = layers.every(Boolean) && layers[0] !== layers[1] ? layers.join(' → ') + ' · ' : '';
+    coverage(page, plan.access, plan.origin, local, {crossing, transfer: plan.answers.travel.state === 'available'});
+    page.append(button('查看能步行到此处的起点', 'walking-origins', null, 'link'));
+  }
 }

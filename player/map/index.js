@@ -44,6 +44,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     return plane && {plane: plane.id, center: [...location], zoom: scale, manual};
   }
 
+  function restore(view) {
+    if (!plane || plane.id !== view.plane) throw new RangeError('Wrong map plane');
+    move(view.center, view.zoom, view.manual);
+  }
+
   function render() {
     frame = 0;
     if (!plane || !root.clientWidth || !root.clientHeight) return;
@@ -284,7 +289,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   resize.observe(root);
 
   return Object.freeze({
-    setPlane, fit, camera, zoom,
+    setPlane, fit, camera, restore, zoom,
     setPins(input) {
       features = pins(input);
       if (!list.hidden) closeList();
@@ -310,9 +315,18 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
       return true;
     },
     focus(p, z = scale) { move(p, z, true); },
-    restore(view) {
-      if (!plane || plane.id !== view.plane) throw new RangeError('Wrong map plane');
-      move(view.center, view.zoom, view.manual);
+    // Pin and line sets are replaced as a unit. Retain them without copying the route or the bitmap.
+    // 标记和线段总是整组替换。临时定位时保留原来的引用即可，无需复制路线或底图。
+    bookmark() {
+      const view = camera(), pins = features, paths = spans, active = selected, fitBox = extent;
+      function restoreBookmark() {
+        restore(view);
+        features = pins;
+        spans = paths;
+        selected = active;
+        extent = fitBox;
+      }
+      return {view, restore: restoreBookmark};
     },
     destroy() {
       closed = true;

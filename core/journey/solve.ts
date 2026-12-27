@@ -58,6 +58,7 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
     function search() {
       const best = new Map<string, Candidate>();
       const pending = new Frontier(better);
+      const landings = new Map<string, Set<string>>();
       function offer(item: Candidate) {
         const key = state(item, sensitive);
         const prior = best.get(key);
@@ -97,8 +98,20 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
           examined++;
           extend(c, edge);
         }
-        if (!facts.lit.has(c.node) || !rules || travel || !facts.fulfilled.has(rules.rule)) continue;
-        for (const landing of lit) {
+        if (!lit.length || !rules?.noDeparture || travel || !facts.fulfilled.has(rules.rule)
+          || !facts.lit.has(c.node) || !rules.graces.has(c.node) || rules.noDeparture.has(c.node)) continue;
+        // Equal-cost transfers share their first eligible departure. Save its own landing for another start.
+        // 同一进度下，等价传送共用最先到达的合规出发点。该点自身留给别的起点处理。
+        const visited = sensitive.size ? [...c.route.map(s => s.from), c.node].filter(n => sensitive.has(n)).sort() : [];
+        const key = JSON.stringify([c.keys, c.opened, visited]);
+        let remaining = landings.get(key);
+        if (!remaining) {
+          remaining = new Set(lit);
+          landings.set(key, remaining);
+        }
+        for (const landing of remaining) {
+          if (landing === c.node) continue;
+          remaining.delete(landing);
           if (examined >= budget) return {state: 'budget', travel} as const;
           examined++;
           if (travelBlock(rules, facts, c.node, landing)) continue;

@@ -6,7 +6,7 @@ import {nextButton, todo} from './continuation.js';
 import {sharePanel, sharedNotice} from './share.js';
 import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
-import {approaches, coverage, prerequisites} from './comparison.js';
+import {approaches, coverage, graceTravel, prerequisites} from './comparison.js';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
@@ -39,20 +39,24 @@ export function grace(page, detail, origin, hint, lit) {
     } else page.append(node('p', '这处赐福尚无可靠的地图位置。'));
   } else {
     page.replaceChildren(itinerary(origin, item, {edit: button('换起点', 'graces'), note: hint(item)}));
-    if (approach?.state === 'blocked') {
-      coverage(page, approach, origin, item);
-    } else if (approach?.state === 'locked') {
+    if (approach?.state === 'locked') {
       prerequisites(page, approach);
     } else if (approach?.state === 'available' || approach?.state === 'terrain') {
       const label = approach.state === 'terrain' ? '确认地形并查看步行路线' :
         '步行到这里 · ' + approach.meters + ' 米';
       page.append(actions(button(label, 'destination', item.id, 'primary')));
-    } else {
+    } else if (approach?.state !== 'blocked') {
       const info = origin.id === item.id ? '这里就是起点，可以直接选附近的物品。' :
         !item.position ? '这处赐福尚无可靠的地图位置。' :
         approach?.state === 'budget' ? '步行路线尚未算完。' :
         '尚未收录步行路线。';
       page.append(node('p', info, 'secondary'));
+    }
+    graceTravel(page, detail.travel);
+    if (approach?.state === 'blocked') {
+      coverage(page, approach, origin, item, {transfer: detail.travel?.state === 'available'});
+      if (approach.departures > 0)
+        page.append(button('查看可步行的终点 · ' + approach.departures + ' 处', 'reachable', null, 'link'));
     }
   }
   page.append(mark);
@@ -328,10 +332,14 @@ export function guide(page, detail, walk, active, progress, view) {
   const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
   const compare = walk.plan.origin && !detail.shared;
+  const localOnly = compare && walk.plan.mode === 'local';
   if (compare && active == null) {
     page.replaceChildren(itinerary(walk.plan.origin, item, {
       edit: button('从其他赐福出发', 'graces'), note: site.name,
     }), node('div', where, 'eyebrow'));
+    if (localOnly && walk.plan.origin.id !== origin.id) {
+      page.append(node('div', '下方显示当地攻略，从「' + origin.name + '」开始，不含前段路程。', 'secondary'));
+    }
   } else page.replaceChildren(...title(item.name, where, site.name));
   if (detail.stages && (active == null || active + 1 === steps.length)) stageLinks(page, detail, progress);
   const preview = !!detail.shared?.reasons.length;
@@ -357,7 +365,6 @@ export function guide(page, detail, walk, active, progress, view) {
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) prerequisites(page, walk.plan.access?.local ?? walk.plan.access, site.access.meters);
     if (compare) approaches(page, walk.plan, {steps, opened, planes, keys});
-    const localOnly = compare && walk.plan.mode === 'local';
     const start = (walk.origin ?? origin).name;
     page.append(node('p', (localOnly ? '当地路段 · ' : '') + '从「' + start + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
