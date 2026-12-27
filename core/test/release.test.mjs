@@ -41,7 +41,7 @@ async function fixture({ changeIndex, changeManifest, changePack, changeRoute, c
     assert(files.has(name), name);
     return files.get(name);
   };
-  return { source, files, calls, reference, packPath: 'objects/' + pack.sha256 + '.bin' };
+  return { source, files, calls, reference, store, packPath: 'objects/' + pack.sha256 + '.bin' };
 }
 
 test('registries share the bounded decompressor and reject ambiguous metadata', async () => {
@@ -154,4 +154,33 @@ test('validate unpacked size, slice, identity, version and origin even in correc
     const opened = await openEdition(source, reference);
     await assert.rejects(opened.route(id, origin), { code: 'damaged' });
   }
+});
+
+test('a bulk walk keeps matching packs together across index buckets and honours cancellation', async () => {
+  const {source, reference, files, store} = await fixture();
+  const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')));
+  // The first and third buckets share a pack. Read order must not split their traces.
+  // 第一桶与第三桶共用一个分包，批量回读时两条轨迹应当相邻。
+  const ids = ['walk-yard', 'walk-mill'];
+  const values = ids.map(id => json({...sample, id}));
+  const bytes = Buffer.concat(values);
+  const pack = await store(gzipSync(bytes));
+  for (const [i, key] of ids.entries()) {
+    const prefix = (await digest(new TextEncoder().encode(key))).slice(0, 2);
+    manifest.resources['routes/' + prefix] = await store(json({
+      [key]: {...await store(values[i]), origin, pack, offset: i ? values[0].length : 0, unpacked: bytes.length},
+    }));
+  }
+  const raw = json(manifest);
+  files.set('manifest.json', raw);
+  const edition = await openEdition(source, {...reference, manifest: {size: raw.length, sha256: await digest(raw)}});
+  const input = [id, ...ids];
+  const order = [];
+  for await (const key of edition.routeOrder(input)) order.push((await edition.route(key, origin)).id);
+  assert.deepEqual(order, [...ids, id]);
+  const controller = new AbortController();
+  const cursor = edition.routeOrder(input, controller.signal);
+  assert.equal((await cursor.next()).value, ids[0]);
+  controller.abort();
+  await assert.rejects(cursor.next(), {name: 'AbortError'});
 });

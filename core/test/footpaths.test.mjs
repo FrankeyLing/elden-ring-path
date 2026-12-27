@@ -89,3 +89,16 @@ test('a drop permits leaving the landing but blocks walking back up', async () =
   evidence.links[0].forward = false;
   await assert.rejects(openFootpaths(edition, 'M00'), /incomplete pickup/);
 });
+
+test('junction identities survive repacking and insertion of unrelated routes', async () => {
+  const {place, edition} = sample();
+  const start = [0, 0, 0], fork = [3, 0, 0];
+  place('seed', 'tower', [start, fork, [3, 0, 4]]);
+  place('sword', 'tower', [start, fork, [7, 0, 0]]);
+  const path = async () => (await openFootpaths(edition, 'M00')).walk('seed', 'sword', none).roads;
+  const before = await path();
+  assert(before.some(e => e.segment));
+  place('ring', 'bridge', [start, [5, 0, 0]]);
+  edition.routeOrder = ids => [...ids].reverse();
+  assert.deepEqual(await path(), before);
+});
