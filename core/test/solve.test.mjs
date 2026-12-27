@@ -209,7 +209,13 @@ test('reference stops preserve direction, terrain and locks without inventing wa
     waypoints: {nodes: {fork: 'Lower trail'}, edges: [['ruins', 'fork'], ['fork', 'church']]}};
   const api = graceNetwork(book, version, known, null);
   const unlocked = new Set([flag]);
-  assert.equal(api.inspect('gate', 'church', 50, 'intact').waypoints, undefined);
+  const partial = api.inspect('gate', 'church', 50, 'intact');
+  assert.equal(partial.state, 'blocked');
+  assert.equal(partial.meters, undefined);
+  assert.equal(partial.waypoints[0].walk, 'ruins');
+  assert.equal(partial.waypoints[0].requires.length, 1);
+  assert.deepEqual(partial.waypoints.slice(1), [{id: 'ruins'}, {id: 'fork', name: 'Lower trail'}, {id: 'church'}]);
+  assert.equal(api.walkingRange('gate', false, 50, 'intact').costs.has('ruins'), false);
   assert.equal(api.inspect('gate', 'church', 50, undefined, unlocked).waypoints, undefined);
   const hint = api.inspect('gate', 'church', 50, 'crater', unlocked);
   assert.equal(hint.state, 'blocked');
@@ -299,6 +305,25 @@ test('guided previews expose both locks without recording them or changing the r
   assert.equal(inspect().state, 'blocked');
   opened.clear();
   assert.deepEqual(inspect(), first);
+});
+
+test('a place-only gap keeps both sides of a locked crossing visible without displacing an open guide', () => {
+  const version = {snapshotId: 'test', rulesVersion: 'guide'};
+  const flag = 'flag:1045520800';
+  const book = {schema: 1, ...version, routes: {door: ['gate', 'wall', 9, 1]},
+    pairs: {gate: {wall: 'door'}}, crater: {}, restrictions: {gates: {door: [flag]}, terrain: {}},
+    waypoints: {nodes: {}, edges: [['wall', 'slope']],
+      directions: [['slope', 'end', 'Follow the cliff.', []]]}};
+  const ids = ['gate', 'wall', 'slope', 'end'];
+  const inspect = () => graceNetwork(book, version, ids, null).inspect('gate', 'end', 100);
+  const result = inspect();
+  assert.equal(result.state, 'blocked');
+  assert.deepEqual(result.waypoints.map(p => p.id), ids);
+  assert.match(result.waypoints[0].requires[0], /龙装大树守卫/);
+  assert.deepEqual(result.waypoints[1], {id: 'wall'});
+  assert.equal(result.waypoints[2].directions, 'Follow the cliff.');
+  book.waypoints.edges = [['wall', 'slope'], ['gate', 'slope']];
+  assert.deepEqual(inspect().waypoints.map(p => p.id), ['gate', 'slope', 'end']);
 });
 
 test('a lift joins onward walks, but an unmeasured crossing keeps its direction and conditions', () => {

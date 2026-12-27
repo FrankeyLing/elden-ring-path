@@ -59,14 +59,18 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
     function path(query: Search, seals?: ReadonlySet<string>) {
       let walk = (seals ? planner : detours).walkTo(query);
       const opened = query.facts.fulfilled;
-      // Only preview an unconfirmed trip if every gap has instructions. Keep actual reachability unchanged.
-      // 每处缺口都有走法时才预览待确认的行程。预览不计入当前可达范围。
+      // Retain an open, drawable itinerary unless the preview fills every gap.
+      // 只要当前路线有可显示的路段，就只用全程有指引的预览替换它。
+      const drawable = ({id}: {id: string}) => !edges.has(id) || instructions.has(id);
       const limit = graces.size + names.size;
       if ((walk.state === 'blocked' || (walk.state === 'available' && walk.score > limit)) &&
-          seals && instructions.size && [...seals].some(id => !opened.has(id))) {
+          seals && [...seals].some(id => !opened.has(id))) {
         const facts = {...query.facts, fulfilled: new Set([...opened, ...seals])};
         const preview = planner.walkTo({...query, facts});
-        if (preview.state === 'available' && preview.score > 0 && preview.score <= limit) walk = preview;
+        if (preview.state === 'available' && preview.score > 0) {
+          const empty = !walk.route?.some(drawable);
+          if (preview.score <= limit || (empty && preview.route.some(drawable))) walk = preview;
+        }
       }
       if (walk.state !== 'available' || !walk.score) return;
       return [query.from, ...walk.route.map(edge => edge.to)].map((id, index) => {
