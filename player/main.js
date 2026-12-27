@@ -225,17 +225,18 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
     const landing = walk.steps[i - 1]?.recall;
     if (s.recall) pins.push({id: 'recall:' + i, kind: 'landmark', label: '下层召回拉杆', point: s.recall});
     if (s.crossing || landing || i === active) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
-      label: (i + 1) + ' · ' + (s.label || s.title), point: s.point});
+      label: (i + 1) + ' · ' + (s.label || s.title), point: s.point, stepNumber: i + 1});
   });
   if (approach) pins.push(...approach.pins.filter(pin => pin.layer === plane));
   map.setPins(pins);
+  const here = walk.steps[active]?.layer === plane && walk.steps[active].point;
+  map.highlight(here ? 'step:' + active : null);
   const {frequency} = view;
   const run = frequency && guidance(walk.steps, progress.value('journey', site.siteId), frequency);
   const tail = run ? guidedLines(walk, run) : walk.lines;
   const lines = (approach ? [...approach.lines, ...tail] : tail).filter(line => line.layer === plane);
   map.setLines(lines);
   if (restore) return;
-  const here = walk.steps[active]?.layer === plane && walk.steps[active].point;
   if (here) map.focus(here, 6);
   else if (pins.length || lines.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
 }

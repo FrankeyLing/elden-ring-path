@@ -98,6 +98,21 @@
   outline-offset: 3px;
   box-shadow: 0 0 0 5px #1e180fb0, 0 0 14px 4px #ffd8809c;
 }
+.erm-pin[data-step]::after {
+  content: attr(data-step);
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 17px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  color: #201907;
+  background: #ffe7a1;
+  box-shadow: 0 0 0 2px #18140e;
+  font: 750 12px/17px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
 .erm-label {
   display: none;
   position: absolute;

@@ -31,11 +31,13 @@ export function bearing([x, y], [u, v]) {
 
 export function pins(input) {
   const known = new Set();
-  return input.map(({id, point: position, label, kind = 'item', count = 1}) => {
+  return input.map(({id, point: position, label, kind = 'item', count = 1, stepNumber}) => {
     if (typeof id !== 'string' || !id || known.has(id) || typeof label !== 'string' || !label ||
         !Object.hasOwn(icons, kind) || !Number.isSafeInteger(count) || count < 1) throw new TypeError('Invalid pin');
+    if (stepNumber !== undefined && (!Number.isSafeInteger(stepNumber) || stepNumber < 1))
+      throw new TypeError('Invalid step number');
     known.add(id);
-    return {id, anchor: point(position), label, kind, count, primary: !['item', 'grace'].includes(kind)};
+    return {id, anchor: point(position), label, kind, count, stepNumber, primary: !['item', 'grace'].includes(kind)};
   });
 }
 
@@ -370,6 +372,10 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     if (show) occupied.push(box);
     label.textContent = text;
     label.style.cssText = 'left:' + (22 + box.x - x) + 'px;top:' + (22 + box.y - y) + 'px;max-width:' + (2 * box.w) + 'px';
+    // Keep the current step readable even when every label position covers another landing.
+    // 周围挤满落脚点时，当前步骤的编号就贴在图标上。
+    if (active && !show && !group && pin.stepNumber) el.dataset.step = String(pin.stepNumber);
+    else delete el.dataset.step;
     el.classList.toggle('erm-named', show);
     if (!el.isConnected) layer.append(el);
   }
