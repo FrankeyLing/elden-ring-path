@@ -39,6 +39,11 @@ export async function readTrack(edition, id, origin, signal) {
     const proof = await edition.connection(id, origin, signal);
     return track(route, proof);
 }
+export function reverseStep({ evidence, stops }, index) {
+    const p = stops[index];
+    const link = p.point === 0 ? evidence.links[p.part - 1] : undefined;
+    return { link, allowed: link ? link.reverse : evidence.parts[p.part].reverse };
+}
 export function connectFrom(start, fromGrace = false) {
     const junctions = new Map();
     const { evidence, stops } = start;
@@ -51,10 +56,10 @@ export function connectFrom(start, fromGrace = false) {
                 junctions.set(p.key, p);
             if (!i)
                 break;
-            const link = p.point === 0 ? evidence.links[p.part - 1] : undefined;
+            const { link, allowed } = reverseStep(start, i);
             // Keep the reachable side of the first blocked crossing for the map.
             // 地图标出折返时最先受阻的位置，标记落在玩家能走到的这一侧。
-            if (link ? !link.reverse : !evidence.parts[p.part].reverse) {
+            if (!allowed) {
                 if (link?.kind === 'native_transfer' && link.rise < 0)
                     rim = i - 1;
                 obstruction = link ? { stop: p, link } : { stop: p };
