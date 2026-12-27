@@ -23,10 +23,11 @@ function junctions() {
             // Distinct approaches may carry distinct door rules. Only registered passages
             // may switch between their origins, even where their coordinates coincide.
             // 不同入口可能受不同机关约束。跨入口须走已核准的通道，坐标相同也不直接接通。
-            const key = !index ? walk.origin : stop.key
-                ? JSON.stringify([walk.origin, stop.key, stop.position]) : id + '/' + index;
+            // A comparison across editions must locate the same fork even if pack order changes.
+            // 两版分包顺序可能不同，断路复验须按同一处岔口定位。
+            const key = index ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
             const prior = anchors.get(key);
-            const anchor = prior ?? { node: index ? '@' + anchors.size : walk.origin,
+            const anchor = prior ?? { node: key,
                 before: '', after: '', branch: !index };
             if (!prior)
                 anchors.set(key, anchor);

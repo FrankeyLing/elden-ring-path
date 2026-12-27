@@ -1,3 +1,13 @@
+export function passagePrompt({id, label, open}) {
+  if (id === 'rold_medallion') {
+    const reminder = '乘坐洛德大升降机前，请确认' + label + '。';
+    return {text: open ? '本周目' + label + '。' : reminder, reminder,
+      action: open ? '已取得 · 撤销' : '确认已取得'};
+  }
+  return {text: '途中经过' + label + '。', reminder: '请核对' + label + '是否已解除。',
+    action: open ? '本周目已解除 · 撤销' : '确认本周目已解除'};
+}
+
 // Personal confirmations change the current walk, never the shared route or the source record.
 // 本周目确认只改变当前指引，保留原路线和来源记录供分享与撤销。
 export function confirmedGate(gate) {

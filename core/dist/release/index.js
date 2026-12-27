@@ -99,7 +99,8 @@ export async function openEdition(source, expected, signal) {
             check(value.rulesVersion === version.rulesVersion, name);
         return value;
     }
-    const tables = byteCache(6 * 1024 * 1024);
+    const tableLimit = 6 * 1024 * 1024;
+    const tables = byteCache(tableLimit);
     const packs = byteCache(packLimit);
     async function table(name, signal) {
         signal?.throwIfAborted();
@@ -113,8 +114,8 @@ export async function openEdition(source, expected, signal) {
         return data;
     }
     const prefixFor = async (id) => (await digest(encoder.encode(id))).slice(0, 2);
-    // Scan one bucket at a time and keep walks from the same compressed pack together.
-    // 批量读取时逐桶扫描，把同一压缩包内的路线排在一起。
+    // Keep both tables in the existing cache while visiting each origin pack once per batch.
+    // 在现有缓存装得下的范围内合并索引和接续表，同一起点的分包每批只读一次。
     async function* routeOrder(ids, signal) {
         const buckets = new Map();
         for (const id of ids) {
@@ -124,18 +125,34 @@ export async function openEdition(source, expected, signal) {
             group.push(id);
             buckets.set(prefix, group);
         }
+        let bytes = 0;
+        const order = new Map();
+        function* drain() {
+            for (const rows of order.values())
+                for (const id of rows) {
+                    signal?.throwIfAborted();
+                    yield id;
+                }
+            order.clear();
+            bytes = 0;
+        }
         for (const prefix of [...buckets.keys()].sort()) {
-            const entries = await table('routes/' + prefix, signal);
-            const packs = new Map();
+            const name = 'routes/' + prefix;
+            const index = resources.get(name);
+            const proof = resources.get('connections/' + prefix);
+            const size = (index?.unpacked ?? index?.size ?? 0) + (proof?.unpacked ?? proof?.size ?? 0);
+            if (bytes + size > tableLimit)
+                yield* drain();
+            const entries = await table(name, signal);
+            bytes += size;
             for (const id of buckets.get(prefix)) {
                 const key = file(object(entries[id], id).pack, id).sha256;
-                const rows = packs.get(key) ?? [];
+                const rows = order.get(key) ?? [];
                 rows.push(id);
-                packs.set(key, rows);
+                order.set(key, rows);
             }
-            for (const rows of packs.values())
-                yield* rows;
         }
+        yield* drain();
     }
     async function routeEntry(id, origin, signal) {
         signal?.throwIfAborted();
