@@ -15,7 +15,8 @@ function directory(value) {
   assert(!url.username && !url.password && !url.search && !url.hash && url.pathname.endsWith('/'),
     'Expected a directory without credentials, query or fragment');
 }
-directory(resourceRoot);
+const offline = resourceRoot === '../data/';
+if (!offline) directory(resourceRoot);
 if (audience === 'public') directory(publicUrl);
 
 const source = dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,6 @@ for (const folder of ['player', 'dist']) {
     await copy(base, relative, folder === 'player' ? relative : join('core', relative));
   }
 }
-if (audience === 'public') await writeFile(join(dest, '.nojekyll'), '');
+if (audience === 'public' && !offline) await writeFile(join(dest, '.nojekyll'), '');
 await writeFile(join(dest, 'launch.json'), JSON.stringify({root: resourceRoot, pin, publicUrl}));
 console.log(JSON.stringify(edition.version));
