@@ -4,6 +4,29 @@ const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const center = b => [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
 const positive = n => Number.isFinite(n) && n > 0;
 
+// One projected unit is one horizontal metre. Tie grid intersections to the map while panning.
+// 一个投影单位对应一米水平距离。拖动时格线交点应随地图一起移动。
+function detailGrid(root, image, ruler, bounds, scale, x, y) {
+  const magnification = scale * image.width / image.naturalWidth;
+  const opacity = Math.min(1, (1.2 / magnification) ** 1.65);
+  image.style.opacity = String(opacity);
+  root.toggleAttribute('data-detail', opacity < 1);
+  ruler.hidden = opacity === 1 || bounds.height < 190 || bounds.width < 300;
+  if (opacity === 1) return;
+  const target = 100 / scale;
+  const unit = 10 ** Math.floor(Math.log10(target));
+  const metres = unit * (target >= 5 * unit ? 5 : target >= 2 * unit ? 2 : 1);
+  const span = scale * metres;
+  root.style.setProperty('--grid', span + 'px');
+  root.style.setProperty('--offset', (x % span) + 'px ' + (y % span) + 'px');
+  if (!ruler.hidden) {
+    const label = Number(metres.toPrecision(3)) + ' 米';
+    if (ruler.textContent !== label) ruler.textContent = label;
+    ruler.style.width = span + 'px';
+    bounds.legend = {x: bounds.left + 20 + span / 2, y: bounds.bottom - 28, w: span / 2 + 8, h: 16};
+  }
+}
+
 export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls = true} = {}) {
   const root = document.createElement('div');
   root.className = 'erm-map';
@@ -17,6 +40,10 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     '<button type="button" data-tool="fit">全图</button></div>' +
     '<div class="erm-list" role="group" aria-label="相邻地点" hidden></div>';
   const [canvas, layer, compass, tools, list] = root.children;
+  const ruler = document.createElement('span');
+  ruler.className = 'erm-ruler';
+  ruler.hidden = true;
+  root.insertBefore(ruler, layer);
   const ctx = canvas.getContext('2d');
   if (!controls) compass.hidden = tools.hidden = true;
   host.append(root);
@@ -54,6 +81,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     const x = cx - location[0] * scale, y = cy - location[1] * scale;
     const project = p => [x + p[0] * scale, y + p[1] * scale];
     bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    detailGrid(root, bitmap, ruler, b, scale, x, y);
     const density = Math.min(devicePixelRatio, 2);
     const w = Math.round(root.clientWidth * density), h = Math.round(root.clientHeight * density);
     if (canvas.width !== w || canvas.height !== h) {
@@ -64,7 +92,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     ctx.clearRect(0, 0, root.clientWidth, root.clientHeight);
     const segments = drawLines(ctx, spans, project);
     const focused = layer.contains(document.activeElement) && document.activeElement;
-    drawPins(ctx, layer, features, selected, project, b, scale, segments);
+    if (!drawPins(ctx, layer, features, selected, project, b, scale, segments)) ruler.hidden = true;
     if (focused && !focused.isConnected) {
       const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));
       (pin ?? root).focus({preventScroll: true});
