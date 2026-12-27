@@ -55,3 +55,7 @@ export async function openWalk(directory, edition, routeId, origin, signal) {
 | `restricted` | 本次运行环境与清单是否具有相同分发范围 |
 
 `test/release.test.mjs` 保留了缺件、串版、截断和中止操作的复现输入。
+
+## 代码许可
+
+玩家程序包采用 [MIT(麻省理工学院许可证, Massachusetts Institute of Technology License, 保留版权及许可声明即可修改和分发代码)](LICENSE)。TypeScript 编译器沿用自身的 Apache 2.0 许可证。地图底图、游戏素材和在线提供的资料另有使用范围。
