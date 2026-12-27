@@ -51,22 +51,32 @@ export function graceNetwork(book, version, ids, policy) {
                 return world === 'crater';
             return !Object.hasOwn(book.crater, edge.id) || world === 'intact';
         });
-        return createPlanner(entries, rules);
+        // Reverse only the terrain-approved walks for the origin lookup. Navigation keeps the recorded direction.
+        // 反查起点时只反转当前地形允许的步行边。实际导航沿登记方向行进。
+        const reversed = entries.map(edge => ({ ...edge, from: edge.to, to: edge.from }));
+        return { forward: createPlanner(entries, rules), incoming: createPlanner(reversed, null) };
     }
     const stable = network();
     const intact = network('intact');
     const crater = network('crater');
-    function planner(world) {
+    function planners(world) {
         check(world === undefined || world === 'intact' || world === 'crater', 'terrain');
         return world === 'crater' ? crater : world === 'intact' ? intact : stable;
     }
     function solve(query, world) {
         check(graces.has(query.from) && graces.has(query.to), 'grace endpoints');
-        return planner(world).solve(query);
+        return planners(world).forward.solve(query);
     }
     function approaches(query, world) {
         check(graces.has(query.from), 'grace start');
-        return planner(world).approaches(query);
+        return planners(world).forward.approaches(query);
+    }
+    function walkingOrigins(to, budget, world) {
+        check(graces.has(to), 'grace destination');
+        return planners(world).incoming.approaches({
+            from: to, budget, preference: 'balanced',
+            facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: new Set() },
+        });
     }
     function direct(from, to, terrain) {
         const id = book.pairs[from]?.[to];
@@ -78,6 +88,6 @@ export function graceNetwork(book, version, ids, policy) {
         check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
         return { state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id) };
     }
-    return { rules, solve, approaches, direct, byId: (id) => walks.get(id),
+    return { rules, solve, approaches, walkingOrigins, direct, byId: (id) => walks.get(id),
         starts: () => new Set(outgoing.keys()), destinations: (id) => new Set(outgoing.get(id)) };
 }

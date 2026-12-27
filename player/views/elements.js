@@ -19,6 +19,28 @@ export function actions(...children) {
   return el;
 }
 
+export const planes = {M00: '地表', M01: '地下', M10: '幽影之地'};
+
+// Keep both endpoints in one reading order, including while one of them is being edited.
+// 编辑任一端时，手册仍按行程顺序展示起点和终点。
+export function itinerary(origin, destination, {edit, note, picking = false} = {}) {
+  const box = node('section', '', 'itinerary');
+  box.setAttribute('aria-label', '本次行程');
+  function stop(label, name, control, detail) {
+    const line = node('div', '', 'stop');
+    const text = node('div');
+    text.append(node(label === '终点' && destination ? 'h1' : 'strong', name));
+    if (detail) text.append(node('small', detail));
+    line.append(node('span', label), text);
+    if (control) line.append(control);
+    box.append(line);
+  }
+  if (origin || !picking) stop('起点', origin?.name ?? '待选择', edit);
+  const end = destination ? button('换终点', 'home') : button('选赐福', 'choose-end');
+  stop('终点', destination?.name ?? '搜索物品或点地图', picking ? null : end, note);
+  return box;
+}
+
 export function row(title, note, detail, action, id) {
   const el = button('', action, id, 'row');
   const line = node('div', '', 'line');

@@ -97,12 +97,18 @@ function option(mode, label, plan, notices) {
 export function approaches(page, plan, context) {
   const {walk, travel, common} = differences(plan.answers, context.planes);
   const shared = preparation(plan, common, context);
-  page.append(node('h2', '从「' + plan.origin.name + '」出发'));
+  const local = plan.parts.at(-1).origin;
+  if (plan.answers.walk.reason === 'missing-approach') {
+    const layers = [plan.origin, local].map(g => context.planes[g.position?.layer]);
+    const crossing = layers.every(Boolean) && layers[0] !== layers[1] ? layers.join(' → ') + ' · ' : '';
+    page.append(node('p', crossing + '暂无从「' + plan.origin.name + '」步行到「' + local.name +
+      '」的完整路线。', 'callout warn'));
+  }
   if (shared) page.append(shared);
   const group = node('div', '', 'comparison');
   group.append(option('walk', '全程步行', plan, walk), option('travel', '快速旅行', plan, travel));
   const declaration = button(plan.available ? '本次允许传送 · 取消' : '游戏当前允许传送', 'availability');
   declaration.setAttribute('aria-pressed', String(plan.available));
   page.append(group, actions(declaration, button('当地攻略', 'mode', 'local')));
-  if (plan.mode === 'local') page.append(node('p', '下方显示当地攻略。选中走法后即可查看完整行程。', 'secondary'));
+  if (plan.mode === 'local') page.append(node('p', '下方显示当地攻略，距离不含到达「' + local.name + '」之前的路程。', 'secondary'));
 }

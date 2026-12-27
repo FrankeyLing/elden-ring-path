@@ -66,7 +66,12 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
   if (form && !selected && (forms.length || form !== base.name)) return {state: 'unknown-form', alternative: itemId};
   const item = selected ? {...base, ...selected} : base;
   const filters = selected ? {form: selected.name} : {};
-  if (item.kind === 'grace') return {state: 'grace', item, groups: directory.groupsFor(item.id)};
+  if (item.kind === 'grace') {
+    const from = selection.origin;
+    const graph = item.position && await networkForEdition(signal);
+    const approach = graph && from && from !== item.id && graceWalk(graph, from, item.id, selection.world);
+    return {state: 'grace', item, approach, connected: graph?.starts().has(item.id), groups: directory.groupsFor(item.id)};
+  }
   const specific = requested.siteId || requested.sourceId || requested.claimId;
   const tasks = catalog.sources(itemId, filters.form).filter(row => !row.sites.length)
     .map(row => ({...row, reverseReward: catalog.reverseReward(row), recordId: recordId(row, itemId)}));
@@ -133,26 +138,45 @@ async function networkForEdition(signal) {
   return network;
 }
 
-async function march({routeId, depart, destination, world, then}, signal) {
+// Map selections and the origin list use the same shortest walk. Direct bookmarks keep their recorded edge.
+// 地图选点和起点列表都按同一条最短步行路线计程。直达书签保留原记录的路段。
+function graceWalk(graph, from, to, world) {
+  const {facts, preference, budget} = localAccess(edition.version, {lit: []}, graph, searchBudget);
+  const {walk} = graph.solve({from, to, preference, budget, facts}, world);
+  if (walk.state === 'blocked' && !world && graph.direct(from, to)?.state === 'terrain') return {state: 'terrain'};
+  if (walk.state !== 'available') return {state: walk.state};
+  return {state: 'available', legs: walk.route, meters: walk.score};
+}
+
+async function march({routeId, depart, origin: start, destination, world, then}, signal) {
   const graph = await networkForEdition(signal);
   const link = routeId && graph.byId(routeId);
   if (routeId && (!link || depart && depart !== link.from || destination && destination !== link.to))
     return {state: 'missing'};
-  const from = link?.from ?? depart, to = link?.to ?? destination;
+  const from = link?.from ?? depart ?? start, to = link?.to ?? destination;
   const origin = catalog.grace(from), item = catalog.grace(to);
   if (!origin?.position || !item?.position) return {state: 'missing'};
+  if (from === to) return {state: 'missing'};
   const route = graph.direct(from, to);
-  if (!route || (routeId && ![route.edge?.id, route.intact?.id].includes(routeId))) return {state: 'missing'};
-  if (route.state === 'terrain' && !world) return {...route, origin, item};
-  if (route.state === 'available' && world) return {state: 'missing'};
-  const {edge} = graph.direct(from, to, world);
-  const site = {position: item.position, access: {routeId: edge.id, meters: edge.cost, origin: edge.from}};
+  let walk;
+  if (depart || routeId) {
+    if (!route || (routeId && ![route.edge?.id, route.intact?.id].includes(routeId))) return {state: 'missing'};
+    if (route.state === 'terrain' && !world) return {...route, origin, item};
+    if (route.state === 'available' && world) return {state: 'missing'};
+    const {edge} = graph.direct(from, to, world);
+    walk = {meters: edge.cost, legs: [edge]};
+  } else {
+    walk = graceWalk(graph, from, to, world);
+    if (walk.state === 'terrain') return {...route, origin, item};
+    if (walk.state !== 'available') return {state: 'missing'};
+  }
+  const site = {position: item.position};
   let continuation;
   if (then?.split('~').length === 3) {
     const follow = catalog.bookmark(then);
     if (follow.state === 'resolved' && follow.value.site.access.origin === to) continuation = follow.value.target;
   }
-  return {state: 'march', origin, item, site, edge, then, continuation};
+  return {state: 'march', origin, item, site, then, continuation, meters: walk.meters, legs: walk.legs};
 }
 
 async function plan(data, signal) {
@@ -163,7 +187,7 @@ async function plan(data, signal) {
   const {origin, revision, preference} = options;
   const query = {origin, revision, target, sequence, preference, version};
   const result = planPickup(query, edition, catalog, graph, options);
-  const chosen = result.answers[mode];
+  const chosen = result.answers[mode ?? (origin ? 'walk' : 'local')];
   const selected = chosen?.state === 'available' || result.answers.local ? result :
     planPickup({...query, origin: null}, edition, catalog, graph, options);
   const path = (chosen?.state === 'available' ? chosen : selected.answers.local).path;
@@ -252,12 +276,17 @@ async function query(action, data, signal) {
     case 'catalog': return loadIndex(signal);
     case 'plane': return edition.resource('maps/' + guide.assets[data][0].slice('/assets/maps/'.length), signal);
     case 'search': return catalog.search(data.text, data.filters, data.offset);
+    case 'walking-origins': {
+      const graph = await networkForEdition(signal);
+      return graph.walkingOrigins(data.to, searchBudget, data.world);
+    }
     case 'graces': {
-      const {term, area, walkable, from} = data;
+      const {term, area, walkable, from, layer} = data;
       const graph = await networkForEdition(signal);
       const served = from ? graph.destinations(from) : graph.starts();
       const rows = catalog.graceList(term, area, walkable || from ? served : undefined);
-      return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
+      return rows.filter(row => !layer || (row.position?.layer ?? row.note?.layer) === layer)
+        .map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
     case 'ledger': return directory.ledger(data,
