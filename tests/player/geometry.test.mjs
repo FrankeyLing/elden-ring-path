@@ -31,6 +31,17 @@ test('crop each registered origin once and leave an ordinary walk unchanged', ()
   assert.deepEqual(displayPart({points}, assets), {points});
 });
 
+test('align both sides of a lift with the correct patch of a stitched atlas', () => {
+  const assets = {M01: ['underworld-readable-atlas/underground-native-runtime.webp', 6400, 6912, -512, -2048]};
+  const frame = {layer: 'M01', point: [2300, 4500]};
+  for (const [x, y, dy] of [[1650, 4050, -1536], [2850, 4990, -1536], [1649, 4050, -2048],
+    [2850, 4991, -2048], [2132.586, 4384.014, -1536], [2405.615, 4460.487, -1536]]) {
+    const points = [[x - frame.point[0], 0, frame.point[1] - y]];
+    const part = displayPart({points, frame}, assets);
+    assert.deepEqual(part.frame.point, [frame.point[0] - 512, frame.point[1] + dy]);
+  }
+});
+
 test('a lift changes coordinate frames without connecting the lever to the walking line', () => {
   const trace = {
     id: 'walk-bridge',

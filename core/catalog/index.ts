@@ -5,6 +5,7 @@ import {checkCatalog, type Document, type Item, type Grace, type Layer, type Sit
 import type {Target} from '../journey/index.js';
 import type {OpenEdition} from '../release/index.js';
 
+export {atlasOffset} from './atlas.js';
 export {nameKey, indexNames, type Named, type Hit} from './names.js';
 export {checkCatalog, type Document, type Item, type Grace, type Site, type Source, type Layer, type Spot} from './schema.js';
 export type {Details, EquipmentSet, InitialSlot, Need, Reward} from './schema.js';
