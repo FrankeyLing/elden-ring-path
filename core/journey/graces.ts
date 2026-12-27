@@ -1,6 +1,6 @@
 import {check, label, type JourneyQuery} from './contract.js';
 import {createPlanner, type Search} from './solve.js';
-import {gateIds} from './sections.js';
+import {gateLabels} from './sections.js';
 import type {Passage, TravelRules} from './passage.js';
 import {itineraryHints, type WaypointBook} from './waypoints.js';
 
@@ -51,7 +51,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   const variants = new Set<string>();
   const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
   const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
-  const known = new Set(gateIds());
+  const known = new Map(gateLabels());
   const seals = new Set<string>();
   for (const [id, flags] of locks) {
     check(label(id) && Array.isArray(flags) && flags.length > 0 && flags.every(key => known.has(key)), 'walk gates');
@@ -97,7 +97,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     returns.set(id, edge);
     walks.set(edge.id, edge);
   }
-  const hints = itineraryHints(book.waypoints, graces, outgoing);
+  const hints = itineraryHints(book.waypoints, graces, outgoing, known);
   function network(world?: Terrain) {
     const entries = [...walks.values()].filter(edge => {
       if (variants.has(edge.id)) return world === 'crater';
@@ -250,7 +250,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     if (missing) return {state: 'locked' as const, gates: missing};
     if (pending(pickup, world, opened)) return current;
     const waypoints = planners(world).hint?.path({from, to, budget, preference: 'balanced',
-      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}});
+      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, seals);
     return waypoints ? {...current, waypoints} : current;
   }
 

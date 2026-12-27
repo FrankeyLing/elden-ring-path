@@ -197,6 +197,39 @@ test('reference stops preserve direction, terrain and locks without inventing wa
     assert.throws(() => graceNetwork({...book, waypoints: {nodes: {}, edges: [pair]}}, version, known, null));
 });
 
+test('guided previews expose both locks without recording them or changing the reachable set', () => {
+  const version = {snapshotId: 'test', rulesVersion: 'guide'};
+  const flags = ['flag:1034500737', 'flag:1045520800'];
+  const book = {schema: 1, ...version, routes: {exit: ['tower', 'slope', 8, 1], enter: ['bridge', 'wall', 3, 1]},
+    pairs: {tower: {slope: 'exit'}, bridge: {wall: 'enter'}}, crater: {},
+    restrictions: {gates: {exit: [flags[0]], enter: [flags[1]]}, terrain: {}},
+    waypoints: {nodes: {}, edges: [], directions: [['slope', 'bridge', 'Take the lift.', ['Bring both halves.']]]}};
+  const ids = ['tower', 'slope', 'bridge', 'wall'];
+  const api = graceNetwork(book, version, ids, null);
+  const opened = new Set();
+  const inspect = () => api.inspect('tower', 'wall', 100, undefined, opened);
+  const first = inspect();
+  assert.equal(first.state, 'blocked');
+  assert.equal(first.meters, undefined);
+  assert.equal(first.legs, undefined);
+  assert.deepEqual(first.waypoints.map(p => p.id), ids);
+  assert.match(first.waypoints[0].requires[0], /菈妮魔法师塔/);
+  assert.deepEqual(first.waypoints[1].requires, ['Bring both halves.']);
+  assert.match(first.waypoints[2].requires[0], /龙装大树守卫/);
+  assert.equal(opened.size, 0);
+  assert.equal(api.walkingRange('tower', false, 100).costs.size, 1);
+  assert.equal(api.inspect('wall', 'tower', 100).waypoints, undefined);
+  assert.equal(api.inspect('tower', 'slope', 100).state, 'locked');
+  opened.add(flags[0]);
+  assert.equal(inspect().waypoints[0].requires, undefined);
+  assert.deepEqual(inspect().waypoints[2], first.waypoints[2]);
+  opened.add(flags[1]);
+  assert.equal(inspect().waypoints[2].requires, undefined);
+  assert.equal(inspect().state, 'blocked');
+  opened.clear();
+  assert.deepEqual(inspect(), first);
+});
+
 test('a lift joins onward walks, but an unmeasured crossing keeps its direction and conditions', () => {
   const version = {snapshotId: 'test', rulesVersion: 'guide'};
   const book = {schema: 1, ...version, routes: {lift: ['gate', 'hill', 122, 10]},
