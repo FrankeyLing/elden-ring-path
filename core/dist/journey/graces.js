@@ -1,6 +1,6 @@
 import { check, label } from './contract.js';
 import { createPlanner } from './solve.js';
-import { gateIds } from './sections.js';
+import { gateLabels } from './sections.js';
 import { itineraryHints } from './waypoints.js';
 function finiteMeters(n) {
     return Number.isFinite(n) && n > 0;
@@ -27,7 +27,7 @@ export function graceNetwork(book, version, ids, policy) {
     const variants = new Set();
     const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
     const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
-    const known = new Set(gateIds());
+    const known = new Map(gateLabels());
     const seals = new Set();
     for (const [id, flags] of locks) {
         check(label(id) && Array.isArray(flags) && flags.length > 0 && flags.every(key => known.has(key)), 'walk gates');
@@ -73,7 +73,7 @@ export function graceNetwork(book, version, ids, policy) {
         returns.set(id, edge);
         walks.set(edge.id, edge);
     }
-    const hints = itineraryHints(book.waypoints, graces, outgoing);
+    const hints = itineraryHints(book.waypoints, graces, outgoing, known);
     function network(world) {
         const entries = [...walks.values()].filter(edge => {
             if (variants.has(edge.id))
@@ -242,7 +242,7 @@ export function graceNetwork(book, version, ids, policy) {
         if (pending(pickup, world, opened))
             return current;
         const waypoints = planners(world).hint?.path({ from, to, budget, preference: 'balanced',
-            facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } });
+            facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } }, seals);
         return waypoints ? { ...current, waypoints } : current;
     }
     function direct(from, to, terrain) {

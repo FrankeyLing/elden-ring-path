@@ -2,7 +2,7 @@ import { check, label } from './contract.js';
 import { createPlanner } from './solve.js';
 // A reference can join verified walks but never replace a walk or enter its distance index.
 // 地点参考可以串接已核实的步行段，不能替代已有路段，也不计入步行里程。
-export function itineraryHints(book, graces, outgoing) {
+export function itineraryHints(book, graces, outgoing, labels) {
     if (book === undefined)
         return;
     check(book && book.nodes && typeof book.nodes === 'object' && !Array.isArray(book.nodes)
@@ -45,8 +45,19 @@ export function itineraryHints(book, graces, outgoing) {
                     guided.add(id);
             return guided;
         }
-        function path(query) {
-            const walk = planner.walkTo(query);
+        function path(query, seals) {
+            let walk = planner.walkTo(query);
+            const opened = query.facts.fulfilled;
+            // Only preview an unconfirmed trip if every gap has instructions. Keep actual reachability unchanged.
+            // 每处缺口都有走法时才预览待确认的行程。预览不计入当前可达范围。
+            const limit = graces.size + names.size;
+            if ((walk.state === 'blocked' || (walk.state === 'available' && walk.score > limit)) &&
+                instructions.size && [...seals].some(id => !opened.has(id))) {
+                const facts = { ...query.facts, fulfilled: new Set([...opened, ...seals]) };
+                const preview = planner.walkTo({ ...query, facts });
+                if (preview.state === 'available' && preview.score > 0 && preview.score <= limit)
+                    walk = preview;
+            }
             if (walk.state !== 'available' || !walk.score)
                 return;
             const guided = walk.route.some(edge => instructions.has(edge.id));
@@ -55,8 +66,10 @@ export function itineraryHints(book, graces, outgoing) {
                 const point = names.has(id) ? { id, name: names.get(id) } : { id };
                 if (!guided || !edge)
                     return point;
-                if (!edges.has(edge.id))
-                    return { ...point, walk: edge.to };
+                if (!edges.has(edge.id)) {
+                    const requires = edge.conditions?.filter(id => !opened.has(id)).map(id => '请先确认通行条件「' + labels.get(id) + '」。');
+                    return { ...point, walk: edge.to, ...(requires?.length ? { requires } : {}) };
+                }
                 return { ...point, ...instructions.get(edge.id) };
             });
         }

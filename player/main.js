@@ -720,7 +720,12 @@ async function act(action, id, element) {
         const task = revision;
         const {status} = await progress.change('mechanism', id);
         if (task !== revision) return;
-        saveReading();
+        // A locked leg still shows the parent trip. Fit the new walk without overwriting that trip's view.
+        // 封印解除前显示的是上一页的总览。解锁后按本段轨迹缩放，返回时保留原行程的视野。
+        if (action === 'seal' && target.page === 'march' && current.state === 'locked') {
+          clearTimeout(scrollTimer);
+          session.remember({camera: undefined, scrollTop: page.scrollTop});
+        } else saveReading();
         await render(session.current);
         reportSave(status);
       }
