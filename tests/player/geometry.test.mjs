@@ -1,11 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {atlasOffset} from '../../core/dist/catalog/atlas.js';
-import {displayPart, guidedLines, pathView, walkView} from '../../player/views/geometry.js';
+import {displayPart, guidedLines, itineraryOverlay, pathView, walkView} from '../../player/views/geometry.js';
 import {guidance, pendingAnchor} from '../../player/views/landmarks.js';
 
 const origin = {id: 'grace-start', position: {layer: 'surface', point: [400, 300]}};
 const site = {name: '地窖', position: {layer: 'surface', point: [430, 300]}};
+
+test('instruction numbering spans a whole itinerary without drawing gaps or projecting across layers', () => {
+  const exit = {name: '出口', position: {layer: 'depths', point: [50, 60]}};
+  const points = [
+    {...origin, name: '出发', walk: '门前'},
+    {...site, directions: '过桥'},
+    {...origin, name: '桥头', directions: '走到井口'},
+    {name: '井口', directions: '乘梯下行'},
+    {...exit, directions: '乘梯上行'},
+    site,
+  ];
+  const {lines, pins} = itineraryOverlay(points);
+  assert.deepEqual(lines, [{kind: 'directions', layer: 'surface', points: [site.position.point, origin.position.point]}]);
+  assert.deepEqual(pins.map(p => [p.id, p.count, p.layer]), [
+    ['directions:1', 1, 'surface'], ['directions:2', 2, 'surface'],
+    ['directions:3', 3, 'surface'], ['directions:4', 4, 'depths'],
+  ]);
+  assert.deepEqual(pins[2].point, origin.position.point);
+  assert.deepEqual(itineraryOverlay([origin, site]), {lines: [], pins: []});
+});
+
 const xyz = (i, height = 9, offset = 0) => [20 + 5 * i, height, -4 + offset];
 const xy = i => [400 + 5 * i, 300];
 const route = {

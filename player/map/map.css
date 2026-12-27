@@ -80,6 +80,13 @@
 .erm-pin[data-kind="danger"] { --glyph: #ffab77; }
 .erm-pin[data-kind="return"] { --glyph: #a5deef; }
 .erm-pin[data-kind="level"] { --glyph: #e5d4ff; }
+.erm-pin[data-kind="directions"] .erm-face {
+  width: 29px; height: 29px; color: #102725; background: #91e4dc;
+  border: 2px solid #d2fff8; border-radius: 9px; font-weight: 800;
+}
+.erm-pin[data-kind="directions"][aria-pressed="true"] .erm-face {
+  box-shadow: 0 0 0 2px #102725, 0 0 0 5px #c7fff2a6;
+}
 .erm-pin[data-kind="item"] .erm-face { opacity: .85; }
 .erm-pin[data-kind="end"] .erm-face { color: #201907; background: #ffe7a1; border-color: #fff3ca; }
 .erm-pin[data-kind="grace"] path { fill: #ffdf77; stroke-width: 1.4; }

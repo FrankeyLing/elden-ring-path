@@ -2,7 +2,7 @@ import {createSession, historicalLocation} from './session/index.js';
 import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
-import {pathView, guidedLines} from './views/geometry.js';
+import {pathView, guidedLines, itineraryOverlay} from './views/geometry.js';
 import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
@@ -23,6 +23,7 @@ const incoming = new URLSearchParams(location.search);
 const demo = window.frameElement?.inert && incoming.get('paired') === '1' && incoming.get('guide');
 let session, sheet, progress, directory, current, lastWalk, graces;
 let graceById, cycles, nearby, continuation;
+let overview;
 let travelAvailable = false;
 let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane;
@@ -34,6 +35,16 @@ const map = createMap($('map'), {
     page.querySelector('[data-id="' + CSS.escape(id.slice(5)) + '"]')?.setAttribute('data-hover', '');
   },
   onSelect(id) {
+    if (id.startsWith('directions:')) {
+      const row = page.querySelector('.waypoints li[data-leg="' + Number(id.slice(11)) + '"]');
+      if (!row) return;
+      page.querySelector('.waypoints [aria-current="step"]')?.removeAttribute('aria-current');
+      row.setAttribute('aria-current', 'step');
+      sheet.change('reading');
+      row.focus({preventScroll: true});
+      row.scrollIntoView({block: 'center'});
+      return;
+    }
     if (keepingGuide) {
       map.highlight(null);
       return;
@@ -198,7 +209,8 @@ function gracePins() {
 
 function drawWalk(selection, walk, active, restore, view = session.current.view) {
   const {site, item} = selection;
-  const origin = walk.origin ?? selection.origin;
+  const approach = active == null && walk.overview;
+  const origin = approach ? walk.plan.origin : walk.origin ?? selection.origin;
   const pins = [];
   if (site.position.layer === plane)
     pins.push({id: 'end', kind: 'end', label: item.name, point: site.position.point});
@@ -215,10 +227,12 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
     if (s.crossing || landing || i === active) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
       label: (i + 1) + ' · ' + (s.label || s.title), point: s.point});
   });
+  if (approach) pins.push(...approach.pins.filter(pin => pin.layer === plane));
   map.setPins(pins);
   const {frequency} = view;
   const run = frequency && guidance(walk.steps, progress.value('journey', site.siteId), frequency);
-  const lines = (run ? guidedLines(walk, run) : walk.lines).filter(line => line.layer === plane);
+  const tail = run ? guidedLines(walk, run) : walk.lines;
+  const lines = (approach ? [...approach.lines, ...tail] : tail).filter(line => line.layer === plane);
   map.setLines(lines);
   if (restore) return;
   const here = walk.steps[active]?.layer === plane && walk.steps[active].point;
@@ -348,12 +362,63 @@ async function readEntry({location, view}, task) {
   return {selection, detail};
 }
 
-async function gracePath(legs, detail) {
-  const parts = await Promise.all(legs.map(async edge => ({
+async function gracePart(edge) {
+  return {
     origin: graceById.get(edge.from), arrival: graceById.get(edge.to), section: {kind: 'walk'},
     trace: await session.load('route/' + edge.id, signal => request('link', edge, signal)),
-  })));
+  };
+}
+
+async function gracePath(legs, detail) {
+  const parts = await Promise.all(legs.map(gracePart));
   return pathView({parts}, detail);
+}
+
+// Reuse the segment reader and calibrated projection, even if only part of the trip has geometry.
+// 混合行程与单段导航共用同一个读取器和投影。某段载入失败时，保留其他路段。
+async function readOverview(access, detail) {
+  const points = access.waypoints ?? [];
+  const edges = access.legs ?? access.preview ?? points.flatMap(point => point.preview ?? []);
+  const overlay = itineraryOverlay(points);
+  const results = await Promise.allSettled(edges.map(gracePart));
+  const parts = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+  const walk = pathView({parts}, detail);
+  overlay.lines.push(...walk.lines);
+  overlay.incomplete = parts.length !== edges.length || points.some(p => p.walk && !p.preview?.length);
+  return overlay;
+}
+
+function overviewReady(data) {
+  const status = data.incomplete ? 'partial' : 'ready';
+  $('map').dataset.overview = status;
+  const list = page.querySelector('.waypoints');
+  if (list) list.dataset.overview = status;
+  if (data.incomplete) toast('部分轨迹未能载入，可单独打开路段重试。');
+}
+
+function drawOverview(restore) {
+  const lines = overview.lines.filter(line => line.layer === plane);
+  const pins = [...overview.pins.filter(pin => pin.layer === plane), ...gracePins()];
+  map.setPins(pins);
+  map.setLines(lines);
+  const points = pins.filter(pin => pin.kind !== 'grace').map(pin => pin.point);
+  points.push(...lines.flatMap(line => line.points));
+  if (!restore && points.length) map.fit(points, {padding: 58, maxZoom: 4});
+  overviewReady(overview);
+}
+
+// The reader stays interactive while the map downloads the trip. A new selection owns its own view.
+// 下载轨迹时手册可以继续翻阅。玩家改选行程后，旧请求不能重画地图。
+async function previewTrip(detail, restore) {
+  const before = map.camera();
+  try {
+    const data = await readOverview(detail.approach, detail);
+    if (detail !== current) return;
+    overview = data;
+    if (!waypoint.locating()) drawOverview(plane !== before.plane || keepView(before, restore));
+  } catch (error) {
+    if (detail === current && error.name !== 'AbortError') toast('路线预览未能载入，请重新打开行程。');
+  }
 }
 
 function keepView(before, restore) {
@@ -445,21 +510,8 @@ async function showEntry(entry, task, retain) {
     ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress.value('grace', g.id));
     $('caption').textContent = location.origin ? '本次行程' : '地区赐福';
     aroundGrace(page, detail.groups, progress, session);
-    // Show the destination immediately. A late route must not replace a newer trip or undo a pan.
-    // 先显示终点。路线载入后保留玩家拖动的视野，行程已变时丢弃旧结果。
-    if (detail.approach?.legs?.length) {
-      const before = map.camera();
-      try {
-        const walk = await gracePath(detail.approach.legs, detail);
-        if (task !== revision || plane !== before.plane) return;
-        const lines = walk.lines.filter(line => line.layer === plane);
-        map.setLines(lines);
-        if (lines.length && !keepView(before, restore))
-          map.fit(lines.flatMap(line => line.points), {padding: 58, maxZoom: 4});
-      } catch (error) {
-        if (task === revision && error.name !== 'AbortError') toast('路线预览未能载入，点“步行到这里”重试。');
-      }
-    }
+    if (detail.approach?.legs?.length || detail.approach?.preview?.length || detail.approach?.waypoints?.length)
+      void previewTrip(detail, restore);
   } else if (detail.state === 'resolved' && ['nearby', 'chain'].includes(location.page)) {
     await findConnections(task);
   } else if (detail.state !== 'resolved' && detail.state !== 'march') {
@@ -492,8 +544,15 @@ async function showEntry(entry, task, retain) {
       await setPlane(stepLayer);
       if (task !== revision) return;
     }
+    const access = walk.plan?.access;
+    if (!location.mode && walk.plan?.mode === 'local' && walk.plan.origin &&
+        (access?.waypoints?.length || access?.preview?.length)) {
+      walk.overview = await readOverview(access, detail);
+      if (task !== revision) return;
+    }
     showGuide(reading);
     drawWalk(detail, lastWalk, reading, keepView(before, restore));
+    if (walk.overview && reading == null) overviewReady(walk.overview);
   }
 }
 
@@ -515,7 +574,8 @@ async function render(entry, retain = false) {
   graces.invalidate();
   const task = ++revision;
   const {location, view} = entry;
-  current = lastWalk = nearby = continuation = null;
+  current = lastWalk = nearby = continuation = overview = null;
+  delete $('map').dataset.overview;
   clearTimeout(scrollTimer);
   const picking = location.page === 'graces';
   input.value = (picking ? view.term : view.query) ?? '';
@@ -684,7 +744,11 @@ async function act(action, id, element) {
       return visit({page: 'guide', ...current.target, origin, mode: origin ? 'walk' : 'local'}, {replanned: true});
     }
     case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {replanned: view.replanned}, true);
-    case 'waypoint': return waypoint.toggle(element);
+    case 'waypoint': {
+      await waypoint.toggle(element);
+      if (overview && !waypoint.locating()) drawOverview(true);
+      return;
+    }
     case 'travel-walk': {
       const {from, to} = element.dataset;
       const guide = current?.approach?.waypoints ?? lastWalk?.plan?.access?.waypoints;
@@ -816,7 +880,9 @@ async function act(action, id, element) {
       await setPlane(id);
       if (task !== revision) return;
       map.setLines([]);
-      if (lastWalk && (current?.site?.position.layer === plane || lastWalk.lines.some(line => line.layer === plane))) drawWalk(current, lastWalk, section);
+      if (overview) drawOverview(false);
+      else if (lastWalk && (current?.site?.position.layer === plane || lastWalk.lines.some(line => line.layer === plane) ||
+          lastWalk.overview?.lines.some(line => line.layer === plane))) drawWalk(current, lastWalk, section);
       else if (nearby) drawCandidates(view.previewId);
       else if (continuation) next.plot(map, continuation, plane, false);
       else if (current?.choices) showLocations(entry.view);

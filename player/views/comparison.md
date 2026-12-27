@@ -16,6 +16,10 @@ Both grace and pickup pages use `confirmTravel` to show the intended landing. Co
 
 赐福页和取物攻略都通过 `confirmTravel` 展示传送落点。玩家确认后，手册会把缺少的赐福登记为本周目已点亮。本次传送许可会在刷新时失效。玩家取消许可后，已点亮的记录会保留。若赐福之间的快速旅行包含步行路段，玩家可以点开该段的逐步指引。
 
+The overview draws every measured leg using the same route reader as the step view. Numbered markers link to the corresponding directions. A dotted bearing requires two known positions on the same layer and contributes no walking distance.
+
+选定终点后，地图会用逐步指引的路线读取器画出各段轨迹。玩家点地图上的编号就能跳到对应的走法。文字段的两端都能在同一层地图上定位时，地图会用虚线标出方向。虚线不计入步行距离。
+
 The itinerary lists actions and conditions for passages such as a ride across a ravine or a lift between floors. Players can open a measured walking leg or locate an intermediate stop and return to the original trip. A pair of landmarks without directions stays a reference.
 
 手册会在“沿途走法”中列出骑马、乘升降机和穿过城门等动作及通行条件。玩家可以点“查看这段步行”单独打开带轨迹的路段，或点“定位”在地图上预览途经地点。返回后会保留原起点和终点。只有地名的连接会显示为“途经地点参考”。

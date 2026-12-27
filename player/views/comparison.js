@@ -49,7 +49,7 @@ export function waypointPreview({page, map, setPlane}) {
     map.highlight(pin);
     map.focus(position.point, 1.8);
   }
-  return {toggle, clear, camera: () => saved?.view ?? map.camera()};
+  return {toggle, clear, camera: () => saved?.view ?? map.camera(), locating: () => !!saved};
 }
 
 const reasons = {
@@ -243,18 +243,29 @@ function waypoints(page, points, crossing) {
     const instructions = points.filter(point => point.directions).length;
     const summary = [walks && walks + ' 段可跟线走', instructions && instructions + ' 段按文字走'].filter(Boolean);
     block.append(node('small', summary.join(' · '), 'passage-summary'));
+    const key = node('div', '', 'passage-key');
+      if (walks) key.append(node('span', '沿金色实线走', 'passage-walk'));
+    if (instructions) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
+    block.append(key);
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '部分路段只有地名，可用来辨认方向。') +
-      (points.some(point => point.walk) ? '点“查看这段步行”可在地图上跟着走。' : '')));
+        (walks ? '点“查看这段步行”可展开逐步指引。' : '')));
   } else block.append(node('small', crossing + '这段路缺少完整步行指引，可按下列地点辨认方向。'));
   const list = node('ol');
+  let number = 0;
   for (const [index, point] of points.entries()) {
     const row = node('li');
+    row.dataset.leg = String(index);
     const role = index === 0 ? '出发' : index === points.length - 1 ? '到达' : '途经';
     row.append(node('span', role, 'waypoint-role'), node('span', point.name, 'waypoint-name'));
     const control = locator(point);
     if (control) row.append(control);
-    if (point.directions) row.append(node('p', point.directions, 'directions'));
+    if (point.directions) {
+      const text = node('p', point.directions, 'directions');
+      text.dataset.number = String(++number);
+      row.tabIndex = -1;
+      row.append(text);
+    }
     if (point.walk) {
       const walk = button('查看这段步行', 'travel-walk');
       walk.dataset.from = point.id;

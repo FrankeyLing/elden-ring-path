@@ -176,6 +176,19 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 }
 .waypoints ol { margin: 8px 0 0; padding: 0; }
 .waypoints .passage-summary { color: var(--jade); font-variant-numeric: tabular-nums; }
+.passage-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 10px; font-size: .82rem; }
+.passage-key span { display: inline-flex; align-items: center; gap: 6px; }
+.passage-key span::before { content: ""; width: 22px; border-top: 3px solid #ffe498; }
+.passage-key .passage-text::before { border-top: 3px dotted #91e4dc; }
+.directions[data-number]::before {
+  content: attr(data-number);
+  display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; margin-right: .45rem;
+  font-weight: 700; background: #91e4dc; color: #112522; border-radius: 6px;
+}
+.waypoints li[aria-current="step"] {
+  background: #91e4dc14; box-shadow: inset 3px 0 #91e4dc;
+  padding: 8px 10px; margin-inline: -10px; border-radius: 4px;
+}
 .waypoints .directions, .waypoints [data-action="travel-walk"] { grid-column: 1 / -1; margin: 0; }
 .waypoints .directions { font-size: .92rem; line-height: 1.7; }
 .passage-condition { color: var(--gold); margin: .55rem 0; font-size: .9rem; }
