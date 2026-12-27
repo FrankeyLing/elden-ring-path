@@ -33,8 +33,10 @@ export function localAccess(source, selection, graph, budget) {
 }
 
 export function disambiguate(rows) {
-  const groups = new Map();
+  const groups = new Map(), seen = new Set();
   for (const {site} of rows) {
+    if (site.sameSpot && seen.has(site.sameSpot)) continue;
+    if (site.sameSpot) seen.add(site.sameSpot);
     const key = JSON.stringify([site.position.layer, site.area, site.name, site.access.origin]);
     const group = groups.get(key) ?? [];
     group.push(site);
@@ -45,7 +47,10 @@ export function disambiguate(rows) {
     if (group.length < 2) continue;
     const sorted = group.sort((a, b) => a.position.point[1] - b.position.point[1] ||
       a.position.point[0] - b.position.point[0] || a.siteId.localeCompare(b.siteId));
-    sorted.forEach((site, i) => hints.set(site.siteId, '从北数第 ' + (i + 1) + ' 处'));
+    sorted.forEach((site, i) => hints.set(site.sameSpot ?? site.siteId, '从北数第 ' + (i + 1) + ' 处'));
+  }
+  for (const {site} of rows) {
+    if (site.sameSpot && hints.has(site.sameSpot)) hints.set(site.siteId, hints.get(site.sameSpot));
   }
   return hints;
 }
@@ -66,6 +71,7 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
     throw Object.assign(new Error('Incomplete origin sweep'), {code: 'budget', examined: reach.examined});
   const costs = reach?.costs;
   const batch = catalog.choicePage(item.id, filters, offset, 30, {
+    groupScenes: true,
     usedMausoleums: new Set(selection.used),
     excludeClaims: unclaimed ? new Set([...claims, ...selection.used]) : undefined,
     origins: origins && origin ? new Set([origin]) : undefined,
@@ -74,10 +80,12 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
       (!origin || costs.has(site.access.origin)) : undefined,
   });
   const hints = batch.rows.length > 1 ? disambiguate(catalog.choices(item.id, filters)) : new Map();
-  const choices = batch.rows.map(({target, site, source, recordId}) => ({
+  const describe = ({target, site, source, recordId}) => ({
     target, site, recordId, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
     form: !filters.form && catalog.forms(item.id).length ? catalog.atSite(item.id, site.siteId).name : undefined,
     hint: hints.get(site.siteId), approach: costs?.get(site.access.origin),
-  }));
+  });
+  const choices = batch.rows.map(row => row.alternatives
+    ? {...describe(row), alternatives: row.alternatives.map(describe)} : describe(row));
   return {choices, examined: reach?.examined, total: batch.total, recovered: batch.recovered, offset, from: origin && catalog.grace(origin)};
 }

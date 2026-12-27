@@ -1,4 +1,4 @@
-import {node} from './elements.js';
+import {actions, button, node} from './elements.js';
 
 const kinds = {
   grace: ['赐福', '已点亮', '未点亮'],
@@ -31,8 +31,8 @@ function describe({kind, id, before, after}, labels, name, mode) {
     line('撤销后', after);
   } else if (before === after) line('两边相同', before);
   else {
-    line('本机原值', before);
-    line('导入文件', after);
+    line(mode === 'pending' ? '已保存' : '本机原值', before);
+    line(mode === 'pending' ? '本页暂存' : '导入文件', after);
   }
   return row;
 }
@@ -89,11 +89,40 @@ function disclosure(title, groups, progress, request) {
   return box;
 }
 
-export function importDetails({differences}, progress, request) {
-  return disclosure('查看导入差异 · ' + differences.length + ' 项', [
-    ['冲突', differences.filter(row => row.conflict)],
-    ['自动合并', differences.filter(row => !row.conflict)],
+export function importDetails({differences}, progress, request, mode) {
+  const title = mode === 'pending' ? '查看两页差异' : '查看导入差异';
+  return disclosure(title + ' · ' + differences.length + ' 项', [
+    ['冲突', differences.filter(row => row.conflict), mode],
+    ['自动合并', differences.filter(row => !row.conflict), mode],
   ], progress, request);
+}
+
+export function resolveDraft(summary, progress, request, changed) {
+  const dialog = node('dialog', '', 'draft-review');
+  const title = node('h2', changed ? '进度又有变化，请重新核对' : '两页的记录有冲突');
+  title.id = 'draft-heading';
+  dialog.setAttribute('aria-labelledby', title.id);
+  const cancel = button('暂不合并', 'cancel-pending', null, 'link');
+  cancel.autofocus = true;
+  dialog.append(title,
+    node('p', '这 ' + summary.conflicts + ' 项记录以哪一页为准？其他修改会自动合并。'),
+    importDetails(summary, progress, request, 'pending'),
+    actions(button('采用已保存的记录', 'merge-pending', 'local'),
+      button('采用本页暂存', 'merge-pending', 'incoming'), cancel));
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(dialog.returnValue);
+    }, {once: true});
+    dialog.addEventListener('click', event => {
+      const action = event.target.closest('[data-action]');
+      if (!action) return;
+      event.stopPropagation();
+      dialog.close(action.dataset.id || '');
+    });
+    dialog.showModal();
+  });
 }
 
 export function undoDetails({restore, protectedEdits}, progress, request) {

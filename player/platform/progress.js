@@ -140,10 +140,10 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
     return atomic(key, decode, revision, next, raw);
   }
 
-  async function commit(transaction) {
+  async function commit(transaction, resolving = false) {
     const result = await program.commitProgress(transaction, persist);
     if (result.status === 'unsaved') pending = result.pending;
-    if (pending && ['stale', 'occupied'].includes(result.status)) pending = transaction;
+    if (pending && !resolving && ['stale', 'occupied'].includes(result.status)) pending = transaction;
     if (['saved', 'duplicate'].includes(result.status)) pending = null;
     if (result.status === 'saved') {
       try {
@@ -170,9 +170,27 @@ export async function openProgressStore({program, scope, accepts, beforeWrite}) 
     });
   }
 
+  // A new write may arrive while the dialog is open. Keep the draft until the checked write succeeds.
+  // 弹窗期间其他页面也能写入。只有核对版本并写入成功，才能清除本页暂存。
+  function reconcile(preview, choice) {
+    return run(async () => {
+      if (!pending) return {status: 'stale', saved};
+      const latest = await atomic(key, decode);
+      const {summary, transaction} = program.planMerge(latest, pending.after, crypto.randomUUID(), {
+        source: 'draft', review: preview, choice,
+      });
+      if (!transaction) return {status: 'choice', saved: latest, summary};
+      if (transaction.before === transaction.after) {
+        pending = null;
+        return {status: 'duplicate', saved: latest};
+      }
+      return commit(transaction, true);
+    });
+  }
+
   await refresh();
   return Object.freeze({
-    events, save, refresh,
+    events, save, refresh, reconcile,
     get state() { return state(); },
     retry() {
       if (!pending) throw new DOMException('No pending operation', 'InvalidStateError');

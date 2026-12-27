@@ -106,13 +106,17 @@ export function previewImport(local: Progress, incoming: Progress) {
 // A decision applies only to the two revisions that the player reviewed.
 // 只有两边的修订都与预览一致时，才能沿用玩家的选择。
 export function planMerge(local: Progress, incoming: Progress, operationId: string,
-                          review?: {expectedRevision: string | null; incomingRevision: string | null}, choice?: Choice) {
+                          {review, choice, source = 'import'}: {
+                            review?: {expectedRevision: string | null; incomingRevision: string | null};
+                            choice?: Choice;
+                            source?: 'import' | 'draft';
+                          } = {}) {
   const compared = compare(local, incoming);
   const expectedRevision = local.revision, incomingRevision = incoming.revision;
   const overview = {expectedRevision, incomingRevision, ...summary(compared.differences)};
   if (overview.conflicts && (!choice || review?.expectedRevision !== expectedRevision ||
       review.incomingRevision !== incomingRevision)) return {summary: overview, transaction: null};
-  const transaction = mergeCompared(local, incoming, {operationId, expectedRevision, ...(choice && {choice})}, compared);
+  const transaction = mergeCompared(local, incoming, {operationId, expectedRevision, ...(choice && {choice})}, compared, source);
   return {summary: overview, transaction};
 }
 
@@ -121,7 +125,7 @@ export function mergeProgress(local: Progress, incoming: Progress, edit: Stamp &
 }
 
 function mergeCompared(local: Progress, incoming: Progress, edit: Stamp & {choice?: Choice},
-                       {conflicts, updates}: ReturnType<typeof compare>): Transaction {
+                       {conflicts, updates}: ReturnType<typeof compare>, source: 'import' | 'draft' = 'import'): Transaction {
   verifyStamp(local, edit);
   verifyStamp(incoming, {...edit, expectedRevision: incoming.revision});
   if (conflicts.size && edit.choice !== 'local' && edit.choice !== 'incoming')
@@ -140,7 +144,9 @@ function mergeCompared(local: Progress, incoming: Progress, edit: Stamp & {choic
       value: conflicts.has(key) && edit.choice === 'local' ? current(home) : current(remote),
     }));
   }
-  return finish(local, edit, rows, 'import', {conflicts, choice: conflicts.size ? edit.choice! : null});
+  // Reconciling a draft must not replace the last file import's undo receipt.
+  // 合并本页暂存时保留最近一次文件导入的撤销记录。
+  return finish(local, edit, rows, source, {conflicts, choice: conflicts.size ? edit.choice! : null});
 }
 
 export function previewUndo(progress: Progress, slot: Slot) {

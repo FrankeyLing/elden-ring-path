@@ -46,6 +46,20 @@ header button, #handle button, .grace-row button, #layerSelect, #page summary { 
 .grace-row button:disabled { cursor: default; opacity: .76; }
 .grace-row [data-action="origin"]:disabled { opacity: 1; }
 .grace-row button:focus-visible { background: #dbf7ec18; }
+.draft-review {
+  width: min(34rem, 94vw);
+  max-height: 88dvh;
+  padding: clamp(16px, 3vw, 30px);
+  color: var(--pale);
+  background: #142826;
+  border: 1px solid var(--rim);
+  border-radius: 12px;
+  box-shadow: 0 14px 60px #0009;
+}
+.draft-review::backdrop { background: #071110bb; }
+.draft-review h2 { margin-top: 0; font: 600 1.38rem/1.5 var(--serif); color: var(--gold); }
+.draft-review button, .draft-review summary { min-height: 44px; }
+.draft-review .actions { margin-top: 1rem; }
 #pending { padding-inline: 4px; }
 #pending strong { font-size: .9rem; }
 #pending button { font-size: .86rem; padding: 4px 8px; }

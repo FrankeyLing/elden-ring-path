@@ -19,6 +19,33 @@ const data = {
 };
 const open = (doc = data) => createCatalog(doc, snapshot, 'internal');
 
+test('group after ranking and filtering without dropping a bookmark or inventing a claim', () => {
+  const doc = structuredClone(data);
+  const [a, b] = doc.sources[0].sites;
+  a.sameSpot = b.sameSpot = a.siteId;
+  b.access.origin = 'other';
+  const catalog = open(doc);
+  const page = options => catalog.choicePage('normal', {}, 0, 1, {groupScenes: true, ...options});
+  assert.equal(catalog.choices('normal').length, 2);
+  assert.equal(page().total, 1);
+  assert.equal(page().rows[0].site.siteId, b.siteId);
+  assert.equal(page().rows[0].alternatives[0].site.siteId, a.siteId);
+  assert.equal(catalog.getBySite('normal', b.siteId).recordId, b.claimId);
+  const ranked = page({approaches: new Map([['church', {meters: 10}]])});
+  assert.equal(ranked.rows[0].site.siteId, a.siteId);
+  const scoped = page({origins: new Set(['church'])});
+  assert.equal(scoped.rows[0].site.siteId, a.siteId);
+  assert.equal(scoped.recovered.origins, 0);
+  assert.equal(scoped.rows[0].alternatives, undefined);
+  assert.equal(page({origins: new Set()}).recovered.origins, 1);
+  assert.equal(page({excludeClaims: new Set([b.claimId])}).rows[0].site.siteId, a.siteId);
+  b.position = {...position, point: [31, 200]};
+  assert.throws(() => open(doc), /sameSpot/);
+  b.position = a.position;
+  b.sameSpot = 'unrelated';
+  assert.throws(() => open(doc), /sameSpot/);
+});
+
 test('a label may point to a namesake but never supplies a navigable position', () => {
   const doc = structuredClone(data);
   const note = {kind: 'catalog', layer: 'M00', seeAlso: 'church'};

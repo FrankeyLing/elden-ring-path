@@ -137,13 +137,9 @@ export async function library({ids, activeKey, accepts, dataVersion, beforeWrite
       const current = target.state.saved;
       if (pending.plan) return await finishLegacy(pending, current);
       const other = key(incoming) !== key(store.state.view);
-      const summary = progress.previewImport(current, incoming);
+      const {summary, transaction} = progress.planMerge(current, incoming, crypto.randomUUID(), {review: preview, choice});
       pending.preview = summary;
-      if (summary.conflicts && (!choice || preview?.expectedRevision !== current.revision))
-        return {status: 'choice', summary, other, name: label(incoming)};
-      const transaction = progress.mergeProgress(current, incoming, {
-        operationId: crypto.randomUUID(), expectedRevision: current.revision, choice,
-      });
+      if (!transaction) return {status: 'choice', summary, other, name: label(incoming)};
       const result = await target.save(transaction, {resolvePending: true});
       if (['stale', 'occupied'].includes(result.status)) return {status: 'retry'};
       if (result.status === 'unsaved') return {status: 'unsaved'};

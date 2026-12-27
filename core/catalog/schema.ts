@@ -28,6 +28,7 @@ export type Access = Readonly<{
 }>;
 export type Site = Readonly<{
   siteId: string;
+  sameSpot?: string;
   actor?: string;
   mausoleumId?: string;
   eligibleItems?: readonly string[];
@@ -236,6 +237,7 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
     valid(Array.isArray(source.sites) && (source.sites.length ? source.taskClaimId === null :
       id(source.taskClaimId)), key + '.sites');
     const offered = new Set<string>();
+    const scenes = new Map<string, Site[]>();
     for (const site of source.sites) {
       valid(site && id(site.siteId) && !sites.has(site.siteId) && id(site.claimId)
         && (site.actor === undefined || text(site.actor))
@@ -244,12 +246,26 @@ export function checkCatalog(data: Document, snapshot: string, audience: Documen
       const offers = site.eligibleItems ?? source.items;
       valid(array(offers, item => source.items.includes(item)) && offers.length > 0
         && new Set(offers).size === offers.length, key + '.eligibleItems');
+      if (site.sameSpot !== undefined) {
+        valid(id(site.sameSpot), key + '.sameSpot');
+        const peers = scenes.get(site.sameSpot) ?? [];
+        peers.push(site);
+        scenes.set(site.sameSpot, peers);
+      }
       for (const item of offers) offered.add(item);
       sites.add(site.siteId);
       const a = site.access;
       valid(a && graces.has(a.origin) && Number.isFinite(a.meters) && a.meters >= 0 &&
         (a.level === 'here' ? a.routeId === null && a.meters === 0 :
           ['walk', 'recorded'].includes(a.level) && id(a.routeId)), site.siteId + '.access');
+    }
+    // A shared map position never grants a shared reward.
+    // 同址只用于排列走法，领取关系由奖励记录单独核定。
+    for (const [anchor, peers] of scenes) {
+      const first = peers.find(site => site.siteId === anchor);
+      valid(first && peers.length > 1 && peers.every(site => site.area === first.area &&
+        site.name === first.name && site.position.layer === first.position.layer &&
+        site.position.point.every((value, i) => value === first.position.point[i])), key + '.sameSpot');
     }
     valid(!source.sites.length || offered.size === source.items.length, key + '.availability');
   }

@@ -86,7 +86,7 @@ export function locations(page, result, context) {
   if (total > choices.length) page.append(node('p',
     (context.keepGuide ? '地图保留原行程，点选地点即可预览。' : '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，') +
     (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
-  for (const {target, site, title, origin, method, approach, hint, recordId, form} of choices) {
+  for (const {target, site, title, origin, method, approach, hint, recordId, form, alternatives} of choices) {
     const stage = item.sequence?.findIndex(step => step.source === target.sourceId);
     const meters = site.access.meters;
     const prefix = approach ? '前段 ' + approach.meters + ' 米' +
@@ -97,14 +97,22 @@ export function locations(page, result, context) {
     const side = origin.position?.layer === site.position.layer ?
       bearing(origin.position.point, site.position.point) : '';
     const from = side && !site.name.includes(side) ? origin.name + '出发，目标在赐福' + side : origin.name + '出发';
-    const subtitle = [mark, form, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
+    const scenes = alternatives && '同一地点有 ' + (alternatives.length + 1) + ' 条走法';
+    const subtitle = [mark, scenes, form, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
       site.area, method, title].filter(Boolean).join(' · ');
     const name = item.sequence ? stageLabel(item.sequence[stage], stage) : site.name;
     const line = row(name, distance, subtitle, 'preview', site.siteId);
     line.setAttribute('aria-current', String(site.siteId === preview));
     line.setAttribute('aria-keyshortcuts', 'ArrowRight');
     page.append(line);
-    if (site.siteId === preview) page.append(actions(button('查看这里的攻略', 'choose', preview, 'primary')));
+    if (site.siteId !== preview) continue;
+    page.append(actions(button('查看这里的攻略', 'choose', preview, 'primary')));
+    for (const alt of alternatives ?? []) {
+      const taken = alt.recordId && progress.value('claim', alt.recordId);
+      const detail = [alt.origin.name + '出发', taken && '已领取'].filter(Boolean).join(' · ');
+      page.append(row('同一地点的另一条路线', '当地 ' + alt.site.access.meters + ' 米', detail,
+        'choose', alt.site.siteId));
+    }
   }
   if (total > 30) {
     const turns = [];

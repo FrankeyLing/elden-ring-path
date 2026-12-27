@@ -87,7 +87,7 @@ export function receipt(operationId: string, choice: Receipt['choice'], entries:
   return Object.freeze({operationId, choice, entries: Object.freeze(entries)});
 }
 
-export function finish(before: Progress, stamp: Stamp, rows: readonly Row[], slot: Slot | 'legacy',
+export function finish(before: Progress, stamp: Stamp, rows: readonly Row[], slot: Slot | 'legacy' | 'draft',
                        options: {conflicts?: ReadonlySet<string>; choice?: Receipt['choice'];
                          undoing?: boolean; legacyVersion?: string} = {}): Transaction {
   if (!rows.length && !options.undoing && !options.legacyVersion) return {before, after: before, changes: []};
@@ -104,7 +104,7 @@ export function finish(before: Progress, stamp: Stamp, rows: readonly Row[], slo
     return Object.freeze({key, before: old ? head(old).op : null, after: head(row).op,
       conflict: options.conflicts?.has(key) ?? false});
   });
-  if (slot !== 'legacy') {
+  if (slot !== 'legacy' && slot !== 'draft') {
     if (options.undoing) delete undo[slot];
     else undo[slot] = receipt(stamp.operationId, options.choice ?? null, entries);
   }

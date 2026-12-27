@@ -26,16 +26,39 @@ test('A batch choice expires on a new revision of either side', () => {
   const pending = planMerge(disk, draft, 'preview');
   assert.equal(pending.summary.conflicts, 1);
   assert.equal(pending.transaction, null);
-  assert.equal(planMerge(edit(disk, 'add', gate).after, draft, 'save', pending.summary, 'local').transaction, null);
-  assert.equal(planMerge(disk, edit(draft, 'edit', gate).after, 'save', pending.summary, 'incoming').transaction, null);
+  assert.equal(planMerge(edit(disk, 'add', gate).after, draft, 'save', {review: pending.summary, choice: 'local'}).transaction, null);
+  assert.equal(planMerge(disk, edit(draft, 'edit', gate).after, 'save', {review: pending.summary, choice: 'incoming'}).transaction, null);
   for (const choice of ['incoming', 'local']) {
-    const {after} = planMerge(disk, draft, 'save', pending.summary, choice).transaction;
+    const {after} = planMerge(disk, draft, 'save', {review: pending.summary, choice}).transaction;
     const stored = copy(after);
     assert.equal(readProgress(stored, lit.kind, lit.id), choice === 'local');
     assert.equal(readProgress(stored, seed.kind, seed.id), true);
     assert.equal(planMerge(stored, draft, 'retry').transaction.changes.length, 0);
   }
   assert.equal(planMerge(disk, edit(initial, 'new', seed).after, 'auto').transaction.changes.length, 1);
+});
+
+test('A reconciled tab keeps the import receipt and remembers a history-only choice', () => {
+  const file = edit(initial, 'seed', seed).after;
+  const disk = planMerge(initial, file, 'import').transaction.after;
+  const draft = edit(initial, 'door', gate).after;
+  const merge = (local, incoming) => copy(planMerge(local, incoming, 'save', {source: 'draft'}).transaction.after);
+  assert.equal(merge(initial, draft).undo.import, undefined);
+  const joined = merge(disk, draft);
+  assert.deepEqual(joined.undo.import, disk.undo.import);
+  const restored = copy(undo(joined, 'revert', 'import').after);
+  assert.equal(readProgress(restored, 'mechanism', gate.id), true);
+  assert.equal(readProgress(restored, 'claim', seed.id), null);
+
+  const closed = edit(disk, 'closed', {...gate, value: false}).after;
+  const review = planMerge(closed, draft, 'preview', {source: 'draft'}).summary;
+  const {transaction} = planMerge(closed, draft, 'record', {source: 'draft', review, choice: 'local'});
+  assert.deepEqual(transaction.changes, []);
+  assert.notEqual(transaction.before, transaction.after);
+  const saved = copy(transaction.after);
+  assert.equal(readProgress(saved, 'mechanism', gate.id), false);
+  assert.deepEqual(saved.undo.import, disk.undo.import);
+  assert.deepEqual(previewImport(saved, draft).differences, []);
 });
 
 const base = edit(edit(initial, 'lit', lit).after, 'started', sword('entry'), needle('entry')).after;

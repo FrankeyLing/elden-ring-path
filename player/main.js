@@ -8,6 +8,7 @@ import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
 import {classes} from './views/methods.js';
 import {records} from './views/records.js';
+import {resolveDraft} from './views/changes.js';
 import {guidance} from './views/landmarks.js';
 import {graceDirectory} from './views/graces.js';
 import {bindPanel} from './views/layout.js';
@@ -502,6 +503,26 @@ function reportSave(status) {
   else if (status !== 'unsaved') toast('进度暂时无法写入。');
 }
 
+async function retrySave() {
+  const {store} = progress;
+  if (!store.state.pending || store.state.busy) return;
+  let result = await store.retry();
+  if (store.state.pending && ['stale', 'occupied'].includes(result.status)) {
+    result = await store.reconcile();
+    let changed = false;
+    while (result.status === 'choice') {
+      const choice = await resolveDraft(result.summary, progress, request, changed);
+      if (!choice) return;
+      result = await store.reconcile(result.summary, choice);
+      changed = true;
+    }
+  }
+  reportSave(result.status);
+  if (store.state.pending) return;
+  if (session.current.location.page === 'cycle') await cycles.show();
+  else if (session.current.location.page === 'graces') graces.updateMarks();
+}
+
 async function act(action, id, element) {
   if (action === 'diagnostics') return downloadFile(report(), '交界地行路图-诊断记录.json');
   if (action === 'restart') return location.reload();
@@ -656,7 +677,8 @@ async function act(action, id, element) {
     case 'sites': return render(session.remember({step: Number(id), previewId: undefined, scrollTop: 0}));
     case 'preview': return preview(id);
     case 'choose': {
-      const selected = current?.choices?.find(c => c.site.siteId === id);
+      const selected = current?.choices?.flatMap(c => [c, ...(c.alternatives ?? [])])
+        .find(c => c.site.siteId === id);
       if (selected) return visit({page: 'guide', ...selected.target, origin: target.origin});
       break;
     }
@@ -699,7 +721,7 @@ async function act(action, id, element) {
       reportSave((await progress.change('mausoleum', key, next, action === 'correct')).status);
       return;
     }
-    case 'retry-save': return reportSave((await progress.store.retry()).status);
+    case 'retry-save': return retrySave();
     case 'export': return progress.download();
   }
 }

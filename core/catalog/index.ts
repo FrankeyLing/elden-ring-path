@@ -12,6 +12,7 @@ export {craftPlan, recordId, selectStartingKit, type Material} from './methods.j
 
 export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string; form?: string}>;
 export type Availability = Readonly<{
+  groupScenes?: boolean;
   usedMausoleums?: ReadonlySet<string>;
   excludeClaims?: ReadonlySet<string>;
   origins?: ReadonlySet<string>;
@@ -176,7 +177,8 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     checkPage(offset, limit);
     const all = locations(itemId, filters);
     const {excludeClaims, origins, guided, approaches} = availability;
-    const recovered = {unclaimed: 0, origins: 0, guided: 0};
+    const place = (site: Site) => availability.groupScenes && site.sameSpot || site.siteId;
+    const missing = {unclaimed: new Set<string>(), origins: new Set<string>(), guided: new Set<string>()};
     const filtered = !!(excludeClaims || origins || guided);
     const rows = !filtered ? all : all.filter(({site, source}) => {
       const id = excludeClaims && recordId(source, itemId, site);
@@ -184,9 +186,9 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       const outside = origins && !origins.has(site.access.origin);
       const incomplete = guided && !guided(site);
       if (!claimed && !outside && !incomplete) return true;
-      if (claimed && !outside && !incomplete) recovered.unclaimed++;
-      if (outside && !claimed && !incomplete) recovered.origins++;
-      if (incomplete && !claimed && !outside) recovered.guided++;
+      if (claimed && !outside && !incomplete) missing.unclaimed.add(place(site));
+      if (outside && !claimed && !incomplete) missing.origins.add(place(site));
+      if (incomplete && !claimed && !outside) missing.guided.add(place(site));
       return false;
     });
     function totalWalk({site}: Location) {
@@ -198,8 +200,28 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
       site.mausoleumId && used?.has(site.mausoleumId) ? 1 : order(itemId, source);
     const ranked = approaches || used?.size ? [...rows].sort((a, b) => rank(a) - rank(b)
       || totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
-    return {offset, total: ranked.length, ...(filtered && {recovered}),
-      rows: ranked.slice(offset, offset + limit).map(row => choice(itemId, row))};
+    // Filter and rank before grouping. A different approach may win when the player changes origin.
+    // 先筛选和排序，再合并同址场景。改换起点后，较近的走法可能随之变化。
+    const alternatives = new Map<string, Location[]>();
+    const visible = !availability.groupScenes ? ranked : ranked.filter(row => {
+      if (!row.site.sameSpot) return true;
+      const key = place(row.site);
+      const peers = alternatives.get(key);
+      if (peers) {
+        peers.push(row);
+        return false;
+      }
+      alternatives.set(key, []);
+      for (const absent of Object.values(missing)) absent.delete(key);
+      return true;
+    });
+    const recovered = {unclaimed: missing.unclaimed.size, origins: missing.origins.size, guided: missing.guided.size};
+    const page = visible.slice(offset, offset + limit).map(row => {
+      const peers = alternatives.get(place(row.site));
+      const first = choice(itemId, row);
+      return peers?.length ? {...first, alternatives: peers.map(peer => choice(itemId, peer))} : first;
+    });
+    return {offset, total: visible.length, ...(filtered && {recovered}), rows: page};
   }
 
   function getBySite(itemId: string, siteId: string) {
