@@ -46,7 +46,7 @@ export function itineraryHints(book, graces, outgoing) {
             return guided;
         }
         function path(query) {
-            const { walk } = planner.solve(query);
+            const walk = planner.walkTo(query);
             if (walk.state !== 'available' || !walk.score)
                 return;
             const guided = walk.route.some(edge => instructions.has(edge.id));

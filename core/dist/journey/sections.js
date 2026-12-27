@@ -9,6 +9,30 @@ function join(previous, next) {
     const difference = Math.hypot(...next.map((v, i) => v - previous[i]));
     check(difference <= .10, 'unverified junction');
 }
+// An illusory wall sits just after its outward marker. Warn before reaching it from the other side.
+// 隐藏墙位于去程标记之后，返程要在从另一侧抵达墙面前提示玩家。
+function returnSteps(outward, back, points) {
+    const steps = back.steps.slice();
+    for (const cue of outward.steps) {
+        if (!Array.isArray(cue) || cue[7] !== '隐藏墙')
+            continue;
+        const approach = points - 2 - cue[1];
+        let index = steps.length - 1;
+        while (index >= 0) {
+            const candidate = steps[index];
+            if (Array.isArray(candidate) && candidate[1] <= approach)
+                break;
+            index--;
+        }
+        const step = steps[index];
+        check(Array.isArray(step) && typeof step[4] === 'string', 'return wall approach');
+        const marked = step.slice();
+        marked[4] += ' 如果墙面挡住去路，敲一下墙面，等缺口出现后穿过。';
+        marked[7] = '隐藏墙';
+        steps[index] = marked;
+    }
+    return steps;
+}
 // Use the recorded return cues. Reversing the outward text would point at the wrong grace.
 // 返程直接采用原有的返程指引。倒排去程文字会把玩家引向错误的赐福。
 export async function readLeg(edition, id, from, to, reverse, signal) {
@@ -19,7 +43,9 @@ export async function readLeg(edition, id, from, to, reverse, signal) {
     const [part] = trace.parts;
     check(trace.parts.length === 1 && part?.points.length && !trace.receipt.gaps?.length &&
         trace.retrace?.steps.length, 'incomplete return');
-    return { ...trace, returning: true, origin: from, parts: [{ ...part, points: [...part.points].reverse() }], guide: { ...trace.guide, ...trace.retrace } };
+    const steps = returnSteps(trace.guide, trace.retrace, part.points.length);
+    return { ...trace, returning: true, origin: from, parts: [{ ...part, points: [...part.points].reverse() }],
+        guide: { ...trace.guide, ...trace.retrace, steps } };
 }
 // A loaded travel instruction breaks the physical trace. Adjacent walks must meet in world space.
 // 传送动作会中断步行轨迹。连续步行的路段必须在世界坐标中接合。

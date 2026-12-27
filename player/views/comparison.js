@@ -237,6 +237,10 @@ function waypoints(page, points, crossing) {
   const conditions = [...new Set(points.flatMap(point => point.requires ?? []))];
   block.append(node('strong', complete ? '沿途走法 · 不用传送' : '途经地点参考'));
   if (guided) {
+    const walks = points.filter(point => point.walk).length;
+    const instructions = points.filter(point => point.directions).length;
+    const summary = [walks && walks + ' 段可跟线走', instructions && instructions + ' 段按文字走'].filter(Boolean);
+    block.append(node('small', summary.join(' · '), 'passage-summary'));
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '部分路段只有地名，可用来辨认方向。') +
       (points.some(point => point.walk) ? '点“查看这段步行”可在地图上跟着走。' : '')));

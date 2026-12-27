@@ -2,6 +2,7 @@ import { indexNames } from './names.js';
 import { indexForms } from './forms.js';
 import { recordId, startingKit } from './methods.js';
 import { checkCatalog } from './schema.js';
+export { atlasOffset } from './atlas.js';
 export { nameKey, indexNames } from './names.js';
 export { checkCatalog } from './schema.js';
 export { craftPlan, recordId, selectStartingKit } from './methods.js';

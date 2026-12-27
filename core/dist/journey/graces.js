@@ -198,12 +198,13 @@ export function graceNetwork(book, version, ids, policy) {
     // Look for a specific missing condition only after the ordinary search failed.
     // 常规搜索未找到路线时，才核实这趟行程能否通过确认地形或封印接通。
     function inspect(from, to, budget, world, opened = new Set(), pickup) {
+        check(graces.has(from) && graces.has(to), 'grace endpoints');
         const tail = requirements(pickup);
         function find(state, fulfilled) {
             if (pending(pickup, state, fulfilled))
                 return { state: 'blocked' };
-            const { walk } = solve({ from, to, budget, preference: 'balanced',
-                facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled } }, state);
+            const walk = planners(state).forward.walkTo({ from, to, budget, preference: 'balanced',
+                facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled } });
             if (walk.state !== 'available')
                 return { state: walk.state };
             const gates = new Set([...tail.gates, ...walk.route.flatMap(edge => edge.conditions ?? [])]);

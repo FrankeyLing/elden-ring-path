@@ -1,5 +1,6 @@
 import {anchor} from './landmarks.js';
 import {returnPlan} from '../map/marks.js';
+import {atlasOffset} from '../../core/dist/catalog/atlas.js';
 import {gateFor} from '../../core/dist/journey/index.js';
 
 // A route frame is relative to the uncropped map. Catalog pins already use the displayed image.
@@ -7,7 +8,10 @@ import {gateFor} from '../../core/dist/journey/index.js';
 export function displayPart({points, frame}, assets) {
   if (!frame) return {points};
   const {layer, point: [x, y]} = frame;
-  const [, , , dx, dy] = assets[layer];
+  // The frame origin may lie outside the patch occupied by this walking segment.
+  // 路段所在的拼接区块可能不含坐标原点，所以用实际落脚点定位。
+  const [u, , v] = points[0];
+  const [dx, dy] = atlasOffset(layer, assets[layer], x + u, y - v);
   return {points, frame: {layer, point: [x + dx, y + dy]}};
 }
 
@@ -51,6 +55,7 @@ export function walkView(route, selection) {
   }
   const steps = guide.steps.map(([part, point, level, title, hint, next, lost, marker], i) => {
     const here = parts[part]?.points[point];
+    if (i === 0 && route.notice) hint += ' ' + route.notice;
     if (route.returning) {
       if (i === 0) {
         title = title.replace(/^返程/, '');
