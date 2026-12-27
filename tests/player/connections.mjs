@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 
 import {createCatalog} from '../../core/dist/catalog/index.js';
-import {readTrack} from '../../core/dist/journey/index.js';
+import {graceNetwork, readTrack} from '../../core/dist/journey/index.js';
 import {digest, openEdition} from '../../core/dist/release/index.js';
 import {createConnections} from '../../player/platform/connections.js';
 
@@ -17,6 +17,9 @@ const edition = await openEdition(read, {programVersion, audience,
 const data = await edition.registry('catalog');
 const catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
 const pickups = new Map(data.sources.flatMap(source => source.sites.map(site => [site.siteId, site.access])));
+const guide = await edition.registry('player-guide');
+const graph = graceNetwork(await edition.registry('grace-walks'), edition.version, Object.keys(guide.graces), guide.travelPolicy);
+const connections = (reader, rows = pickups) => createConnections(reader, catalog, rows, graph);
 const shield = 'site-21193476b30879473988';
 const fire = {itemId: 'spell_the_flame_of_frenzy', siteId: 'site-062f670605a773c622e9'};
 const input = {siteId: shield, todo: [fire.itemId], budget: 10, limit: 8};
@@ -54,7 +57,7 @@ async function inventory() {
 }
 
 async function village() {
-  const query = createConnections(edition, catalog, pickups);
+  const query = connections(edition);
   const start = performance.now();
   const first = await query(input);
   const firstMs = Math.round(performance.now() - start);
@@ -100,7 +103,7 @@ async function village() {
 }
 
 async function constraints() {
-  const query = createConnections(edition, catalog, pickups);
+  const query = connections(edition);
   const trina = {itemId: 'weapon_sword_of_st_trina', siteId: 'site-24b1ad210cc0d6442499'};
   const grave = {siteId: 'site-0249d004025ba588144a', todo: [trina.itemId, fire.itemId], budget: 100};
   const blocked = await query(grave);
@@ -128,17 +131,22 @@ async function constraints() {
   assert.equal(directions.filter(s => s?.includes('雕像封印已打开')).length, 1);
   assert(!directions.some(s => s?.includes('石剑钥匙')));
   const cross = {itemId: 'item_melted_mushroom', siteId: 'site-6683d7138ce1740864b9'};
-  const underground = await query({...input, fromGrace: true, origin: pickups.get(cross.siteId).origin, only: cross});
+  const below = {...input, fromGrace: true, origin: pickups.get(cross.siteId).origin, only: cross};
+  if (graph.requirements(pickups.get(cross.siteId).routeId).terrain) {
+    assert.equal((await query(below)).rows.length, 0);
+    assert.equal((await query({...below, world: 'intact'})).rows.length, 0);
+  }
+  const underground = await query({...below, world: 'crater'});
   assert.equal(underground.rows[0].projectionAnchor, null);
 
   // A changed direction or a shifted floor must invalidate this turn immediately.
   // 一旦方向或楼层变化，原先可用的岔口必须立即失效。
   for (const change of [p => { p.reverse = false; }, p => { p.floor = 'other'; }]) {
-    const block = createConnections({...edition, async connection(...args) {
+    const block = connections({...edition, async connection(...args) {
       const proof = structuredClone(await edition.connection(...args));
       if (proof.routeId === pickups.get(shield).routeId) change(proof.parts[0]);
       return proof;
-    }}, catalog, pickups);
+    }});
     const result = await block(only);
     assert.equal(result.state, 'empty');
     assert.equal(result.fallback[0].siteId, fire.siteId);
@@ -148,14 +156,14 @@ async function constraints() {
 async function interruption() {
   let miss = true;
   const reads = [];
-  const query = createConnections({...edition, async route(id, ...args) {
+  const query = connections({...edition, async route(id, ...args) {
     reads.push(id);
     if (id === pickups.get(fire.siteId).routeId && miss) {
       miss = false;
       throw new Error('Route download interrupted');
     }
     return edition.route(id, ...args);
-  }}, catalog, pickups);
+  }});
   const pending = await query(only);
   assert.equal(pending.state, 'retry');
   assert.equal(pending.checked, 0);
@@ -177,7 +185,7 @@ async function interruption() {
 async function stages() {
   // Limit the local queue to the departure. The other stages must come from the fallback search.
   // 当地队列只保留出发点，其他阶段必须由换赐福的查询给出。
-  const find = createConnections(edition, catalog, new Map([[shield, pickups.get(shield)]]));
+  const find = connections(edition, new Map([[shield, pickups.get(shield)]]));
   const arrow = 'weapon_arrow';
   const forms = new Map(catalog.forms(arrow).map(form => [form.name, form.todoId]));
   const basic = forms.get('箭矢');
@@ -206,7 +214,7 @@ async function stages() {
 }
 
 async function ledgeReturns() {
-  const query = createConnections(edition, catalog, pickups);
+  const query = connections(edition);
   for (const [siteId, meters] of [
     ['site-45754919228ac18d3abc', 234.353], ['site-d1ad3b1e65f933a04255', 235.389],
     ['site-48204c14ffbe5840aa7a', 232.194], ['site-e1c5d8af56db7ffde2c9', 232.650],

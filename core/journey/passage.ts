@@ -20,6 +20,7 @@ export type Passage = Readonly<{
   cost: number;
   risk: number;
   conditions?: readonly string[];
+  reverseOf?: string;
   unlock?: Readonly<{id: string; keys: number}>;
 }>;
 export type Step = Passage & {kind: 'walk' | 'travel'};

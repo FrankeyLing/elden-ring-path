@@ -21,6 +21,19 @@ function join(previous: Point | undefined, next: Point) {
   check(difference <= .10, 'unverified junction');
 }
 
+// Use the recorded return cues. Reversing the outward text would point at the wrong grace.
+// 返程直接采用原有的返程指引。倒排去程文字会把玩家引向错误的赐福。
+export async function readLeg(edition: Pick<OpenEdition, 'route'>, id: string, from: string, to: string,
+                              reverse: boolean, signal?: AbortSignal) {
+  const trace = await edition.route(id, reverse ? to : from, signal) as Trace & {retrace?: Trace['guide']};
+  check(trace.id === id && trace.guide?.steps?.length && !trace.receipt?.approachOnly, 'incomplete walk');
+  if (!reverse) return trace;
+  const [part] = trace.parts;
+  check(trace.parts.length === 1 && part?.points.length && !trace.receipt.gaps?.length &&
+    trace.retrace?.steps.length, 'incomplete return');
+  return {...trace, returning: true, origin: from, parts: [{...part, points: [...part.points].reverse()}], guide: {...trace.guide, ...trace.retrace}};
+}
+
 // A loaded travel instruction breaks the physical trace. Adjacent walks must meet in world space.
 // 传送动作会中断步行轨迹。连续步行的路段必须在世界坐标中接合。
 export async function loadPath(path: Path, edition: Pick<OpenEdition, 'route'>, signal?: AbortSignal) {
@@ -34,8 +47,7 @@ export async function loadPath(path: Path, edition: Pick<OpenEdition, 'route'>, 
       last = undefined;
       continue;
     }
-    const trace = await edition.route(ref.routeId, from.nodeId, signal) as Trace;
-    check(trace.id === ref.routeId && trace.guide?.steps?.length && !trace.receipt?.approachOnly, 'incomplete walk');
+    const trace = await readLeg(edition, ref.routeId, from.nodeId, to.nodeId, ref.direction === 'reverse', signal);
     join(last, trace.parts[0]!.points[0]!);
     last = trace.parts.at(-1)?.points.at(-1);
     check(endpoint(last), 'missing arrival');
@@ -58,6 +70,10 @@ type Gate = Readonly<{
 // A flag belongs to one permanent change, even if several destinations use the same door.
 // 每个标志只对应一处常开变化。不同目的地经过同一扇门时会共用记录。
 const durable: readonly Gate[] = [
+  {kind: 'selliaNorth', flag: 1050390201, label: '瑟利亚镇北侧封印', keys: 0},
+  {kind: 'selliaEast', flag: 1050390200, label: '瑟利亚镇东侧封印', keys: 0},
+  {kind: 'selliaWest', flag: 1049390200, label: '瑟利亚镇西侧封印', keys: 0},
+  {kind: 'selliaBattle', flag: 1049390201, label: '瑟利亚镇西北侧封印', keys: 0},
   {kind: 'forsakenImp', flag: 1047400570, label: '雕像封印', keys: 1, key: stone},
   {kind: 'forsakenGate', flag: 1047408540, label: '地窖石门', keys: 0},
   {kind: 'summonwaterStatue', flag: 1045390570, label: '水唤村雕像封印', keys: 1, key: stone},

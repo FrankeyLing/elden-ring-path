@@ -30,6 +30,34 @@ test('terrain-dependent walks require an explicit world and a verified forward b
   assert.throws(() => graceNetwork(book, version, known, {...version, rule: 'on', graces: [...known]}));
 });
 
+test('a gate and terrain on separate legs must both be satisfied in either search direction', () => {
+  const version = {snapshotId: 'test', rulesVersion: facts.version};
+  const flag = 'flag:1050390201';
+  const opened = new Set([flag]);
+  const book = {schema: 1, ...version, routes: {a: ['gate', 'ruins', 8, 1], b: ['ruins', 'church', 9, 2]},
+    pairs: {gate: {ruins: 'a'}, ruins: {church: 'b'}}, crater: {b: ['pit', 6, 1]},
+    restrictions: {gates: {a: [flag]}, terrain: {pickup: 'crater'}}};
+  const api = graceNetwork(book, version, known, null);
+  assert.equal(api.direct('gate', 'church'), undefined);
+  assert.equal(api.inspect('gate', 'church', 50).state, 'locked');
+  assert.equal(api.inspect('church', 'gate', 50).state, 'blocked');
+  assert.deepEqual(api.inspect('gate', 'church', 50, undefined, opened).costs, {intact: 17, crater: 14});
+  assert.deepEqual(api.inspect('gate', 'church', 50, undefined, opened, 'pickup').costs, {crater: 14});
+  for (const [id, reverse, end] of [['gate', false, 'church'], ['church', true, 'gate']]) {
+    const result = api.walkingRange(id, reverse, 50);
+    assert.equal(result.costs.has(end), false);
+    assert.equal(result.conditional.has(end), true);
+    assert.equal(api.walkingRange(id, reverse, 50, 'crater', opened).costs.get(end).meters, 14);
+    assert.equal(api.walkingRange(id, reverse, 50, 'intact', opened, 'pickup').costs.has(end), false);
+  }
+  assert.equal(api.inspect('gate', 'church', 1, 'intact', opened).state, 'budget');
+  const bypass = graceNetwork({...book, routes: {...book.routes, road: ['gate', 'church', 30, 1]},
+    pairs: {...book.pairs, gate: {...book.pairs.gate, church: 'road'}},
+    crater: {...book.crater, road: ['detour', 35, 1]}}, version, known, null);
+  assert.deepEqual(bypass.inspect('gate', 'church', 50).costs, {intact: 30, crater: 35});
+  assert.throws(() => graceNetwork({...book, restrictions: {gates: {a: ['unknown']}, terrain: {}}}, version, known, null));
+});
+
 test('walking origins match forward walks, including indirect, one-way and isolated graces', () => {
   const version = {snapshotId: 'test', rulesVersion: facts.version};
   const ids = [...known, 'exit', 'island'];

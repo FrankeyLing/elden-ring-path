@@ -1,10 +1,12 @@
 import {check, label, type JourneyQuery} from './contract.js';
 import {createPlanner, type Search} from './solve.js';
+import {gateIds} from './sections.js';
 import type {Passage, TravelRules} from './passage.js';
 
 type Terrain = 'intact' | 'crater';
 type WalkBook = Readonly<{
   schema: 1;
+  restrictions?: {gates: Record<string, string[]>; terrain: Record<string, Terrain>; returns?: Record<string, number>};
   snapshotId: string;
   rulesVersion: string;
   pairs: Record<string, Record<string, string>>;
@@ -45,13 +47,24 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   const walks = new Map<string, Passage>();
   const outgoing = new Map<string, Set<string>>();
   const variants = new Set<string>();
+  const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
+  const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
+  const known = new Set(gateIds());
+  const seals = new Set<string>();
+  for (const [id, flags] of locks) {
+    check(label(id) && Array.isArray(flags) && flags.length > 0 && flags.every(key => known.has(key)), 'walk gates');
+    for (const flag of flags) seals.add(flag);
+  }
+  for (const [id, state] of terrain)
+    check(label(id) && (state === 'intact' || state === 'crater'), 'pickup terrain');
+  const conditions = (id: string) => locks.has(id) ? {conditions: locks.get(id)!} : {};
 
   for (const [id, [from, to, cost, relief]] of Object.entries(book.routes)) {
     check(graces.has(from) && graces.has(to) && from !== to && book.pairs[from]?.[to] === id, 'walk direction');
     check(finiteMeters(cost) && Number.isFinite(relief) && relief >= 0, 'walk meters');
     // Relief is elevation range, never a risk rating.
     // 高差表示海拔范围，不能用它代替风险评分。
-    walks.set(id, {id, from, to, cost, risk: 0});
+    walks.set(id, {id, from, to, cost, risk: 0, ...conditions(id)});
     const endpoints = outgoing.get(from) ?? new Set();
     endpoints.add(to);
     outgoing.set(from, endpoints);
@@ -66,12 +79,26 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     const edge = walks.get(key);
     check(edge && !walks.has(id) && label(id) && finiteMeters(cost), 'crater variant');
     variants.add(id);
-    walks.set(id, {...edge, id, cost});
+    walks.set(id, {id, from: edge.from, to: edge.to, cost, risk: 0, ...conditions(id)});
+  }
+  // A return needs its own clearance. Its outward trace still owns both the gate and the terrain.
+  // 返程必须单独通过核验，沿途封印和地形沿用同一条实测轨迹的条件。
+  const returns = new Map<string, Passage>();
+  for (const [id, cost] of Object.entries(book.restrictions?.returns ?? {})) {
+    const original = walks.get(id);
+    check(original && !variants.has(id) && !walks.has('return:' + id) &&
+      !book.pairs[original.to]?.[original.from] && finiteMeters(cost), 'return binding');
+    const edge = {...original, id: 'return:' + id, reverseOf: id, cost, from: original.to, to: original.from};
+    const endpoints = outgoing.get(edge.from) ?? new Set();
+    endpoints.add(edge.to);
+    outgoing.set(edge.from, endpoints);
+    returns.set(id, edge);
+    walks.set(edge.id, edge);
   }
   function network(world?: Terrain) {
     const entries = [...walks.values()].filter(edge => {
       if (variants.has(edge.id)) return world === 'crater';
-      return !Object.hasOwn(book.crater, edge.id) || world === 'intact';
+      return !Object.hasOwn(book.crater, edge.reverseOf ?? edge.id) || world === 'intact';
     });
     // Reverse only the terrain-approved walks for the origin lookup. Navigation keeps the recorded direction.
     // 反查起点时只反转当前地形允许的步行边。实际导航沿登记方向行进。
@@ -94,22 +121,102 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     check(graces.has(query.from), 'grace start');
     return planners(world).forward.approaches(query);
   }
-  function walkingOrigins(to: string, budget: number, world?: Terrain) {
+  function walkingOrigins(to: string, budget: number, world?: Terrain, fulfilled: ReadonlySet<string> = new Set()) {
     check(graces.has(to), 'grace destination');
     return planners(world).incoming.approaches({
       from: to, budget, preference: 'balanced',
-      facts: {version: version.rulesVersion, keys: 0, lit: new Set<string>(), fulfilled: new Set<string>()},
+      facts: {version: version.rulesVersion, keys: 0, lit: new Set<string>(), fulfilled},
     });
+  }
+
+  function requirements(id?: string) {
+    return {terrain: id ? terrain.get(id) : undefined, gates: id ? locks.get(id) ?? [] : []};
+  }
+
+  function pending(id: string | undefined, world: Terrain | undefined, opened: ReadonlySet<string>) {
+    const required = requirements(id);
+    if (required.gates.some(flag => !opened.has(flag))) return 'seal';
+    if (required.terrain && required.terrain !== world) return 'terrain';
+    return undefined;
+  }
+
+  // Probe each world separately. A possible walk never supplies a distance until its conditions hold.
+  // 分别查询两种地形。条件尚未确认时，只提示可能的走法，不把里程计入可走路线。
+  function walkingRange(id: string, reverse: boolean, budget: number, world?: Terrain,
+                        opened: ReadonlySet<string> = new Set(), pickup?: string) {
+    const required = requirements(pickup);
+    const sweep = (state: Terrain | undefined, fulfilled: ReadonlySet<string>) => reverse
+      ? walkingOrigins(id, budget, state, fulfilled)
+      : approaches({from: id, budget, preference: 'balanced',
+          facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled}}, state);
+    const current = sweep(world, opened);
+    const conditional = new Set<string>();
+    if (pending(pickup, world, opened)) current.costs.clear();
+    if (current.complete && (variants.size || seals.size || required.terrain)) {
+      const worlds: Terrain[] = required.terrain ? [required.terrain] : world ? [world] : ['intact', 'crater'];
+      for (const state of worlds) {
+        const next = sweep(state, seals);
+        current.complete &&= next.complete;
+        for (const name of next.costs.keys()) if (!current.costs.has(name)) conditional.add(name);
+      }
+    }
+    return {...current, conditional};
+  }
+
+  // Look for a specific missing condition only after the ordinary search failed.
+  // 常规搜索未找到路线时，才核实这趟行程能否通过确认地形或封印接通。
+  function inspect(from: string, to: string, budget: number, world?: Terrain,
+                   opened: ReadonlySet<string> = new Set(), pickup?: string) {
+    const tail = requirements(pickup);
+    function find(state: Terrain | undefined, fulfilled: ReadonlySet<string>) {
+      if (pending(pickup, state, fulfilled)) return {state: 'blocked'} as const;
+      const {walk} = solve({from, to, budget, preference: 'balanced',
+        facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled}}, state);
+      if (walk.state !== 'available') return {state: walk.state};
+      const gates = new Set([...tail.gates, ...walk.route.flatMap(edge => edge.conditions ?? [])]);
+      return {state: 'available' as const, legs: walk.route, meters: walk.score, gates: [...gates]};
+    }
+    const current = find(world, opened);
+    if (current.state !== 'blocked') return current;
+    const states: (Terrain | undefined)[] = tail.terrain ? [tail.terrain] : world ? [world] : [undefined, 'intact', 'crater'];
+    const costs: Partial<Record<Terrain, number>> = {};
+    let missing: string[] | undefined;
+    for (const state of states) {
+      // A shorter path behind a seal must not hide an open detour on this terrain.
+      // 同一地形下，封印后的近路不能遮住已经能走的绕行路线。
+      const actual = state === world ? current : find(state, opened);
+      if (actual.state === 'budget') return actual;
+      if (actual.state === 'available') {
+        if (state) costs[state] = actual.meters;
+        continue;
+      }
+      if (missing || !seals.size) continue;
+      const possible = find(state, seals);
+      if (possible.state === 'budget') return possible;
+      if (possible.state === 'available') missing = possible.gates.filter(key => !opened.has(key));
+    }
+    if (Object.keys(costs).length) return {state: 'terrain' as const, costs};
+    if (missing) return {state: 'locked' as const, gates: missing};
+    return current;
   }
 
   function direct(from: string, to: string, terrain?: Terrain) {
     const id = book.pairs[from]?.[to];
-    if (!id) return;
+    if (!id) {
+      const opposite = book.pairs[to]?.[from];
+      const edge = opposite && returns.get(opposite);
+      if (!edge) return;
+      if (Object.hasOwn(book.crater, opposite) && terrain !== 'intact')
+        return {state: 'terrain', intact: edge, crater: undefined} as const;
+      return {state: 'available', edge} as const;
+    }
     const change = book.crater[id];
     if (change && !terrain) return {state: 'terrain', intact: walks.get(id)!, crater: walks.get(change[0])!} as const;
     check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
-  return {rules, solve, approaches, walkingOrigins, direct, byId: (id: string) => walks.get(id),
+  return {rules, solve, approaches, walkingOrigins, walkingRange, inspect, requirements, pending, direct,
+    byId: (id: string) => walks.get(id),
+    returning: (id: string) => returns.get(id),
     starts: () => new Set(outgoing.keys()), destinations: (id: string) => new Set(outgoing.get(id))};
 }

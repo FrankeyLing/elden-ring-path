@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {graceDescriptions} from './graces.js';
+import {graceDescriptions, walkingChoices} from './graces.js';
 
 const entries = [
   {id: 'old', name: '熏火教堂', area: '盖利德', position: null,
@@ -9,6 +9,40 @@ const entries = [
   {id: 'east', name: '腐败旁露台', area: '盖利德', position: {layer: 'M00', point: [21, 21]}},
   {id: 'lower', name: '井底', area: '盖利德', position: {layer: 'M01', point: [11, 11]}},
 ];
+
+const matches = ['far', 'island', 'crater', 'gate', 'town'].map(id => ({id}));
+const reach = {
+  costs: new Map([['gate', {meters: 0}], ['town', {meters: 120}], ['far', {meters: 340}]]),
+  complete: true, conditional: new Set(['crater']),
+};
+
+test('a destination filter keeps terrain choices separate from distances and excludes its start', () => {
+  const visible = walkingChoices(matches, reach, {fixed: 'gate'});
+  assert.equal(visible.length, matches.length);
+  assert.equal(visible.find(row => row.id === 'gate').same, true);
+  assert.equal(visible.find(row => row.id === 'island').meters, undefined);
+  assert.deepEqual(walkingChoices(matches, reach, {fixed: 'gate', only: true}), [
+    {id: 'town', meters: 120}, {id: 'far', meters: 340}, {id: 'crater', conditional: true},
+  ]);
+});
+
+test('a pickup keeps its local grace and adds the last leg exactly once even when it is zero', () => {
+  assert.deepEqual(walkingChoices(matches, reach, {tail: 99, only: true}), [
+    {id: 'gate', meters: 99}, {id: 'town', meters: 219}, {id: 'far', meters: 439},
+    {id: 'crater', conditional: true},
+  ]);
+  assert.deepEqual(walkingChoices(matches, reach, {tail: 0})[0], {id: 'gate', meters: 0});
+});
+
+test('search order and region limits survive a partial or filtered search', () => {
+  const region = matches.slice(0, 3);
+  const before = structuredClone(region);
+  const filter = {term: '教堂', only: true, fixed: 'gate'};
+  const partial = walkingChoices(region, {...reach, complete: false}, filter);
+  assert.deepEqual(partial.map(row => row.id), ['far', 'island', 'crater']);
+  assert.deepEqual(walkingChoices(region, reach, filter).map(row => row.id), ['far', 'crater']);
+  assert.deepEqual(region, before);
+});
 
 test('a catalog reference identifies the mapped namesake without acquiring its routes', () => {
   const source = structuredClone(entries);

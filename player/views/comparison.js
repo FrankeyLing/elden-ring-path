@@ -6,6 +6,8 @@ const reasons = {
   'departure': '尚未核实此处可传送出发',
   'arrival': '尚未核实此处可传送落地',
   'condition': '请确认游戏当前允许传送',
+  'terrain': '请先核对当地地形',
+  'seal': '请先核对当地封印',
   'missing-approach': '缺少完整前段，可以改看当地攻略',
   'no-transfer': '未找到可用传送',
   same: '已在当地出发赐福',
@@ -79,7 +81,8 @@ function option(mode, label, plan, notices) {
   card.disabled = result.state !== 'available';
   card.append(node('strong', label));
   if (card.disabled) {
-    card.append(node('small', reasons[result.reason] ?? '暂时无法连接'));
+    const waiting = result.reason === 'missing-approach' && ['terrain', 'locked'].includes(plan.access?.state);
+    card.append(node('small', waiting ? '请先确认沿途通行条件' : reasons[result.reason] ?? '暂时无法连接'));
     return card;
   }
   for (const {text} of notices) card.append(node('small', text));
@@ -94,15 +97,39 @@ function option(mode, label, plan, notices) {
   return card;
 }
 
+export function prerequisites(page, access, tail = 0) {
+  if (access?.state === 'terrain') {
+    const options = actions();
+    for (const [key, label] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
+      const meters = access.costs[key];
+      if (meters != null) options.append(button(label + ' · ' + (meters + tail) + ' 米', 'world', key));
+    }
+    const both = options.childElementCount === 2;
+    page.append(node('p', both ? '雾林南侧的地形会改变路线，请按当前周目选择。' :
+      '这段路只核实了下方地形。请确认游戏中的陨石坑状态。', 'callout'), options);
+  }
+  for (const gate of access?.gates ?? []) {
+    page.append(node('p', '途中经过' + gate.label + '。', 'secondary'),
+      button(gate.open ? '本周目已解除 · 撤销' : '确认本周目已解除', 'seal', gate.id, gate.open ? 'link' : 'primary'));
+  }
+}
+
+export function coverage(page, access, from, to, crossing = '') {
+  const missing = access?.isolated ? '尚未收录通往「' + to.name + '」的步行路段。' :
+    '暂未收录从「' + from.name + '」步行到「' + to.name + '」的完整路线。';
+  page.append(node('p', crossing + missing, 'callout warn'));
+  if (access?.departures > 0)
+    page.append(button('查看可步行的终点 · ' + access.departures + ' 处', 'reachable', null, 'link'));
+}
+
 export function approaches(page, plan, context) {
   const {walk, travel, common} = differences(plan.answers, context.planes);
   const shared = preparation(plan, common, context);
   const local = plan.parts.at(-1).origin;
-  if (plan.answers.walk.reason === 'missing-approach') {
+  if (plan.access?.state === 'blocked') {
     const layers = [plan.origin, local].map(g => context.planes[g.position?.layer]);
     const crossing = layers.every(Boolean) && layers[0] !== layers[1] ? layers.join(' → ') + ' · ' : '';
-    page.append(node('p', crossing + '暂无从「' + plan.origin.name + '」步行到「' + local.name +
-      '」的完整路线。', 'callout warn'));
+    coverage(page, plan.access, plan.origin, local, crossing);
   }
   if (shared) page.append(shared);
   const group = node('div', '', 'comparison');

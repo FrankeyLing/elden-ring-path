@@ -65,6 +65,50 @@ test('the comparison keeps the exact site, a local preview has no approach, and 
   assert.equal(restored.original.sections[0].to.nodeId, 'ruins');
 });
 
+test('a different crater state or a closed seal disqualifies both approaches to the same pickup', () => {
+  const flag = 'flag:1050390201';
+  const gated = graceNetwork({...version, schema: 1, pairs: {start: {ruins: 'road'}}, crater: {},
+    routes: {road: ['start', 'ruins', 12, 0]}, restrictions: {terrain: {cellar: 'crater'}, gates: {cellar: [flag]}}},
+    version, ids, {...version, rule: 'allowed', graces: ids, noDeparture: [], noArrival: []});
+  const evaluate = (world, opened) => planPickup(query, edition, places, gated,
+    {facts: {...facts, fulfilled: new Set(opened ? [flag, 'allowed'] : ['allowed'])}, budget: 500, world}).answers;
+  for (const mode of ['walk', 'travel']) {
+    assert.equal(evaluate('crater', false)[mode].reason, 'seal');
+    assert.equal(evaluate('intact', true)[mode].reason, 'terrain');
+    assert.equal(evaluate('crater', true)[mode].state, 'available');
+  }
+});
+
+test('a verified return retains its step labels and uses the stored outward resource', async () => {
+  const book = {...version, schema: 1, pairs: {ruins: {start: 'out'}}, crater: {},
+    routes: {out: ['ruins', 'start', 15, 0]}, restrictions: {gates: {}, terrain: {}, returns: {out: 15}}};
+  const network = graceNetwork(book, version, ids, null);
+  assert.equal(network.direct('start', 'ruins').edge.reverseOf, 'out');
+  assert(network.destinations('start').has('ruins'));
+  const altered = graceNetwork({...book, crater: {out: ['variant', 12, 1]}}, version, ids, null);
+  assert.equal(altered.direct('start', 'ruins', 'crater').state, 'terrain');
+  assert.equal(altered.direct('start', 'ruins', 'intact').edge.cost, 15);
+  assert.equal(altered.inspect('start', 'ruins', 100, 'crater').state, 'blocked');
+  const {path} = planPickup(query, edition, places, network, {facts, budget: 100}).answers.walk;
+  assert.equal(path.walkingMeters, 287);
+  assert.deepEqual(path.sections[0].ref, {routeId: 'out', sectionId: 'approach', direction: 'reverse'});
+  const from = [5, 4, 3], to = [20, 4, 3];
+  const route = async (id, origin) => {
+    assert.equal(origin, 'ruins');
+    return {id, guide: {steps: [['outward']], levels: ['hill']}, retrace: {steps: [['home']]},
+      receipt: {}, parts: [{points: [from, to]}]};
+  };
+  const [back] = await loadPath(path, {route});
+  assert.deepEqual(back.trace.parts[0].points, [to, from]);
+  assert.deepEqual(back.trace.guide, {steps: [['home']], levels: ['hill']});
+  const lookup = journeyCatalog(edition, places, network);
+  const link = encodeShare(planPickup(query, edition, places, network, {facts, budget: 100}), 'walk', lookup);
+  assert.equal(restoreShare(link, lookup, () => ({reachable: true, claimable: null, reasons: ['review seal']}))
+    .original.sections[0].ref.direction, 'reverse');
+  assert.equal(lookup.section({...path.sections[0].ref, direction: 'forward', routeId: 'return:out'}, target), undefined);
+  assert.throws(() => graceNetwork({...book, restrictions: {...book.restrictions, returns: {bad: 1}}}, version, ids, null));
+});
+
 test('break the trace on travel and reject a 0.11 metre step between adjoining walks', async () => {
   const choice = plan();
   const trace = (id, x) => ({id, guide: {steps: [[]]}, receipt: {}, parts: [{points: [[x, 1, 1], [1, 1, 1]]}]});

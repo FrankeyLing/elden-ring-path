@@ -51,6 +51,16 @@ export function walkView(route, selection) {
   }
   const steps = guide.steps.map(([part, point, level, title, hint, next, lost, marker], i) => {
     const here = parts[part]?.points[point];
+    if (route.returning) {
+      if (i === 0) {
+        title = title.replace(/^返程/, '');
+        lost = lost?.replace('返程箭头', '路线箭头');
+      }
+      if (i === guide.steps.length - 1) {
+        title = '抵达「' + selection.site.name + '」';
+        next = '抵达后可以休息。';
+      }
+    }
     if (!here || !title) throw new Error('Invalid step');
     const gate = marker === '衔接' && gateFor(receipt?.gaps?.[part]);
     const crossing = marker === '衔接';

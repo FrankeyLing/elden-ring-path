@@ -21,6 +21,7 @@ function ref(id: string, sectionId: string): SectionRef {
 }
 
 function reference(step: Step) {
+  if (step.reverseOf) return {routeId: step.reverseOf, sectionId: 'approach', direction: 'reverse'} as const;
   return ref(step.id, step.kind === 'travel' ? 'travel' : 'approach');
 }
 
@@ -45,8 +46,8 @@ export function journeyCatalog(edition: Version, places: Places, graph: Network)
     return {localOrigin: site.access.origin, endpoint: {nodeId: site.siteId, layer: site.position.layer}};
   }
   function section(segment: SectionRef, target: JourneyQuery['target']): Section | undefined {
-    if (segment.direction !== 'forward') return;
-    const {routeId, sectionId} = segment;
+    const {routeId, sectionId, direction} = segment;
+    if (direction === 'reverse' && sectionId !== 'approach') return;
     if (sectionId === 'pickup') {
       const pickup = selection(target);
       if (!pickup || routeId !== (pickup.site.access.routeId ?? 'here-' + pickup.site.siteId)) return;
@@ -57,7 +58,9 @@ export function journeyCatalog(edition: Version, places: Places, graph: Network)
         landmark: site.name, action: source.action, conditions: source.requirements, warnings: []};
     }
     const travel = sectionId === 'travel';
-    const edge = travel ? travelEndpoints(routeId) : graph.byId(routeId);
+    const road = direction === 'reverse' ? graph.returning(routeId) : graph.byId(routeId);
+    if (direction === 'forward' && road?.reverseOf) return;
+    const edge = travel ? travelEndpoints(routeId) : road;
     if (!edge || (!travel && sectionId !== 'approach')) return;
     const from = grace(places, edge.from), to = grace(places, edge.to);
     if (travel) {
@@ -67,8 +70,8 @@ export function journeyCatalog(edition: Version, places: Places, graph: Network)
       return {kind: 'travel', from, to, walkingMeters: 0, landmark: to.name, warnings: [],
         conditions: [rules.rule], action: '从「' + from.name + '」传送至「' + to.name + '」'};
     }
-    return {kind: 'walk', from, to, walkingMeters: graph.byId(routeId)!.cost, landmark: to.name,
-      action: '沿路前往「' + to.name + '」', warnings: [], conditions: []};
+    return {kind: 'walk', from, to, walkingMeters: road!.cost, landmark: to.name,
+      action: '沿路前往「' + to.name + '」', warnings: [], conditions: graph.requirements(routeId).gates};
   }
   return {version: edition.version, audience: edition.audience, destination, section};
 }
@@ -92,8 +95,10 @@ export function planPickup(query: JourneyQuery, edition: Version, places: Places
   }, journeyCatalog(edition, places, graph));
   if (!origin) return accept({local: {state: 'available', target, refs: [pickup], assessment}});
 
+  const pending = graph.pending(pickup.routeId, world, facts.fulfilled);
   const result = graph.solve({from: origin, to: local, facts, budget, preference}, world);
   function option(mode: 'walk' | 'travel') {
+    if (pending) return {state: 'incomplete' as const, target, reason: pending, alternativeOrigin: local};
     const answer = result[mode];
     if (answer.state === 'available')
       return {state: 'available' as const, target, refs: [...answer.route.map(reference), pickup], assessment};

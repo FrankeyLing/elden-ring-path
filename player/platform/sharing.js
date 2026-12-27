@@ -1,4 +1,4 @@
-import {encodeShare, restoreShare, travelBlock, gateFor} from '../../core/dist/journey/index.js';
+import {gateLabels, encodeShare, restoreShare, travelBlock, gateFor} from '../../core/dist/journey/index.js';
 
 export function sharePayload(journey, mode, routes) {
   if (routes.audience !== 'public') return null;
@@ -15,9 +15,15 @@ export function sharePayload(journey, mode, routes) {
 export function openShare(text, routes, graph, facts) {
   return restoreShare(text, routes, path => {
     const blockers = [];
+    const seals = new Map(gateLabels());
     for (const {kind, from, to, ref} of path.sections) {
       if (kind === 'travel' && travelBlock(graph.rules, facts, from.nodeId, to.nodeId))
         blockers.push('请核对传送条件 · 从「' + from.name + '」到「' + to.name + '」。');
+      const required = graph.requirements(ref.routeId);
+      for (const key of required.gates) {
+        if (!facts.fulfilled.has(key)) blockers.push('请核对' + seals.get(key) + '是否已解除。');
+      }
+      if (required.terrain) blockers.push('原路采用陨石坑' + (required.terrain === 'intact' ? '出现前' : '出现后') + '的地形。');
       if (ref.sectionId === 'approach' && graph.direct(from.nodeId, to.nodeId)?.state === 'terrain')
         blockers.push('请核对「' + from.name + '」附近的陨石坑地形。');
     }
