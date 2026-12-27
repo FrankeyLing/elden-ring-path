@@ -216,7 +216,29 @@ for (let ring = 2; ring <= 5; ring++)
     offsets.push([n * 46, -ring * 46], [ring * 46, n * 46], [-n * 46, ring * 46], [-ring * 46, -n * 46]);
 offsets.sort(([x, y], [u, v]) => x * x + y * y - u * u - v * v);
 
-function arrange(items, selected, project, bounds, local, segments) {
+// Repack crowded directions on a common grid. Independent offsets can waste an entire row of space.
+// 逐个挪动编号会留下许多放不下按钮的空隙。遇到拥挤的行程时，改用整齐的空位重新排列。
+function directionGrid({left, right, top, bottom, controls = []}, endpoints, count) {
+  let cells = [];
+  for (const size of [44, 40, 36, 32]) {
+    const cols = Math.floor((right - left) / size), rows = Math.floor((bottom - top) / size);
+    cells = [];
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const x = left + size / 2 + col * size;
+        const y = top + (bottom - top - (rows - 1) * size) / 2 + row * size;
+        const cell = {x, y, w: size / 2, h: size / 2};
+        if (!controls.some(box => overlaps(cell, box)) && !endpoints.some(box => overlaps(cell, box)))
+          cells.push(cell);
+      }
+    }
+    if (cells.length >= count) break;
+  }
+  return cells;
+}
+
+function arrange(items, selected, project, bounds, local, segments, compact = false) {
+  let grid;
   const slots = [];
   const {left, right, top, bottom} = bounds;
   const rank = pin => pin.kind === 'start' || pin.kind === 'end' ? 4 :
@@ -234,7 +256,13 @@ function arrange(items, selected, project, bounds, local, segments) {
     if (pin.kind === 'grace' && !local && obscures(origin)) continue;
     const close = slots.find(other => overlaps(origin, other));
     let placed = close ? null : origin;
-    if (instruction || (close && (local || pin.primary))) {
+    if (instruction && compact) {
+      grid ??= directionGrid(bounds, slots, ordered.filter(item => item.kind === 'directions').length);
+      const distance = cell => (cell.x - tx) ** 2 + (cell.y - ty) ** 2;
+      grid.sort((a, b) => distance(a) - distance(b));
+      const index = grid.findIndex(cell => !obscures(cell));
+      placed = grid.splice(Math.max(0, index), 1)[0] ?? placed;
+    } else if (instruction || (close && (local || pin.primary))) {
       for (const [dx, dy] of instruction ? offsets : shifts) {
         const candidate = {...origin, x: x + dx, y: y + dy};
         if (candidate.x >= left + 22 && candidate.x <= right - 22 && candidate.y >= top + 22 &&
@@ -249,6 +277,7 @@ function arrange(items, selected, project, bounds, local, segments) {
         }
       }
     }
+    if (!placed && instruction && !compact) return arrange(items, selected, project, bounds, local, segments, true);
     if (placed) slots.push({...placed, tx, ty, pin, ids: [pin.id]});
     else if (close.pin.kind !== 'directions' && !(segments.length && close.pin.primary && pin.kind === 'grace'))
       close.ids.push(pin.id);
@@ -337,11 +366,11 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     const label = el.lastElementChild;
     const text = group ? title : pin.label;
     const box = placeLabel(ctx, slot, text, bounds, occupied, pin.primary || active ? segments : []);
-    const show = pin.primary && !instruction && !box.crowded;
-    if (show || active) occupied.push(box);
+    const show = (active || (pin.primary && !instruction)) && !box.crowded;
+    if (show) occupied.push(box);
     label.textContent = text;
     label.style.cssText = 'left:' + (22 + box.x - x) + 'px;top:' + (22 + box.y - y) + 'px;max-width:' + (2 * box.w) + 'px';
-    el.classList.toggle('erm-named', show || active);
+    el.classList.toggle('erm-named', show);
     if (!el.isConnected) layer.append(el);
   }
   for (const el of existing.values()) el.remove();
