@@ -1,6 +1,6 @@
 /**
- * Copy a reviewed trial verbatim. The player needs only the bundled scripts and Windows.
- * 原样复制已核对的试装文件。玩家电脑只运行随包脚本。
+ * Copy a reviewed player edition verbatim. The player needs only the bundled scripts and Windows.
+ * 原样复制已核对的玩家资料。玩家电脑只运行随包脚本。
  */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -47,7 +47,8 @@ const launch = JSON.parse(await readFile(join(web, 'launch.json')));
 const manifest = await readFile(join(data, 'manifest.json'));
 const edition = JSON.parse(manifest);
 assert.equal(launch.root, '../data/');
-assert.equal(launch.pin.audience, 'internal');
+assert(['internal', 'public'].includes(launch.pin.audience), 'Unknown distribution scope');
+assert.equal(edition.projection, 'player');
 assert.equal(launch.pin.programVersion, edition.programVersion);
 assert.equal(launch.pin.audience, edition.audience);
 assert.deepEqual(launch.pin.manifest, {size: manifest.length, sha256: hash(manifest)});
@@ -69,7 +70,9 @@ const script = await readFile(filename('serve.ps1'), 'utf8');
 const command = await readFile(filename('启动地图.bat'), 'utf8');
 assert.equal(command.split('LIST_SHA256').length, 2);
 await writeFile(join(destination, 'files.txt'), list);
-await copyFile(filename('使用说明.txt'), join(destination, '使用说明.txt'));
+const guide = await readFile(filename('使用说明.txt'), 'utf8');
+const notice = edition.audience === 'internal' ? '\n本包仅供内部试装，请勿转发。\n' : '';
+await writeFile(join(destination, '使用说明.txt'), guide + notice);
 await writeFile(join(destination, 'serve.ps1'), '\uFEFF' + script.replace(/^\uFEFF/, ''));
 await writeFile(join(destination, '启动地图.bat'), command.replace('LIST_SHA256', hash(list)).replace(/\r?\n/g, '\r\n'));
 console.log(JSON.stringify({files: lines.length, list: hash(list), manifest: hash(manifest),
