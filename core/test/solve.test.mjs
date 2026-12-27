@@ -197,6 +197,23 @@ test('reference stops preserve direction, terrain and locks without inventing wa
     assert.throws(() => graceNetwork({...book, waypoints: {nodes: {}, edges: [pair]}}, version, known, null));
 });
 
+test('the two Loretta battles, the hippo and the catacomb seal unlock independently', () => {
+  const version = {snapshotId: 'test', rulesVersion: 'guide'};
+  const flags = ['flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570'];
+  for (const key of flags) {
+    const book = {schema: 1, ...version, routes: {passage: ['gate', 'exit', 10, 1]},
+      pairs: {gate: {exit: 'passage'}}, crater: {},
+      restrictions: {gates: {passage: [key]}, terrain: {}}};
+    const api = graceNetwork(book, version, ['gate', 'exit'], null);
+    const opened = new Set(flags.filter(value => value !== key));
+    const inspect = () => api.inspect('gate', 'exit', 100, undefined, opened);
+    assert.deepEqual(inspect(), {state: 'locked', gates: [key]});
+    opened.add(key);
+    assert.equal(inspect().meters, 10);
+    assert.equal(api.inspect('exit', 'gate', 100, undefined, opened).state, 'blocked');
+  }
+});
+
 test('guided previews expose both locks without recording them or changing the reachable set', () => {
   const version = {snapshotId: 'test', rulesVersion: 'guide'};
   const flags = ['flag:1034500737', 'flag:1045520800'];
