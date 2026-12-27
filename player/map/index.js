@@ -1,0 +1,326 @@
+import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js';
+
+const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
+const center = b => [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
+const positive = n => Number.isFinite(n) && n > 0;
+
+export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls = true} = {}) {
+  const root = document.createElement('div');
+  root.className = 'erm-map';
+  root.tabIndex = 0;
+  root.setAttribute('role', 'region');
+  root.setAttribute('aria-label', '地图，方向键平移，加减键缩放，Home 键查看全图');
+  root.innerHTML = '<canvas aria-hidden="true"></canvas><div class="erm-marks"></div>' +
+    '<div class="erm-compass" aria-hidden="true">北</div>' +
+    '<div class="erm-tools"><button type="button" data-tool="plus" aria-label="放大">+</button>' +
+    '<button type="button" data-tool="minus" aria-label="缩小">−</button>' +
+    '<button type="button" data-tool="fit">全图</button></div>' +
+    '<div class="erm-list" role="group" aria-label="相邻地点" hidden></div>';
+  const [canvas, layer, compass, tools, list] = root.children;
+  const ctx = canvas.getContext('2d');
+  if (!controls) compass.hidden = tools.hidden = true;
+  host.append(root);
+
+  let plane, bitmap, imageUrl;
+  let generation = 0, frame = 0, closed = false, extent;
+  let features = [], spans = [], selected = null, opener, refocus;
+  let inset = {top: 0, right: 0, bottom: 0, left: 0};
+  let location = [0, 0], scale = 1, manual = false, notify = false;
+  const pointers = new Map();
+
+  function visible() {
+    const right = Math.max(inset.left + 1, root.clientWidth - inset.right);
+    const bottom = Math.max(inset.top + 1, root.clientHeight - inset.bottom);
+    const height = bottom - inset.top;
+    const reserved = [];
+    if (controls && height >= 214) reserved.push({x: right - 34, y: inset.top + 34, w: 24, h: 24});
+    if (controls && !(height < 156 && !inset.left))
+      reserved.push({x: right - 35, y: bottom - 81, w: 24, h: 69});
+    return {left: inset.left, top: inset.top, bottom, right, width: right - inset.left,
+      height: bottom - inset.top, controls: reserved};
+  }
+
+  function camera() {
+    return plane && {plane: plane.id, center: [...location], zoom: scale, manual};
+  }
+
+  function render() {
+    frame = 0;
+    if (!plane || !root.clientWidth || !root.clientHeight) return;
+    const b = visible(), [cx, cy] = center(b);
+    root.toggleAttribute('data-short', b.height < 214);
+    root.toggleAttribute('data-compact', b.height < 156 && !inset.left);
+    if (extent) scale = fittedScale(extent, b);
+    const x = cx - location[0] * scale, y = cy - location[1] * scale;
+    const project = p => [x + p[0] * scale, y + p[1] * scale];
+    bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    const density = Math.min(devicePixelRatio, 2);
+    const w = Math.round(root.clientWidth * density), h = Math.round(root.clientHeight * density);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    ctx.setTransform(density, 0, 0, density, 0, 0);
+    ctx.clearRect(0, 0, root.clientWidth, root.clientHeight);
+    const segments = drawLines(ctx, spans, project);
+    const focused = layer.contains(document.activeElement) && document.activeElement;
+    drawPins(ctx, layer, features, selected, project, b, scale, segments);
+    if (focused && !focused.isConnected) {
+      const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));
+      (pin ?? root).focus({preventScroll: true});
+    }
+    if (refocus) {
+      layer.querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
+      refocus = false;
+    }
+    if (notify) {
+      notify = false;
+      onCamera?.(camera());
+    }
+  }
+
+  function paint() {
+    if (!frame && !closed) frame = requestAnimationFrame(render);
+  }
+
+  function limit(z, b = visible()) {
+    if (!positive(z)) throw new RangeError('Invalid map zoom');
+    return clamp(z, Math.min(b.width / plane.width, b.height / plane.height) * 0.55, 128);
+  }
+
+  function move(p, z, byHand) {
+    if (!plane) return;
+    const [x, y] = point(p);
+    scale = limit(z);
+    location = [clamp(x, 0, plane.width), clamp(y, 0, plane.height)];
+    manual = byHand;
+    extent = undefined;
+    notify = true;
+    paint();
+  }
+
+  // Only an automatic overview reflows. A manual camera keeps its center and zoom across rotation.
+  // 只有自动取景需要随布局变化重算。手动视野在转屏时保持中心和比例。
+  function fittedScale({width, height, padding, maxZoom}, b) {
+    const px = Math.min(padding, b.width * .22), py = Math.min(padding, b.height * .22);
+    return limit(Math.min(maxZoom, (b.width - 2 * px) / width, (b.height - 2 * py) / height), b);
+  }
+
+  function fit(points, {padding = 46, maxZoom = 30} = {}) {
+    if (!plane) return;
+    if (!positive(maxZoom) || !Number.isFinite(padding) || padding < 0) throw new RangeError('Invalid map fit');
+    const whole = !points?.length;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const pair of whole ? [[0, 0], [plane.width, plane.height]] : points) {
+      const [x, y] = point(pair);
+      left = Math.min(x, left);
+      right = Math.max(x, right);
+      top = Math.min(y, top);
+      bottom = Math.max(y, bottom);
+    }
+    const box = {width: Math.max(1, right - left), height: Math.max(1, bottom - top),
+      padding: whole ? 0 : padding, maxZoom: whole ? 128 : maxZoom};
+    move([(left + right) / 2, (top + bottom) / 2], fittedScale(box, visible()), false);
+    extent = box;
+  }
+
+  // Zoom about the pointer or pinch midpoint, keeping its map position under the gesture.
+  // 缩放时以指针或双指中点为中心，手势下的地标会留在原处。
+  function transform(factor, from, to) {
+    if (!plane) return;
+    const b = visible(), anchor = center(b), z = limit(scale * factor, b);
+    move(location.map((n, i) => n + (from[i] - anchor[i]) / scale - (to[i] - anchor[i]) / z), z, true);
+  }
+
+  function zoom(factor, anchor = center(visible())) {
+    transform(factor, anchor, anchor);
+  }
+
+  function closeList() {
+    list.hidden = true;
+    list.replaceChildren();
+    if (opener) (opener.isConnected ? opener : root).focus({preventScroll: true});
+    opener = null;
+  }
+
+  function choose(id) {
+    selected = id;
+    paint();
+    onSelect?.(id);
+  }
+
+  function openGroup(el) {
+    if (onGroup) return onGroup([...el.ids]);
+    opener = el;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '收起 · ' + el.ids.length + ' 处地点';
+    close.onclick = closeList;
+    list.replaceChildren(close);
+    const byId = new Map(features.map(pin => [pin.id, pin]));
+    const points = el.ids.map(id => byId.get(id).anchor);
+    const middle = [0, 1].map(axis => points.reduce((n, p) => n + p[axis], 0) / points.length);
+    close.textContent += ' · 按相对方位查看';
+    for (const id of el.ids) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      const {anchor, label} = byId.get(id);
+      row.textContent = bearing(middle, anchor) + ' · ' + label;
+      row.onclick = () => { closeList(); refocus = true; choose(id); };
+      list.append(row);
+    }
+    list.hidden = false;
+    close.focus({preventScroll: true});
+  }
+
+  async function setPlane({id, width, height, bytes, signal}) {
+    if (closed || typeof id !== 'string' || !id || !positive(width) || !positive(height) || !bytes?.byteLength)
+      throw new TypeError('Invalid map plane');
+    const token = ++generation;
+    const url = URL.createObjectURL(new Blob([bytes], {type: 'image/webp'}));
+    const image = new Image();
+    image.alt = '';
+    image.draggable = false;
+    image.width = width;
+    image.height = height;
+    image.style.width = width + 'px';
+    image.style.height = height + 'px';
+    image.src = url;
+    try {
+      await image.decode();
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      if (token !== generation || signal?.aborted) return false;
+      throw error;
+    }
+    if (token !== generation || signal?.aborted) {
+      URL.revokeObjectURL(url);
+      return false;
+    }
+    closeList();
+    if (layer.contains(document.activeElement)) root.focus({preventScroll: true});
+    layer.replaceChildren();
+    bitmap?.remove();
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+    imageUrl = url;
+    bitmap = image;
+    plane = {id, width, height};
+    features = [];
+    spans = [];
+    selected = null;
+    refocus = false;
+    pointers.clear();
+    root.prepend(image);
+    root.dataset.plane = id;
+    const b = visible();
+    move([width / 2, height / 2], Math.max(b.width / width, b.height / height), false);
+    onHover?.(null);
+    return true;
+  }
+
+  function local(e) {
+    const bounds = root.getBoundingClientRect();
+    return [e.clientX - bounds.left, e.clientY - bounds.top];
+  }
+
+  function gesture() {
+    const [a, b] = pointers.values();
+    return b ? {center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], span: Math.hypot(a[0] - b[0], a[1] - b[1])}
+      : {center: a, span: 0};
+  }
+
+  root.onpointerdown = e => {
+    if (e.button || e.target.closest('button,.erm-list')) return;
+    root.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, local(e));
+  };
+  root.onpointermove = e => {
+    if (!pointers.has(e.pointerId)) return;
+    const before = gesture();
+    pointers.set(e.pointerId, local(e));
+    const after = gesture();
+    transform(before.span && after.span ? after.span / before.span : 1, before.center, after.center);
+  };
+  root.onpointerup = root.onpointercancel = root.onlostpointercapture = e => pointers.delete(e.pointerId);
+  root.onwheel = e => {
+    if (list.contains(e.target)) return;
+    e.preventDefault();
+    zoom(Math.exp(-clamp(e.deltaY, -130, 130) * 0.0025), local(e));
+  };
+  root.onkeydown = e => {
+    const key = e.key;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (key === 'Escape' && !list.hidden) {
+      closeList();
+      e.stopPropagation();
+    } else if (e.target !== root) return;
+    else if (key === '+' || key === '=') zoom(1.5);
+    else if (key === '-') zoom(1 / 1.5);
+    else if (key === 'Home') fit();
+    else if (key.startsWith('Arrow')) {
+      const dx = key === 'ArrowLeft' ? -48 : key === 'ArrowRight' ? 48 : 0;
+      const dy = key === 'ArrowUp' ? -48 : key === 'ArrowDown' ? 48 : 0;
+      move([location[0] + dx / scale, location[1] + dy / scale], scale, true);
+    } else return;
+    e.preventDefault();
+  };
+  tools.onclick = e => {
+    const action = e.target.closest('button')?.dataset.tool;
+    if (action === 'fit') fit();
+    if (action === 'plus' || action === 'minus') zoom(action === 'plus' ? 1.5 : 1 / 1.5);
+  };
+  layer.onclick = e => {
+    const el = e.target.closest('button');
+    if (el?.ids.length > 1) openGroup(el);
+    else if (el) choose(el.dataset.id);
+  };
+  const hover = e => onHover?.(e.target.closest('button')?.dataset.id ?? null);
+  const leave = () => onHover?.(null);
+  layer.addEventListener('focusin', hover);
+  layer.addEventListener('focusout', leave);
+  layer.onpointerover = hover;
+  layer.onpointerout = leave;
+  const resize = new ResizeObserver(paint);
+  resize.observe(root);
+
+  return Object.freeze({
+    setPlane, fit, camera, zoom,
+    setPins(input) {
+      features = pins(input);
+      if (!list.hidden) closeList();
+      if (!features.some(pin => pin.id === selected)) selected = null;
+      paint();
+    },
+    setLines(input) { spans = lines(input); paint(); },
+    setInsets({left = 0, right = 0, top = 0, bottom = 0}) {
+      if (![left, right, top, bottom].every(value => Number.isFinite(value) && value >= 0))
+        throw new RangeError('Invalid map insets');
+      inset = {left, right, top, bottom};
+      for (const [edge, size] of Object.entries(inset)) root.style.setProperty('--erm-' + edge, size + 'px');
+      paint();
+    },
+    highlight(id) { selected = id; paint(); },
+    focusPin(id) {
+      const feature = features.find(pin => pin.id === id);
+      if (!feature) return false;
+      selected = id;
+      refocus = true;
+      if ([...layer.children].some(pin => pin.ids.includes(id))) paint();
+      else move(feature.anchor, scale, true);
+      return true;
+    },
+    focus(p, z = scale) { move(p, z, true); },
+    restore(view) {
+      if (!plane || plane.id !== view.plane) throw new RangeError('Wrong map plane');
+      move(view.center, view.zoom, view.manual);
+    },
+    destroy() {
+      closed = true;
+      generation++;
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      root.remove();
+    },
+  });
+}

@@ -1,0 +1,351 @@
+import {bearing} from '../map/marks.js';
+import {confirmedGate, routeGrant} from '../platform/passages.js';
+import {actions, button, node, row, title} from './elements.js';
+export * from './elements.js';
+import {nextButton, todo} from './continuation.js';
+import {sharePanel, sharedNotice} from './share.js';
+import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js';
+import {guidance, profile} from './landmarks.js';
+import {approaches} from './comparison.js';
+
+const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
+  ash_of_war: '战灰', grace: '赐福'};
+const planes = {M00: '地表', M01: '地下', M10: '幽影之地'};
+
+export function explore(page, routes, origin) {
+  page.replaceChildren(...title('从哪里出发？', '交界地  /  探索', '搜索想拿到的物品，或先在地图上选一处赐福。'),
+    actions(button(origin ? '从' + origin.name + '出发' : '选择出发赐福', 'graces', null, 'primary'),
+      button('赐福间步行', 'walks')), node('h2', '常用查找'));
+  if (origin) page.insertBefore(button('取消起点', 'reset-origin', null, 'link'), page.lastChild);
+  for (const item of ['锻造石【４】', '黄金种子', '石剑钥匙']) page.append(row(item, '查地点 ›', '', 'query', item));
+  const featured = node('details');
+  featured.append(node('summary', '精选路线'));
+  for (const {name, id} of routes) featured.append(row(name, '查看 ›', '', 'featured', id));
+  page.append(featured, button('比较开局装备', 'classes', null, 'link'));
+}
+
+export function results(page, response, hint) {
+  const {text, total, rows, offset} = response;
+  page.replaceChildren(...title(text, '搜索结果', total ? '共 ' + total + ' 项' : '没有找到匹配项，可以试试物品名或英文别名。'));
+  for (const {entry, field, label, form} of rows) {
+    const info = entry.kind === 'grace' ? [hint(entry)] :
+      form ? [form.en] : [entry.en, field === 'alias' ? '别名 · ' + label : ''];
+    const choice = row(form?.name ?? entry.name, field === 'category' ? label : kinds[entry.kind],
+      info.filter(Boolean).join(' · '), 'item', entry.id);
+    if (form) choice.dataset.form = form.name;
+    page.append(choice);
+  }
+  const turns = [];
+  if (offset) turns.push(button('上一页', 'offset', Math.max(0, offset - 30)));
+  if (total > offset + rows.length) turns.push(button('下一页', 'offset', offset + rows.length));
+  if (turns.length) page.append(actions(...turns));
+}
+
+export function locations(page, result, context) {
+  const {view, progress} = context;
+  const preview = view.previewId;
+  const {item, choices, tasks, total, offset} = result;
+  page.replaceChildren(...title(item.name, kinds[item.kind], item.en));
+  if (result.forms?.length > 1) {
+    const label = node('label', '实际奖励', 'selection variant');
+    const select = node('select');
+    select.dataset.field = 'form';
+    select.add(new Option('全部款式与等级', ''));
+    for (const {name} of result.forms) select.add(new Option(name, name, false, name === result.form));
+    label.append(select);
+    page.append(label);
+  }
+  if (result.mismatch) page.append(node('p', '原地点提供的是「' + result.mismatch +
+    '」。下方只列出「' + item.name + '」的取法。', 'callout warn'));
+  else if (result.state === 'withdrawn') page.append(node('p', '原地点已撤回，请重新选择。', 'callout warn'));
+  else if (result.state === 'missing' && choices.length) page.append(node('p', '旧地点无法还原，请重新选择。', 'callout warn'));
+  todo(page, item, progress);
+  collection(page, result, progress);
+  const first = task => task.sourceId === result.selectedTask || task.method === '制作';
+  for (const task of tasks) if (first(task)) taskPanel(page, item, task, context);
+  if (result.count) {
+    const buttons = actions(button(result.from ? '起点 · ' + result.from.name : '选择起点', 'graces'));
+    buttons.classList.add('filter');
+    const filters = [['unclaimed', '未登记'], ['guided', '完整指引']];
+    if (result.from) filters.push(['origins', '仅从此处出发']);
+    for (const [id, name] of filters) {
+      const control = button(name, 'filter', id);
+      control.setAttribute('aria-pressed', String(!!view[id]));
+      buttons.append(control);
+    }
+    page.append(buttons);
+    if (!total) {
+      const recover = filters.filter(([id]) => view[id] && result.recovered?.[id]);
+      page.append(node('p', '按当前筛选没有找到领取地点。'));
+      for (const [id, name] of recover) page.append(button('取消“' + name + '”可找回 ' +
+        result.recovered[id] + ' 处', 'filter', id, 'link'));
+      if (!recover.length) page.append(button('清除地点筛选', 'filter', 'all'));
+    }
+  }
+  if (total) page.append(node('h2', (item.sequence ? '取得与恢复' : '选择领取地点') + ' · ' + total));
+  if (total > choices.length) page.append(node('p',
+    (context.keepGuide ? '地图保留原行程，点选地点即可预览。' : '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，') +
+    (result.from ? '按全程步行距离排列。' : '按当地路程排列。'), 'secondary'));
+  for (const {target, site, title, origin, method, approach, hint, recordId, form, alternatives} of choices) {
+    const stage = item.sequence?.findIndex(step => step.source === target.sourceId);
+    const meters = site.access.meters;
+    const prefix = approach ? '前段 ' + approach.meters + ' 米' +
+      (approach.transfers ? '，传送 ' + approach.transfers + ' 次' : '') : result.from ? '前段待核对' : null;
+    const distance = approach ? (approach.meters + meters) + ' 米' : '当地 ' + meters + ' 米';
+    const used = site.mausoleumId && progress.value('mausoleum', recordId);
+    const mark = used ? '本周目已使用 · ' + progress.name(used) : recordId && progress.value('claim', recordId) ? '已领取' : '';
+    const side = origin.position?.layer === site.position.layer ?
+      bearing(origin.position.point, site.position.point) : '';
+    const from = side && !site.name.includes(side) ? origin.name + '出发，目标在赐福' + side : origin.name + '出发';
+    const scenes = alternatives && '同一地点有 ' + (alternatives.length + 1) + ' 条走法';
+    const subtitle = [mark, scenes, form, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
+      site.area, method, title].filter(Boolean).join(' · ');
+    const name = item.sequence ? stageLabel(item.sequence[stage], stage) : site.name;
+    const line = row(name, distance, subtitle, 'preview', site.siteId);
+    line.setAttribute('aria-current', String(site.siteId === preview));
+    line.setAttribute('aria-keyshortcuts', 'ArrowRight');
+    page.append(line);
+    if (site.siteId !== preview) continue;
+    page.append(actions(button('查看这里的攻略', 'choose', preview, 'primary')));
+    for (const alt of alternatives ?? []) {
+      const taken = alt.recordId && progress.value('claim', alt.recordId);
+      const detail = [alt.origin.name + '出发', taken && '已领取'].filter(Boolean).join(' · ');
+      page.append(row('同一地点的另一条路线', '当地 ' + alt.site.access.meters + ' 米', detail,
+        'choose', alt.site.siteId));
+    }
+  }
+  if (total > 30) {
+    const turns = [];
+    if (offset > 0) turns.push(button('上一页', 'sites', offset - 30));
+    if (offset + 30 < total) turns.push(button('下一页', 'sites', offset + 30));
+    page.append(actions(...turns));
+  }
+  for (const task of tasks) if (!first(task)) taskPanel(page, item, task, context);
+}
+
+export function instruction(step, includeHelp = true) {
+  const group = node('div', '', 'step');
+  group.append(node('h2', step.title), node('p', step.hint));
+  if (step.next) group.append(node('p', step.next, step.crossing ? 'callout warn' : 'callout'));
+  if (includeHelp && step.lost) {
+    const help = node('details');
+    help.append(node('summary', '找不到路？'), node('p', step.lost));
+    group.append(help);
+  }
+  return group;
+}
+
+function navigateStep(page, steps, active, run) {
+  const step = steps[active];
+  page.append(node('div', '第 ' + (active + 1) + ' / ' + steps.length + ' 步 · ' + step.level, 'eyebrow'),
+    instruction(step, !run));
+  const buttons = [button('全部步骤', 'all')];
+  if (active) buttons.push(button('上一步', 'step', active - 1));
+  if (active + 1 < steps.length) buttons.push(button('下一步', 'step', active + 1, run?.frequency ? '' : 'primary'));
+  page.append(actions(...buttons));
+}
+
+function stepList(page, steps, start = 0, end = steps.length) {
+  for (let i = start; i < end; i++) {
+    const step = steps[i];
+    page.append(row((i + 1) + '  ·  ' + step.title, '查看 ›', step.hint, 'step', i));
+  }
+}
+
+export function terrain(page, detail) {
+  page.replaceChildren(...title(detail.item.name, '赐福间步行', '这段路会经过陨石坑。请先确认当前地形。'));
+  for (const [key, description] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
+    page.append(row(description, detail[key].cost + ' 米', '从「' + detail.origin.name + '」出发', 'world', key));
+  }
+}
+
+export function march(page, detail, walk, active) {
+  const {origin, item, edge, then, continuation} = detail;
+  const {steps} = walk;
+  page.replaceChildren(...title(item.name, '赐福间步行  /  ' + item.area,
+    '从「' + origin.name + '」出发  ·  ' + edge.cost + ' 米  ·  ' + steps.length + ' 步'));
+  if (steps[active]) navigateStep(page, steps, active);
+  else page.append(actions(button('开始引导', 'step', 0, 'primary'), button('查看最后一步', 'step', steps.length - 1)));
+  if (active == null || active + 1 === steps.length) {
+    if (then && !continuation) page.append(node('p', '原链接中的后续目标无法从这里接上，请重新选择。', 'callout warn'));
+    if (continuation) page.append(actions(button('继续查看物品攻略', 'continue-item')));
+    page.append(actions(button('从这里步行到其他赐福', 'depart', item.id)));
+  }
+  if (active == null) stepList(page, steps);
+}
+
+function confirmAt(page, steps, active, run, view) {
+  const current = steps[active];
+  const here = node('div', '正在查看 · ' + (current.label || current.title), 'eyebrow');
+  page.append(here);
+  if (run.last >= 0) {
+    const last = steps[run.last];
+    page.append(button('上次确认 · ' + (last.label || last.title), 'step', run.last, 'link'));
+  }
+  const graph = profile(steps, active);
+  if (graph) {
+    graph.view.dataset.anchor = steps[graph.end].anchor;
+    graph.view.open = active <= graph.end && view.folded !== graph.view.dataset.anchor;
+    page.append(graph.view);
+  }
+  if (run.frequency) {
+    const controls = actions();
+    if (active !== run.next) controls.append(button('返回当前步', 'step', run.next));
+    if (current.anchor && active !== run.last && (run.frequency === 'each' || run.keys.includes(active) || run.resuming && run.next === active))
+      controls.append(button('确认已到这里', 'arrive', current.anchor, 'primary'));
+    controls.append(button(run.frequency === 'each' ? '改按关键地标' : '改为每一步', 'guide',
+      run.frequency === 'each' ? 'landmarks' : 'each'), button('结束引导', 'stop-guide'));
+    page.querySelector('.step').after(controls);
+  }
+  const help = node('details');
+  help.append(node('summary', '我走错了'));
+  const before = run.keys.filter(i => i < active).at(-1) ?? 0;
+  const after = run.keys.find(i => i > active);
+  for (const i of [before, after]) {
+    if (i == null || i === active) continue;
+    const mark = steps[i];
+    help.append(row(mark.label || mark.title, mark.level, '查看经过此处的走法', 'step', i));
+  }
+  help.append(node('p', current.lost || '请在地图上核对起点与入口，按原方向重新接入。'));
+  page.append(help);
+}
+
+function startGuide(page, steps, run) {
+  if (run.next == null) return;
+  const selector = node('details', '', 'start-guide');
+  selector.append(node('summary', run.resuming || run.last >= 0 ? '接着走' : '开始引导'),
+    node('p', '选择何时确认到达。可以随时翻看其他步骤。', 'secondary'),
+    actions(button('按关键地标', 'guide', 'landmarks', 'primary'), button('每一步', 'guide', 'each')));
+  page.append(selector, actions(button('预览第一步', 'step', 0), button('查看最后一步', 'step', steps.length - 1)));
+  const keyPoints = node('details', '', 'landmarks');
+  keyPoints.open = run.keys.length <= 6;
+  keyPoints.append(node('summary', '沿途地标 · ' + run.keys.length + ' 处'));
+  let start = 0;
+  for (const i of run.keys) {
+    const {label, title, level} = steps[i];
+    keyPoints.append(row(label || title, '第 ' + (i + 1) + ' 步', [level, title !== label && title].filter(Boolean).join(' · '), 'step', i));
+    if (start < i) {
+      const first = start;
+      const turns = node('details', '', 'turns');
+      turns.append(node('summary', '第 ' + (start + 1) + ' 至 ' + (i + 1) + ' 步的走法'));
+      turns.addEventListener('toggle', () => {
+        if (turns.open && turns.childElementCount === 1) stepList(turns, steps, first, i + 1);
+      });
+      keyPoints.append(turns);
+    }
+    start = i + 1;
+  }
+  page.append(keyPoints);
+}
+
+function collection(page, detail, progress) {
+  const {featured, item, set} = detail;
+  if (set) {
+    const group = actions();
+    group.classList.add('kit');
+    let owned = 0;
+    for (const member of set.members) {
+      const marked = member.records.some(id => progress.value('claim', id));
+      if (marked) owned++;
+      const control = button((marked ? '✓ ' : '') + member.name, 'member', member.id);
+      control.setAttribute('aria-pressed', String(member.id === item.id));
+      group.append(control);
+    }
+    page.append(node('h2', set.name + ' · ' + owned + ' / ' + set.members.length), group);
+  }
+  if (!featured) return;
+  const card = featured.guide;
+  if (card.summary) page.append(node('p', card.summary, 'secondary'));
+  if (card.gate) page.append(node('p', card.gate, 'callout warn'));
+  if (featured.return) page.append(node('p', '回程分 ' + featured.return.length + ' 段。青色线标出返程，重合路段以双向箭头标明。', 'callout'));
+}
+
+function stageLabel(step, index) {
+  return '第 ' + (index + 1) + ' 阶段 · ' + step.action;
+}
+
+function stageLinks(page, detail, progress) {
+  for (const [index, entry] of detail.stages.entries()) {
+    const here = entry.siteId === detail.site.siteId;
+    const done = !detail.shared && progress.value('claim', entry.recordId);
+    const label = stageLabel(entry, index) + (done ? ' · 已登记' : '');
+    if (here) page.append(node('h2', label));
+    else if (!detail.shared) {
+      const link = button(label + ' ›', 'source', entry.siteId, 'link');
+      link.dataset.item = detail.item.id;
+      page.append(link);
+    }
+  }
+}
+
+export function guide(page, detail, walk, active, progress, view) {
+  const opened = gate => gate && progress.value('mechanism', gate.id) === true;
+  const {item, site, origin} = detail;
+  const steps = walk.steps.map(s => opened(s.gate) ? {...s, ...confirmedGate(s.gate)} : s);
+  const keysOnRoute = steps.filter(s => s.routeId === steps.at(-1).routeId && s.gate?.key).map(s => s.gate.key);
+  const {grant, reward} = routeGrant(detail, keysOnRoute);
+  const needed = new Map();
+  const pending = new Map(steps.filter(s => s.gate?.key && !opened(s.gate)).map(s => [s.gate.id, s.gate]));
+  for (const {key, keys} of pending.values()) {
+    const count = needed.get(key.itemId)?.count ?? 0;
+    needed.set(key.itemId, {...key, count: count + keys});
+  }
+  const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
+  const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
+  page.replaceChildren(...title(item.name, where, site.name));
+  if (detail.stages && (active == null || active + 1 === steps.length)) stageLinks(page, detail, progress);
+  const preview = !!detail.shared?.reasons.length;
+  if (detail.shared) sharedNotice(page, detail.shared);
+  else {
+    if (view.replanned) page.append(actions(button('已重新规划 · 返回原路线', 'back')));
+    if (active == null) {
+      todo(page, item, progress);
+      collection(page, detail, progress);
+    }
+  }
+  if (active != null && steps[active]) {
+    navigateStep(page, steps, active, run);
+    if (active === 0) showDeparture(page, departure(grant));
+    consequences(page, grant, progress);
+    if (!preview) confirmAt(page, steps, active, run, view);
+    if (!detail.shared) collection(page, detail, progress);
+    if (!detail.shared && active === run.last)
+      page.append(button('更改出发赐福', 'graces', null, 'link'));
+  } else {
+    const gaps = steps.filter(step => step.crossing);
+    const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
+    const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
+    const compare = walk.plan.origin && !detail.shared;
+    if (compare) approaches(page, walk.plan, {steps, opened, planes, keys});
+    page.append(node('p', '从「' + (walk.origin ?? origin).name + '」出发  ·  ' + walk.plan.meters +
+      ' 米  ·  ' + steps.length + ' 步', 'callout'));
+    if (!detail.shared) page.append(compare ? button('从其他赐福出发', 'graces', null, 'link') :
+      button('先去这个赐福', 'graces', 'approach', 'link'));
+    showDeparture(page, departure(grant));
+    prepare(page, grant, reward);
+    if (gaps.length) {
+      page.append(node('h2', '出发前确认'));
+      for (const step of gaps) {
+        const part = node('div', '', opened(step.gate) ? 'callout confirmed' : 'callout warn');
+        part.append(node('strong', step.title), node('span', step.hint));
+        if (step.gate && !preview) part.append(button(opened(step.gate) ? '撤销开门记录' : '本周目已打开',
+          'gate', step.gate.id, 'link'));
+        page.append(part);
+      }
+    }
+    if (keys && !compare) page.append(keys);
+    consequences(page, grant, progress);
+    if (!preview) startGuide(page, steps, run);
+  }
+  for (const key of needed.values())
+    page.append(button('查看' + key.name + '的取法', 'prepare', key.itemId, 'link'));
+  if (active == null && !detail.shared) sharePanel(page, {...detail, grant, reward}, walk);
+  if (!preview && (active == null || active + 1 === steps.length)) {
+    page.append(node('h2', '领取方式'));
+    receipt(page, item, grant, reward, detail.recordId, progress);
+    if (!detail.shared) nextButton(page, detail);
+  }
+  if (active == null) {
+    stepList(page, steps);
+  }
+}

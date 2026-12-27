@@ -1,0 +1,262 @@
+import { indexNames } from './names.js';
+import { indexForms } from './forms.js';
+import { recordId, startingKit } from './methods.js';
+import { checkCatalog } from './schema.js';
+export { nameKey, indexNames } from './names.js';
+export { checkCatalog } from './schema.js';
+export { craftPlan, recordId, selectStartingKit } from './methods.js';
+function matches(site, filters) {
+    return (!filters.layer || filters.layer === site.position.layer) && (!filters.area || filters.area === site.area);
+}
+function offers({ site, source }) {
+    return site.eligibleItems ?? source.items;
+}
+function byDistance({ site: a }, { site: b }) {
+    return a.access.meters - b.access.meters || (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0);
+}
+function choice(itemId, { site, source }) {
+    const target = { itemId, sourceId: source.sourceId, siteId: site.siteId, claimId: site.claimId };
+    return { target, site, source, recordId: recordId(source, itemId, site) };
+}
+function checkPage(offset, limit) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+        throw new RangeError('Invalid catalog page');
+}
+export function createCatalog(data, snapshot, audience) {
+    checkCatalog(data, snapshot, audience);
+    const kit = startingKit(data);
+    const items = new Map(data.items.map(row => [row.id, row]));
+    const graces = new Map(data.graces.map(row => [row.id, row]));
+    const sources = new Map();
+    const sites = new Map();
+    const ordered = new Map();
+    const claims = new Set();
+    const mausoleums = new Map();
+    const sets = new Map(data.equipmentSets?.flatMap(group => group.items.map(item => [item, group])));
+    function register(source, item, site) {
+        const id = recordId(source, item, site);
+        if (!id)
+            return;
+        if (site?.mausoleumId) {
+            const allowed = mausoleums.get(id) ?? new Set();
+            allowed.add(item);
+            mausoleums.set(id, allowed);
+        }
+        else
+            claims.add(id);
+    }
+    for (const source of data.sources) {
+        // All rewards at a site share one location. Only the requested page needs target objects.
+        // 同一地点的奖励共用位置记录，只为本页结果生成领取目标。
+        const bindings = source.sites.map(site => {
+            const location = { site, source };
+            sites.set(site.siteId, location);
+            return location;
+        });
+        for (const item of source.items) {
+            const bucket = sources.get(item) ?? [];
+            bucket.push(source);
+            sources.set(item, bucket);
+            const rows = ordered.get(item) ?? [];
+            if (source.taskClaimId)
+                register(source, item);
+            for (const location of bindings) {
+                if (offers(location).includes(item)) {
+                    rows.push(location);
+                    register(source, item, location.site);
+                }
+            }
+            ordered.set(item, rows);
+        }
+    }
+    // A later stage still requires the first one, even when the tower is closer.
+    // 即使神授塔更近，也要先击败首领取得大卢恩。
+    function order(item, source) {
+        const sequence = items.get(item)?.sequence;
+        if (sequence)
+            return sequence.findIndex(step => step.source === source.sourceId);
+        return source.method === '初始装备' ? 2 : source.method === '复制追忆' ? -1 : 0;
+    }
+    for (const [item, rows] of sources) {
+        const sequence = items.get(item)?.sequence;
+        if (sequence && sequence.length !== rows.length)
+            throw new Error('Incomplete stage order: ' + item);
+        rows.sort((a, b) => order(item, a) - order(item, b));
+        ordered.get(item).sort((a, b) => order(item, a.source) - order(item, b.source) || byDistance(a, b));
+    }
+    const previous = new Map(Object.entries(data.previousClaims ?? {}));
+    for (const [old, current] of previous) {
+        if (claims.has(old) || !current.every(id => claims.has(id)))
+            throw new Error('Invalid previous claim: ' + old);
+    }
+    const named = new Map(graces);
+    for (const id of sources.keys())
+        named.set(id, items.get(id));
+    const find = indexNames(named.values());
+    const { forms, match, permits, reverseReward, todoTarget } = indexForms(items, sources);
+    function sourcesFor(id, form) {
+        const all = sources.get(id) ?? [];
+        return form === undefined ? all : all.filter(source => permits(source, id, form));
+    }
+    function atSite(itemId, siteId) {
+        const item = items.get(itemId);
+        const row = sites.get(siteId);
+        if (!item || !row || !offers(row).includes(itemId))
+            return;
+        const reward = row.source.details?.rewards.find(r => r.itemId === itemId);
+        const form = reward && forms(itemId).find(f => f.name === reward.name);
+        return form ? { ...item, ...form } : item;
+    }
+    function accepts(id, filters) {
+        const row = named.get(id);
+        if (!row || (filters.kind && row.kind !== filters.kind))
+            return false;
+        const grace = graces.get(id);
+        if (grace)
+            return !filters.form && !filters.method && (!filters.area || filters.area === grace.area) &&
+                (!filters.layer || grace.position?.layer === filters.layer);
+        if (filters.layer || filters.area)
+            return locations(id, filters).length > 0;
+        return sourcesFor(id, filters.form).some(source => !filters.method || filters.method === source.method);
+    }
+    function search(text, filters = {}, offset = 0, limit = 30) {
+        checkPage(offset, limit);
+        const hits = find(text).map(hit => {
+            const form = hit.field !== 'category' && match(hit.id, hit.label);
+            return form ? { ...hit, form } : { ...hit, form: undefined };
+        });
+        const included = (hit, scope) => (!scope.form || !hit.form || scope.form === hit.form.name) &&
+            accepts(hit.id, hit.form ? { ...scope, form: hit.form.name } : scope);
+        const visible = hits.filter(hit => included(hit, filters));
+        const recovered = {};
+        for (const key of Object.keys(filters)) {
+            const relaxed = { ...filters };
+            delete relaxed[key];
+            recovered[key] = hits.filter(hit => included(hit, relaxed)).length - visible.length;
+        }
+        return { text, offset, total: visible.length, recovered,
+            rows: visible.slice(offset, offset + limit).map(hit => ({ ...hit, entry: named.get(hit.id) })) };
+    }
+    function locations(itemId, filters) {
+        if (filters.kind && filters.kind !== items.get(itemId)?.kind)
+            return [];
+        const rows = ordered.get(itemId) ?? [];
+        if (!filters.method && !filters.layer && !filters.area && !filters.form)
+            return rows;
+        return rows.filter(({ source, site }) => permits(source, itemId, filters.form) && (!filters.method || filters.method === source.method) && matches(site, filters));
+    }
+    function graceList(text = '', area = '', connected) {
+        const pool = text.trim() ? find(text).flatMap(hit => graces.get(hit.id) ?? []) : [...graces.values()];
+        return pool.filter(row => (!area || row.area === area) && (!connected || connected.has(row.id)));
+    }
+    function choices(itemId, filters = {}) {
+        return locations(itemId, filters).map(row => choice(itemId, row));
+    }
+    function choicePage(itemId, filters = {}, offset = 0, limit = 30, availability = {}) {
+        checkPage(offset, limit);
+        const all = locations(itemId, filters);
+        const { excludeClaims, origins, guided, approaches } = availability;
+        const place = (site) => availability.groupScenes && site.sameSpot || site.siteId;
+        const missing = { unclaimed: new Set(), origins: new Set(), guided: new Set() };
+        const filtered = !!(excludeClaims || origins || guided);
+        const rows = !filtered ? all : all.filter(({ site, source }) => {
+            const id = excludeClaims && recordId(source, itemId, site);
+            const claimed = id && excludeClaims?.has(id);
+            const outside = origins && !origins.has(site.access.origin);
+            const incomplete = guided && !guided(site);
+            if (!claimed && !outside && !incomplete)
+                return true;
+            if (claimed && !outside && !incomplete)
+                missing.unclaimed.add(place(site));
+            if (outside && !claimed && !incomplete)
+                missing.origins.add(place(site));
+            if (incomplete && !claimed && !outside)
+                missing.guided.add(place(site));
+            return false;
+        });
+        function totalWalk({ site }) {
+            const approach = approaches?.get(site.access.origin);
+            return approach ? approach.meters + site.access.meters : Infinity;
+        }
+        const used = availability.usedMausoleums;
+        const rank = ({ source, site }) => site.mausoleumId && used?.has(site.mausoleumId) ? 1 : order(itemId, source);
+        const ranked = approaches || used?.size ? [...rows].sort((a, b) => rank(a) - rank(b)
+            || totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
+        // Filter and rank before grouping. A different approach may win when the player changes origin.
+        // 先筛选和排序，再合并同址场景。改换起点后，较近的走法可能随之变化。
+        const alternatives = new Map();
+        const visible = !availability.groupScenes ? ranked : ranked.filter(row => {
+            if (!row.site.sameSpot)
+                return true;
+            const key = place(row.site);
+            const peers = alternatives.get(key);
+            if (peers) {
+                peers.push(row);
+                return false;
+            }
+            alternatives.set(key, []);
+            for (const absent of Object.values(missing))
+                absent.delete(key);
+            return true;
+        });
+        const recovered = { unclaimed: missing.unclaimed.size, origins: missing.origins.size, guided: missing.guided.size };
+        const page = visible.slice(offset, offset + limit).map(row => {
+            const peers = alternatives.get(place(row.site));
+            const first = choice(itemId, row);
+            return peers?.length ? { ...first, alternatives: peers.map(peer => choice(itemId, peer)) } : first;
+        });
+        return { offset, total: visible.length, ...(filtered && { recovered }), rows: page };
+    }
+    function getBySite(itemId, siteId) {
+        const row = sites.get(siteId);
+        if (row && offers(row).includes(itemId))
+            return choice(itemId, row);
+        return undefined;
+    }
+    // A known site needs a single lookup. Never substitute an alternative for a stale bookmark.
+    // 已指定地点时直接查索引。旧书签失效时只列出备选地点，不能自动换点。
+    function resolve(ref) {
+        const agrees = ({ target, source }) => permits(source, ref.itemId, ref.form) &&
+            (ref.sourceId === undefined || ref.sourceId === target.sourceId) &&
+            (ref.claimId === undefined || ref.claimId === target.claimId);
+        if (ref.siteId !== undefined) {
+            const value = getBySite(ref.itemId, ref.siteId);
+            if (value && agrees(value))
+                return { state: 'resolved', value };
+        }
+        const rows = choices(ref.itemId, ref.form === undefined ? {} : { form: ref.form });
+        if (ref.siteId === undefined) {
+            const candidates = rows.filter(agrees);
+            if (candidates.length === 1)
+                return { state: 'resolved', value: candidates[0] };
+            if (candidates.length)
+                return { state: 'choose', candidates };
+        }
+        const retired = ref.siteId && Object.hasOwn(data.withdrawn, ref.siteId)
+            && data.withdrawn[ref.siteId] === ref.sourceId;
+        return { state: retired ? 'withdrawn' : 'missing', candidates: rows };
+    }
+    function bookmark(key) {
+        const [sourceId, siteId, itemId, extra] = key.split('~');
+        if (!sourceId || !siteId || !itemId || extra !== undefined)
+            throw new Error('Invalid bookmark');
+        return resolve({ sourceId, siteId, itemId });
+    }
+    function itemsAt(siteId) {
+        const row = sites.get(siteId);
+        return row ? offers(row) : [];
+    }
+    return Object.freeze({ search, graceList, choices, choicePage, getBySite, resolve, bookmark, named: (id) => named.get(id),
+        sources: sourcesFor, forms, atSite, reverseReward, todoTarget,
+        grace: (id) => graces.get(id), itemsAt,
+        claimIds: () => [...claims, ...previous.keys()],
+        previousClaims: previous,
+        mausoleums: () => [...mausoleums].map(([id, allowed]) => ({ id, items: [...allowed] })),
+        setFor: (itemId) => sets.get(itemId),
+        startingKit: () => kit,
+        hasClaim: (id) => claims.has(id) || previous.has(id) });
+}
+export async function openCatalog(edition) {
+    const data = await edition.registry('catalog');
+    return createCatalog(data, edition.version.snapshotId, edition.audience);
+}

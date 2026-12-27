@@ -1,0 +1,31 @@
+// Personal confirmations change the current walk, never the shared route or the source record.
+// 本周目确认只改变当前指引，保留原路线和来源记录供分享与撤销。
+export function confirmedGate(gate) {
+  return {title: gate.label + '已打开', hint: '本周目已经确认，可以继续通行。',
+    lost: '若此处仍被封锁，请返回全部步骤，撤销开门记录。'};
+}
+
+// Gate instructions already supply the cost. Retain route directions and actual key pickups.
+// 机关步骤已经给出消耗量。其余方向提示和领取钥匙本身的说明要保留。
+function withoutCost(text, keys) {
+  return text?.split(/(?<=。)/u).filter(sentence => {
+    const cost = sentence.match(/(?:用|带|需要|准备|消耗)\s*[一二两12]\s*把(魔?石剑钥匙)/u);
+    return !cost || !keys.some(key => key.name === cost[1]);
+  }).join('');
+}
+
+export function routeRequirements(lines, keys) {
+  return keys.length ? lines.map(line => withoutCost(line, keys)).filter(Boolean) : lines;
+}
+
+export function routeGrant({grant, reward}, keys) {
+  if (!keys.length) return {grant, reward};
+  const supplies = rows => rows?.filter(need => !keys.some(key => key.itemId === need.itemId));
+  const details = grant.details;
+  return {
+    grant: {...grant, notice: withoutCost(grant.notice, keys), equipment: supplies(grant.equipment),
+      requirements: routeRequirements(grant.requirements, keys), action: withoutCost(grant.action, keys),
+      details: {...details, needs: supplies(details.needs)}},
+    reward: reward && {...reward, action: withoutCost(reward.action, keys), needs: supplies(reward.needs)},
+  };
+}

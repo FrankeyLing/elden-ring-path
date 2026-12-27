@@ -1,0 +1,306 @@
+import {anchorValue} from '../views/landmarks.js';
+import {displayPart} from '../views/geometry.js';
+import {openEdition, webSource} from '../../core/dist/release/index.js';
+import {graceNetwork, journeyCatalog, loadPath, planPickup} from '../../core/dist/journey/index.js';
+import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
+
+import {directoryFor} from './directory.js';
+import {createConnections} from './connections.js';
+import {openShare, previewReasons, sharePayload} from './sharing.js';
+import {legacyEntry, prepareLegacy, validSequence} from './legacy.js';
+import {indexFeatured, listPlaces, localAccess, searchLimit, stagesFor} from './places.js';
+
+let edition, searchBudget, guide, catalog, network, book, directory, connections;
+const requests = new Map();
+const readings = new WeakMap();
+
+async function open({root, pin, budget}, signal) {
+  searchBudget = searchLimit(budget);
+  const read = webSource(new URL(root));
+  // Match each completed read to its request, including concurrent map and search work.
+  // 按请求区分每次完整读取，底图和搜索可以并发。
+  edition = await openEdition(async (path, limit, owner) => {
+    const meter = readings.get(owner);
+    const start = performance.now();
+    try {
+      const bytes = await read(path, limit, owner);
+      if (meter) meter.bytes += bytes.byteLength;
+      return bytes;
+    } finally {
+      if (meter) meter.readMs += Math.round(performance.now() - start);
+    }
+  }, pin, signal);
+  guide = await edition.registry('player-guide', signal);
+  return {assets: guide.assets, version: edition.version, searchBudget};
+}
+
+async function loadIndex(signal) {
+  const data = await edition.registry('catalog', signal);
+  catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
+  book = indexFeatured(await edition.registry('featured', signal), catalog);
+  directory = directoryFor(catalog, data.sources);
+  connections = createConnections(edition, catalog, directory.sites);
+  return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]),
+    forms: data.items.flatMap(({id}) => catalog.forms(id).map(({name, todoId}) => [todoId, {itemId: id, form: name}])),
+    claims: catalog.claimIds(), previousClaims: catalog.previousClaims,
+    sites: [...directory.sites.keys()], mausoleums: catalog.mausoleums(), counts: directory.counts(),
+    featured: book.featured, entries: book.entries};
+}
+
+function collection(itemId, siteId) {
+  const set = catalog.setFor(itemId);
+  if (!set) return;
+  const members = set.items.map(id => {
+    const site = siteId && catalog.getBySite(id, siteId);
+    const records = catalog.choices(id).map(choice => choice.recordId).filter(Boolean);
+    return {id, name: catalog.named(id).name, target: site?.target, records};
+  });
+  return {name: set.name, members};
+}
+
+async function detail({itemId, offset, selection, form, ...requested}, signal) {
+  const base = catalog.named(itemId);
+  if (!base) return {state: 'missing'};
+  const forms = catalog.forms(itemId);
+  const selected = forms.find(f => f.name === form) ?? (forms.length === 1 && !form ? forms[0] : undefined);
+  if (form && !selected && (forms.length || form !== base.name)) return {state: 'unknown-form', alternative: itemId};
+  const item = selected ? {...base, ...selected} : base;
+  const filters = selected ? {form: selected.name} : {};
+  if (item.kind === 'grace') return {state: 'grace', item, groups: directory.groupsFor(item.id)};
+  const specific = requested.siteId || requested.sourceId || requested.claimId;
+  const tasks = catalog.sources(itemId, filters.form).filter(row => !row.sites.length)
+    .map(row => ({...row, reverseReward: catalog.reverseReward(row), recordId: recordId(row, itemId)}));
+  const count = catalog.choicePage(itemId, filters, 0, 1).total;
+  const selectedTask = !requested.siteId && !requested.claimId &&
+    tasks.find(row => row.sourceId === requested.sourceId);
+  const result = !selectedTask && (specific || (count === 1 && !tasks.length && !forms.length))
+    ? catalog.resolve({itemId, ...requested, ...filters}) : null;
+  const set = collection(itemId, result?.value?.site.siteId);
+  if (result?.state !== 'resolved') {
+    const graph = await networkForEdition(signal);
+    const access = localAccess(edition.version, selection, graph, searchBudget);
+    const prior = selected && requested.siteId && catalog.atSite(itemId, requested.siteId);
+    const mismatch = prior && prior.name !== selected.name ? prior.name : undefined;
+    return {state: result?.state ?? 'choose', item, tasks, count, set, forms, form: filters.form, mismatch,
+      selectedTask: selectedTask?.sourceId, ...listPlaces(catalog, item, offset, selection, access, graph, filters)};
+  }
+  const {source, target, site} = result.value;
+  const {sites, ...grant} = source;
+  grant.reverseReward = catalog.reverseReward(source);
+  grant.items = catalog.itemsAt(site.siteId);
+  const stages = stagesFor(catalog, itemId);
+  const route = site.access.routeId;
+  grant.condition = guide.siteRequirements?.[site.siteId];
+  grant.equipment = (guide.equipment?.[route] ?? []).map(need =>
+    ({...need, name: catalog.named(need.itemId).name}));
+  grant.notice = guide.notices?.[route];
+  const reward = source.details?.rewards.find(r => r.itemId === itemId);
+  return {state: 'resolved', item: catalog.atSite(itemId, site.siteId), grant, reward, target, site, set, stages,
+    recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
+    featured: book.bySite.get(site.siteId)};
+}
+
+async function historical({key, node, member, proof}, signal) {
+  if (node) {
+    const candidates = Object.keys(guide.guides).filter(k => guide.guides[k].node === node ||
+      k === 'exile' && guide.denied === node);
+    if (candidates.length !== 1) {
+      if (proof || member) return null;
+      const items = new Set(candidates.map(id => book.entries[id]?.itemId));
+      const itemId = candidates.length ? items.size === 1 && items.values().next().value : node;
+      const item = itemId && catalog.named(itemId);
+      return item && item.kind !== 'grace' && catalog.choicePage(itemId, {}, 0, 1).total > 1 ? {itemId} : null;
+    }
+    key = candidates[0];
+  }
+  const entry = legacyEntry(key, book, catalog);
+  if (!entry || (member != null && (entry.members.length < 2 || !entry.members.includes(member)))) return null;
+  if (proof) {
+    const prior = entry.endpoint ? entry :
+      guide.guides[key] ?? (await edition.registry('player-trails', signal)).items[key];
+    if (!prior || prior.entity !== proof.entity || prior.relation !== proof.relation ||
+        prior.endpoint !== proof.endpoint || proof.v !== edition.version.snapshotId ||
+        proof.rules !== edition.version.rulesVersion || !validSequence(proof.seq)) return null;
+  }
+  return {itemId: member ?? entry.itemId, sourceId: entry.sourceId, siteId: entry.siteId};
+}
+
+async function networkForEdition(signal) {
+  if (!network) {
+    const walks = await edition.registry('grace-walks', signal);
+    network = graceNetwork(walks, edition.version, Object.keys(guide.graces), guide.travelPolicy ?? null);
+  }
+  return network;
+}
+
+async function march({routeId, depart, destination, world, then}, signal) {
+  const graph = await networkForEdition(signal);
+  const link = routeId && graph.byId(routeId);
+  if (routeId && (!link || depart && depart !== link.from || destination && destination !== link.to))
+    return {state: 'missing'};
+  const from = link?.from ?? depart, to = link?.to ?? destination;
+  const origin = catalog.grace(from), item = catalog.grace(to);
+  if (!origin?.position || !item?.position) return {state: 'missing'};
+  const route = graph.direct(from, to);
+  if (!route || (routeId && ![route.edge?.id, route.intact?.id].includes(routeId))) return {state: 'missing'};
+  if (route.state === 'terrain' && !world) return {...route, origin, item};
+  if (route.state === 'available' && world) return {state: 'missing'};
+  const {edge} = graph.direct(from, to, world);
+  const site = {position: item.position, access: {routeId: edge.id, meters: edge.cost, origin: edge.from}};
+  let continuation;
+  if (then?.split('~').length === 3) {
+    const follow = catalog.bookmark(then);
+    if (follow.state === 'resolved' && follow.value.site.access.origin === to) continuation = follow.value.target;
+  }
+  return {state: 'march', origin, item, site, edge, then, continuation};
+}
+
+async function plan(data, signal) {
+  const graph = await networkForEdition(signal);
+  const {version} = edition;
+  const {target, sequence, mode, available} = data;
+  const options = localAccess(version, data, graph, searchBudget);
+  const {origin, revision, preference} = options;
+  const query = {origin, revision, target, sequence, preference, version};
+  const result = planPickup(query, edition, catalog, graph, options);
+  const chosen = result.answers[mode];
+  const selected = chosen?.state === 'available' || result.answers.local ? result :
+    planPickup({...query, origin: null}, edition, catalog, graph, options);
+  const path = (chosen?.state === 'available' ? chosen : selected.answers.local).path;
+  return {mode: path.mode, parts: await project(path, signal), meters: path.walkingMeters,
+    share: sharePayload(selected, path.mode, journeyCatalog(edition, catalog, graph)),
+    answers: result.answers, origin: origin && catalog.grace(origin), available, revision};
+}
+
+async function project(path, signal) {
+  const loaded = await loadPath(path, edition, signal);
+  return Promise.all(loaded.map(async ({section, trace}) => {
+    const {from, to} = section;
+    // Map frames have different vertical origins. Use the same measured links as the return planner.
+    // 不同地图的高度原点可能不同。跨图时复用折返规划器核验过的接缝高差。
+    let links;
+    if (trace?.receipt.crossMap && trace.parts.length > 1) {
+      const proof = await edition.connection(trace.id, from.nodeId, signal);
+      if (proof.links.length + 1 !== trace.parts.length) throw new Error('Missing crossing');
+      links = proof.links;
+    }
+    return {section, origin: catalog.grace(from.nodeId), arrival: catalog.grace(to.nodeId),
+      trace: trace && {id: trace.id, parts: trace.parts.map(part => displayPart(part, guide.assets)),
+        guide: trace.guide, receipt: trace.receipt, links}};
+  }));
+}
+
+async function shared({text, selection, opened}, signal) {
+  if (edition.audience !== 'public') return {state: 'restricted'};
+  const graph = await networkForEdition(signal);
+  const {facts} = localAccess(edition.version, selection, graph, searchBudget);
+  let result;
+  try {
+    result = openShare(text, journeyCatalog(edition, catalog, graph), graph, facts);
+  } catch (error) {
+    if (error.name === 'JourneyError') return {state: 'invalid'};
+    throw error;
+  }
+  if (!result.original) {
+    const grace = catalog.grace(result.requestedOrigin);
+    const origin = grace?.position ? grace.id : undefined;
+    if (result.state === 'unavailable') return {state: result.state, target: result.target, origin};
+    const item = catalog.named(result.requested.itemId);
+    const requested = item && item.kind !== 'grace' ? result.requested : undefined;
+    return {state: result.state, requested, origin};
+  }
+  const {target, original} = result;
+  const resolved = await detail({...target, selection, offset: 0}, signal);
+  const parts = await project(original, signal);
+  const reasons = previewReasons(result, parts, new Set(opened));
+  return {...resolved, shared: {reasons, mode: original.mode, parts, meters: original.walkingMeters,
+    origin: catalog.grace(original.origin), revision: selection.revision}};
+}
+
+async function verifyArrivals(records, signal) {
+  const graph = await networkForEdition(signal);
+  const requested = new Map();
+  for (const {id, history} of records) {
+    const pickup = directory.sites.get(id);
+    for (const {value} of history) {
+      if (!value) continue;
+      const [routeId, part, point, ...position] = JSON.parse(anchorValue(value));
+      const from = routeId === pickup?.routeId ? pickup.origin : graph.byId(routeId)?.from;
+      if (!from) throw new Error('Unknown landmark');
+      const group = requested.get(routeId) ?? {from, marks: []};
+      group.marks.push({part, point, position});
+      requested.set(routeId, group);
+    }
+  }
+  for (const [id, {from, marks}] of requested) {
+    const route = await edition.route(id, from, signal);
+    const indices = new Set(route.guide.steps.map(([p, i]) => p + '/' + i));
+    for (const {part, point, position} of marks) {
+      const xyz = route.parts[part]?.points[point];
+      if (!indices.has(part + '/' + point) || !xyz || !xyz.every((x, i) => x === position[i]))
+        throw new Error('Unverified landmark');
+    }
+  }
+  return true;
+}
+
+async function query(action, data, signal) {
+  switch (action) {
+    case 'prepare-legacy': return prepareLegacy(data, {edition, catalog, guide, book, signal});
+    case 'verify-arrivals': return verifyArrivals(data, signal);
+    case 'open': return open(data, signal);
+    case 'catalog': return loadIndex(signal);
+    case 'plane': return edition.resource('maps/' + guide.assets[data][0].slice('/assets/maps/'.length), signal);
+    case 'search': return catalog.search(data.text, data.filters, data.offset);
+    case 'graces': {
+      const {term, area, walkable, from} = data;
+      const graph = await networkForEdition(signal);
+      const served = from ? graph.destinations(from) : graph.starts();
+      const rows = catalog.graceList(term, area, walkable || from ? served : undefined);
+      return rows.map(row => ({id: row.id, connected: served.has(row.id)}));
+    }
+    case 'march': return march(data, signal);
+    case 'ledger': return directory.ledger(data,
+      data.some(row => row.kind === 'journey') ? await networkForEdition(signal) : undefined);
+    case 'connections': return connections(data, signal);
+    case 'shared': return shared(data, signal);
+    case 'plan': return plan(data, signal);
+    case 'link': {
+      const graph = await networkForEdition(signal);
+      const edge = graph.byId(data.id);
+      if (!edge || edge.from !== data.from || edge.to !== data.to) throw new Error('Invalid approach');
+      return edition.route(edge.id, edge.from, signal);
+    }
+    case 'material': {
+      const item = catalog.named(data);
+      const choices = catalog.choicePage(data, {}, 0, 3).rows.map(({site, source}) => ({
+        site, origin: catalog.grace(site.access.origin), method: source.method,
+      }));
+      return {item, choices, tasks: catalog.sources(data).filter(row => !row.sites.length)};
+    }
+    case 'classes': return catalog.startingKit();
+    case 'detail': return detail(data, signal);
+    case 'historical': return historical(data, signal);
+    default: throw new TypeError('Unknown request');
+  }
+}
+
+self.onmessage = async ({data: {action, id, data}}) => {
+  if (action === 'cancel') {
+    requests.get(id)?.abort();
+    return;
+  }
+  const controller = new AbortController();
+  const meter = {bytes: 0, readMs: 0};
+  readings.set(controller.signal, meter);
+  requests.set(id, controller);
+  try {
+    const result = await query(action, data, controller.signal);
+    if (!controller.signal.aborted) self.postMessage({id, result, meter}, result instanceof Uint8Array ? [result.buffer] : []);
+  } catch (error) {
+    if (Number.isSafeInteger(error.examined)) meter.examined = error.examined;
+    if (!controller.signal.aborted) self.postMessage({id, meter, error: {code: error.code, message: error.message}});
+  } finally {
+    requests.delete(id);
+  }
+};

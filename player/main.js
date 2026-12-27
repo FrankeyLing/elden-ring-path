@@ -1,0 +1,887 @@
+import {createSession, historicalLocation} from './session/index.js';
+import {createMap} from './map/index.js';
+import {startClient} from './platform/client.js';
+import {cycle, downloadFile} from './platform/cycle.js';
+import {walkView, pathView, guidedLines} from './views/geometry.js';
+import {aroundGrace, resume} from './views/directory.js';
+import * as next from './views/continuation.js';
+import {publicAddress, unavailable} from './views/share.js';
+import {classes} from './views/methods.js';
+import {records} from './views/records.js';
+import {resolveDraft} from './views/changes.js';
+import {guidance} from './views/landmarks.js';
+import {graceDirectory} from './views/graces.js';
+import {bindPanel} from './views/layout.js';
+import * as ui from './views/panel.js';
+
+const $ = id => document.getElementById(id);
+const page = $('page'), input = $('search');
+const {request, report} = startClient();
+const home = {page: 'explore'};
+const incoming = new URLSearchParams(location.search);
+const demo = window.frameElement?.inert && incoming.get('paired') === '1' && incoming.get('guide');
+let session, sheet, progress, directory, current, lastWalk, graces;
+let graceById, cycles, nearby, continuation;
+let travelAvailable = false;
+let revision = 0, scrollTimer, noticeTimer, searchTimer;
+let plane, loadingPlane;
+let keepingGuide = false;
+const map = createMap($('map'), {
+  onHover(id) {
+    page.querySelector('[data-hover]')?.removeAttribute('data-hover');
+    if (!id?.startsWith('site:')) return;
+    page.querySelector('[data-id="' + CSS.escape(id.slice(5)) + '"]')?.setAttribute('data-hover', '');
+  },
+  onSelect(id) {
+    if (keepingGuide) {
+      map.highlight(null);
+      return;
+    }
+    if (id === 'detour' && nearby?.obstruction?.detour) return selectDetour(true);
+    if (id.startsWith('drop:')) {
+      const cue = page.querySelector('details#' + CSS.escape(id));
+      if (cue) {
+        cue.open = true;
+        cue.querySelector('summary').focus();
+        cue.scrollIntoView({block: 'nearest'});
+      }
+      return;
+    }
+    if (id.startsWith('next:')) return junction(id.slice(5));
+    if (id.startsWith('recall:')) return step(Number(id.slice(7)));
+    if (id.startsWith('step:')) return step(Number(id.slice(5)));
+    if (id.startsWith('site:')) return preview(id.slice(5));
+    if (!id.startsWith('grace_')) return;
+    if (session.current.location.page === 'graces') {
+      page.querySelector('[data-action="lit"][data-id="' + CSS.escape(id) + '"]')?.focus();
+      return;
+    }
+    visit({page: 'explore', itemId: id, origin: session.current.location.origin});
+  },
+});
+
+function toast(message) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = message;
+  $('notice').hidden = false;
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 4200);
+}
+
+// Announce just the changed selection or heading, even when the entire list is redrawn.
+// 重绘整个列表时，读屏也只播报新选中的地点或标题。
+function announce() {
+  const row = page.querySelector('.row[aria-current="true"]');
+  const label = row?.querySelector('strong')?.textContent;
+  const note = row?.querySelector('i')?.textContent;
+  const heading = page.querySelector('h1')?.textContent;
+  const message = label ? ['已选', label, note].filter(Boolean).join(' · ') :
+    [heading, page.querySelector('.subtitle')?.textContent].filter(Boolean).join(' · ');
+  const region = $('announcement');
+  if (region.textContent !== message) region.textContent = message;
+}
+
+function saveReading() {
+  if (!session) return;
+  const camera = map.camera();
+  session.remember({camera, scrollTop: page.scrollTop});
+}
+
+// Keep the reading place in this tab only, even across a nested lookup and reload.
+// 临时查询即使翻页或刷新，也只在本标签页保留原行程的阅读位置。
+function readingPlace() {
+  const {location, view} = session.current;
+  if (view.lookup) return view.lookup;
+  if (!current?.target || !lastWalk?.steps.length) return;
+  const index = current.shared ? view.sharedStep : location.section;
+  const part = lastWalk.steps[index];
+  const step = part ? '第 ' + (index + 1) + ' 步 · ' + part.title :
+    current.site.name + ' · 共 ' + lastWalk.steps.length + ' 步';
+  const guide = {
+    location: current.shared ? location : {...location, page: 'guide', ...current.target},
+    view: {camera: map.camera(), frequency: view.frequency, sharedStep: view.sharedStep},
+  };
+  return {depth: session.depth, name: current.item.name, step, guide};
+}
+
+function visit(location, view = {}, replace = false) {
+  if (!session) return;
+  clearTimeout(searchTimer);
+  clearTimeout(scrollTimer);
+  if (!view.lookup && session.current.view.lookup && (view.query || location.page === 'guide'))
+    view = {...view, lookup: session.current.view.lookup};
+  const retain = keepingGuide || (!!lastWalk && !session.current.view.lookup);
+  if (!replace) saveReading();
+  const entry = session[replace ? 'replace' : 'push'](location, view);
+  return render(entry, retain);
+}
+
+// Keep a surface download alive when only the search text changes.
+// 只改搜索词时，沿用正在下载的同一张底图。
+async function setPlane(id) {
+  if (loadingPlane?.id !== id) loadingPlane?.controller.abort();
+  if (plane === id) return;
+  if (loadingPlane?.id === id && !loadingPlane.controller.signal.aborted) return loadingPlane.ready;
+  const [, width, height] = directory.assets[id];
+  const controller = new AbortController();
+  const {signal} = controller;
+  const ready = request('plane', id, signal).then(async bytes => {
+    signal.throwIfAborted();
+    if (!await map.setPlane({id, width, height, bytes, signal})) return;
+    plane = id;
+    $('layerSelect').value = id;
+    for (const node of $('layers').children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
+  });
+  loadingPlane = {id, controller, ready};
+  try {
+    await ready;
+  } finally {
+    if (loadingPlane?.controller === controller) loadingPlane = null;
+  }
+}
+
+async function explore(location, view, layer, task) {
+  if (!keepingGuide) void setPlane(layer).then(() => {
+    if (task !== revision) return;
+    map.setLines([]);
+    map.setPins(gracePins());
+    if (view.camera?.plane === plane) map.restore(view.camera);
+  }).catch(error => {
+    if (task === revision && error.name !== 'AbortError') {
+      toast('底图未能载入，可继续搜索。点选图层可重试。');
+    }
+  });
+  if (!view.query) {
+    ui.explore(page, directory.featured, graceById.get(location.origin));
+    resume(page, progress.lastTrip(), progress.name);
+  } else {
+    const results = await request('search', {text: view.query, offset: view.step ?? 0});
+    if (task === revision) ui.results(page, results, graces.hint);
+  }
+}
+
+function gracePins() {
+  return directory.graces.filter(g => g.position?.layer === plane)
+    .map(g => ({id: g.id, kind: 'grace', label: g.name, point: g.position.point, count: directory.counts[g.id] || 1}));
+}
+
+function drawWalk(selection, walk, active, restore, view = session.current.view) {
+  const {site, item} = selection;
+  const origin = walk.origin ?? selection.origin;
+  const pins = [];
+  if (site.position.layer === plane)
+    pins.push({id: 'end', kind: 'end', label: item.name, point: site.position.point});
+  if (origin.position?.layer === plane)
+    pins.push({id: origin.id, kind: 'start', label: origin.name, point: origin.position.point});
+  if (walk.markers) pins.push(...walk.markers.filter(m => m.layer === plane));
+  walk.steps.forEach((s, i) => {
+    if (!s.point || s.layer !== plane) return;
+    const landing = walk.steps[i - 1]?.recall;
+    if (s.recall) pins.push({id: 'recall:' + i, kind: 'landmark', label: '下层召回拉杆', point: s.recall});
+    if (s.crossing || landing || i === active) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
+      label: (i + 1) + ' · ' + (s.label || s.title), point: s.point});
+  });
+  map.setPins(pins);
+  const {frequency} = view;
+  const run = frequency && guidance(walk.steps, progress.value('journey', site.siteId), frequency);
+  const lines = (run ? guidedLines(walk, run) : walk.lines).filter(line => line.layer === plane);
+  map.setLines(lines);
+  if (restore) return;
+  const here = walk.steps[active]?.layer === plane && walk.steps[active].point;
+  if (here) map.focus(here, 6);
+  else if (pins.length || lines.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
+}
+
+function showGuide(section) {
+  if (current.state === 'march') return ui.march(page, current, lastWalk, section);
+  ui.guide(page, current, lastWalk, section, progress, session.current.view);
+}
+
+function step(index) {
+  if (!lastWalk || !current) return;
+  if (index != null && !lastWalk.steps[index]) return;
+  const {location, view} = session.current;
+  if (current.shared) session.remember({sharedStep: index, panel: 'reading'});
+  else session.replace({...location, ...current.target, section: index},
+    {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned, lookup: view.lookup});
+  const layer = lastWalk.steps[index]?.layer ?? current.site.position.layer;
+  if (layer !== plane) return render(session.current);
+  sheet.layout('reading');
+  showGuide(index);
+  drawWalk(current, lastWalk, index);
+  page.scrollTop = 0;
+  page.focus({preventScroll: true});
+}
+
+function showLocations(view) {
+  ui.locations(page, current, {view, progress, keepGuide: keepingGuide, remember: session.remember,
+    material: id => session.load('material/' + id, signal => request('material', id, signal))});
+  if (keepingGuide) return;
+  const pins = current.choices.filter(c => c.site.position.layer === plane).map(({site}) => ({
+    id: 'site:' + site.siteId, point: site.position.point, label: site.name, kind: 'item',
+  }));
+  map.setPins(pins);
+  if (view.previewId) map.highlight('site:' + view.previewId);
+}
+
+function preview(id) {
+  const choice = current?.choices?.find(c => c.site.siteId === id);
+  if (!choice) return;
+  const entry = session.remember({previewId: id, scrollTop: 0, camera: undefined, panel: 'reading'});
+  return render(entry);
+}
+
+function drawCandidates(key, keepCamera = false) {
+  const match = nearby.rows.find(entry => next.keyOf(entry) === key);
+  next.suggestions(page, current, session.current.view.fromGrace, nearby, key);
+  if (match) return next.plot(map, match, plane, keepCamera);
+  const block = nearby.obstruction;
+  if (key === 'detour' && block?.detour && block.layer === plane) return next.plotDetour(map, nearby, keepCamera);
+  map.setLines([]);
+  const pins = nearby.rows.filter(entry => entry.site.position.layer === plane).map(entry => ({
+    id: 'next:' + next.keyOf(entry), label: entry.name + ' · ' + entry.place, kind: 'item', point: entry.site.position.point,
+  }));
+  if (block?.point && block.layer === plane) {
+    pins.unshift({id: 'obstruction', label: block.label, kind: 'danger', point: block.point, primary: true});
+    if (block.detour) pins.unshift({id: 'detour', label: '绕行入口', kind: 'fork', point: block.detour.entrance, primary: true});
+  }
+  map.setPins(pins);
+  if (pins.length && !keepCamera) map.fit(pins.map(p => p.point), {maxZoom: 4});
+}
+
+function selectDetour(expanded) {
+  if (!nearby?.obstruction?.detour) return;
+  const previewId = expanded ? 'detour' : undefined;
+  session.remember({previewId, camera: undefined});
+  drawCandidates(previewId);
+  page.querySelector('[data-action="detour"]')?.focus();
+}
+
+function junction(key) {
+  if (!nearby?.rows.some(entry => next.keyOf(entry) === key)) return;
+  session.remember({previewId: key, camera: undefined});
+  drawCandidates(key);
+  announce();
+  page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
+}
+
+async function findConnections(task, cursor) {
+  const {location, view} = session.current;
+  const joining = location.page === 'chain';
+  const fromGrace = joining ? !!location.origin : !!view.fromGrace;
+  if (!joining && !cursor) next.suggestions(page, current, fromGrace);
+  const data = {siteId: location.via ?? location.siteId, fromGrace,
+    origin: joining ? location.origin : undefined, only: joining ? current.target : undefined,
+    todo: progress.marked('todo'), claims: [...progress.marked('claim'), ...progress.usedPlaces()],
+    mechanisms: progress.marked('mechanism'), cursor, budget: cursor ? 32 : 10};
+  const prior = progress.store.state.view.revision;
+  const result = await session.load('connections/' + task, signal => request('connections', data, signal));
+  if (task !== revision) return;
+  if (prior !== progress.store.state.view.revision) return render(session.current);
+  if (!joining) {
+    nearby = result;
+    drawCandidates(view.previewId, !!view.camera);
+    return;
+  }
+  continuation = result.rows[0];
+  if (!continuation) {
+    page.replaceChildren(...ui.title(current.item.name, '接续路线',
+      result.problem ? '读取中断，请重试。' : '当前站位没有可核实的接续路线。'),
+      ui.actions(ui.button('原处重试', 'retry'), ui.button('从赐福出发', 'local-guide'), ui.button('返回', 'back')));
+    return;
+  }
+  next.follow(page, current, continuation, fromGrace, progress);
+  next.plot(map, continuation, plane, !!view.camera);
+}
+
+async function readEntry({location, view}, task) {
+  const {itemId, siteId, sourceId, claimId} = location;
+  const ref = {itemId, siteId, sourceId, claimId, form: location.form, offset: view.step ?? 0};
+  const selection = {origin: location.origin ?? null, revision: progress.store.state.view.revision,
+    lit: progress.marked('grace'), available: travelAvailable, world: location.world,
+    unclaimed: view.unclaimed, guided: view.guided, origins: view.origins};
+  const lookup = JSON.stringify([ref, selection.origin, selection.revision, view.unclaimed, view.guided,
+    view.origins, travelAvailable, location.world]);
+  const detail = location.page === 'shared'
+    ? await session.load('shared/' + task, signal => request('shared', {text: location.share,
+      selection, opened: progress.marked('mechanism')}, signal))
+    : location.page === 'march'
+    ? await session.load('march', signal => request('march', location, signal))
+    : itemId && location.page !== 'graces' && await session.load('item/' + lookup, signal => request('detail', {...ref,
+      selection: {...selection, used: progress.usedPlaces(), claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
+  return {selection, detail};
+}
+
+async function readWalk(detail, location, selection, task) {
+  if (detail.shared) return pathView(detail.shared, detail);
+  if (detail.edge) {
+    const route = await session.load('route/' + detail.edge.id, signal => request('link', detail.edge, signal));
+    return walkView(route, detail);
+  }
+  const params = {...selection, mode: location.mode ?? 'local', target: detail.target, sequence: task};
+  const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
+  return pathView({...plan, publicUrl: directory.publicUrl}, detail);
+}
+
+// A reload has no map to retain. Resolve the original guide through the same catalog and planner.
+// 刷新后画面已清空，原行程仍由同一个目录和规划器读取。
+async function restoreGuide(guide, task) {
+  const {location, view} = guide;
+  const {detail, selection} = await readEntry(guide, task);
+  if (task !== revision || !detail?.target) return false;
+  const walk = await readWalk(detail, location, selection, task);
+  if (task !== revision || selection.revision !== progress.store.state.view.revision) return false;
+  await setPlane(view.camera.plane);
+  if (task !== revision) return false;
+  map.restore(view.camera);
+  drawWalk(detail, walk, detail.shared ? view.sharedStep : location.section, true, view);
+  return true;
+}
+
+async function showEntry(entry, task, retain) {
+  const {location, view} = entry;
+  const {itemId} = location;
+  const {detail, selection} = await readEntry(entry, task);
+  if (task !== revision) return;
+  current = detail;
+  if (detail?.mismatch) {
+    session.replace({page: 'guide', itemId, form: detail.form, origin: location.origin}, view);
+  }
+  const preview = detail?.choices?.find(c => c.site.siteId === view.previewId);
+  const guide = view.lookup?.guide;
+  let keep = false;
+  if (guide && !preview && (view.query || detail?.choices))
+    keep = retain || await restoreGuide(guide, task);
+  if (task !== revision) return;
+  keepingGuide = keep;
+  if (keepingGuide && detail?.choices) return showLocations(view);
+  const position = preview?.site.position ?? detail?.site?.position ?? detail?.item?.position;
+  const layer = position?.layer ?? view.camera?.plane ?? detail?.choices?.[0]?.site.position.layer ?? plane ?? 'M00';
+  if (!itemId && location.page === 'explore') return explore(location, view, layer, task);
+  await setPlane(layer);
+  if (task !== revision) return;
+  map.setLines([]);
+  map.setPins([]);
+  const restore = view.camera?.plane === plane;
+  if (restore) map.restore(view.camera);
+  if (location.page === 'graces') {
+    await graces.show({location, view});
+  } else if (location.page === 'classes') {
+    const kit = await session.load('classes', signal => request('classes', null, signal));
+    if (task === revision) classes(page, kit, location);
+  } else if (location.page === 'cycle') {
+    await cycles.show();
+  } else if (location.page === 'shared' && !detail.shared) {
+    unavailable(page, detail);
+  } else if (detail?.state === 'terrain') {
+    ui.terrain(page, detail);
+  } else if (detail?.state === 'unknown-form') {
+    page.replaceChildren(ui.node('p', '找不到链接指定的物品款式。'),
+      ui.button('重新选择款式', 'item', detail.alternative));
+  } else if (!detail?.item) {
+    page.replaceChildren(ui.node('p', '此目标已撤回，请重新搜索。'), ui.button('回到地图', 'home'));
+  } else if (detail.state === 'grace') {
+    const g = detail.item;
+    map.setPins(gracePins());
+    if (position && !restore) map.focus(position.point, 1.8);
+    map.highlight(g.id);
+    page.replaceChildren(...ui.title(g.name, graces.hint(g) + '  /  赐福', g.en),
+      ui.node('p', position ? '地图已标出这处赐福。' : '这处赐福尚无可靠的地图位置。'),
+      ...(position ? [ui.actions(ui.button('设为起点', 'origin', g.id, 'primary'), ui.button('步行到其他赐福', 'depart', g.id))] : []),
+      ui.button(progress.value('grace', g.id) ? '取消点亮' : '登记为已点亮', 'toggle-grace', g.id, 'link'));
+    $('caption').textContent = '地区赐福';
+    aroundGrace(page, detail.groups, progress, session);
+  } else if (detail.state === 'resolved' && ['nearby', 'chain'].includes(location.page)) {
+    await findConnections(task);
+  } else if (detail.state !== 'resolved' && detail.state !== 'march') {
+    showLocations(view);
+    if (preview && !restore) map.focus(position.point, 2);
+    else if (!restore && detail.choices.length) {
+      const points = detail.choices.filter(c => c.site.position.layer === plane).map(c => c.site.position.point);
+      if (points.length) map.fit(points, {maxZoom: 1.6});
+    }
+  } else {
+    $('caption').textContent = detail.item.name;
+    page.replaceChildren(...ui.title(detail.item.name, detail.site.area ?? detail.item.area, '正在读取当地路线…'));
+    const before = map.camera();
+    const walk = await readWalk(detail, location, selection, task);
+    if (task !== revision) return;
+    if (selection.revision !== progress.store.state.view.revision) return render(session.current);
+    lastWalk = walk;
+    if (location.mode && lastWalk.plan && location.mode !== lastWalk.plan.mode) {
+      session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
+      toast('原走法当前不可用，已打开同一地点的当地攻略。');
+    }
+    let reading = detail.shared ? view.sharedStep : session.current.location.section;
+    if (view.resume && !detail.shared && !detail.edge) {
+      const run = guidance(lastWalk.steps, progress.value('journey', detail.site.siteId), view.frequency);
+      reading = run.last >= 0 ? run.last : run.next;
+      session.replace({...session.current.location, section: reading}, {frequency: view.frequency, panel: 'reading', lookup: view.lookup});
+    }
+    const stepLayer = lastWalk.steps[reading]?.layer;
+    if (stepLayer && stepLayer !== plane) {
+      await setPlane(stepLayer);
+      if (task !== revision) return;
+    }
+    showGuide(reading);
+    const after = map.camera();
+    const moved = after.manual && (after.zoom !== before.zoom ||
+      after.center.some((x, i) => x !== before.center[i]));
+    drawWalk(detail, lastWalk, reading, before.plane === plane && (moved || restore));
+  }
+}
+
+function recovery(error, opening = false) {
+  switch (error.code) {
+    case 'incompatible': return '网页和地图版本不匹配，请重新打开配套的版本。';
+    case 'damaged': return opening ? '地图文件与版本清单不符，请重新打开配套的版本。' :
+      '文件校验失败，请重新下载这段路线。';
+    case 'restricted': return '地图的使用范围与当前版本不符，请打开配套的版本。';
+    case 'configuration': return '查路次数设置无效，请检查启动配置。';
+    case 'budget': return '本次查路达到计算上限。取消起点后可以先看当地路线。';
+    default: return opening ? '请检查地图资源和浏览器存储是否可用。' : '无法打开资料，请检查连接后重试。';
+  }
+}
+
+async function render(entry, retain = false) {
+  const task = ++revision;
+  const {location, view} = entry;
+  current = lastWalk = nearby = continuation = null;
+  clearTimeout(scrollTimer);
+  input.value = view.query ?? '';
+  const labels = {nearby: '接着找', chain: '接续路线', shared: '原路线', classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
+  $('caption').textContent = labels[location.page] ?? (location.itemId ? '领取地点' : view.query ? '查询' : '探索');
+  $('back').disabled = !location.itemId && !view.query && location.page === 'explore';
+  $('resume').textContent = location.itemId ? '回到攻略' : '打开手册';
+  const place = $('readingPlace');
+  const lookup = view.lookup;
+  place.hidden = !(lookup && lookup.depth < session.depth);
+  if (!place.hidden) {
+    place.setAttribute('aria-label', '回到' + lookup.name);
+    place.replaceChildren(ui.node('strong', '‹ 回到' + lookup.name), ui.node('span', lookup.step));
+  }
+  sheet.layout(view.panel ?? 'reading');
+  try {
+    await showEntry(entry, task, retain === true);
+    if (task !== revision) return;
+    if (lookup && location.itemId === 'item_stonesword_key')
+      $('caption').textContent = '为' + lookup.name + '找钥匙';
+    announce();
+    page.scrollTop = view.scrollTop ?? 0;
+    if (view.previewId && !view.scrollTop)
+      page.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'center'});
+  } catch (error) {
+    if (error.name === 'AbortError' || task !== revision) return;
+    console.error(error);
+    sheet.layout('reading');
+    page.replaceChildren(...ui.title(current?.item?.name || '地图', '读取中断', '已保留当前位置。'),
+      ui.node('p', recovery(error)),
+      ui.actions(error.code === 'budget' ? ui.button('取消起点', 'drop-origin', null, 'primary') :
+        ui.button('原地重试', 'retry', null, 'primary'), ui.button('导出诊断记录', 'diagnostics')));
+    announce();
+  }
+}
+
+function search(text, offset = 0, replace = false) {
+  const view = {query: text.trim(), step: offset, panel: 'reading', camera: map.camera(),
+    lookup: text.trim() ? readingPlace() : undefined};
+  return visit({...home, origin: session.current.location.origin}, view, replace);
+}
+
+function reportSave(status) {
+  $('pending').hidden = !progress.store.state.pending;
+  if (current?.target && lastWalk) {
+    const y = page.scrollTop;
+    showGuide(current.shared ? session.current.view.sharedStep : session.current.location.section);
+    page.scrollTop = y;
+  }
+  else if (current?.choices || continuation) {
+    saveReading();
+    void render(session.current);
+  }
+  if (status === 'saved' || status === 'duplicate') toast('本周目已保存');
+  else if (status === 'stale') toast('其他页面已修改进度，请核对后重试。');
+  else if (status !== 'unsaved') toast('进度暂时无法写入。');
+}
+
+async function retrySave() {
+  const {store} = progress;
+  if (!store.state.pending || store.state.busy) return;
+  let result = await store.retry();
+  if (store.state.pending && ['stale', 'occupied'].includes(result.status)) {
+    result = await store.reconcile();
+    let changed = false;
+    while (result.status === 'choice') {
+      const choice = await resolveDraft(result.summary, progress, request, changed);
+      if (!choice) return;
+      result = await store.reconcile(result.summary, choice);
+      changed = true;
+    }
+  }
+  reportSave(result.status);
+  if (store.state.pending) return;
+  if (session.current.location.page === 'cycle') await cycles.show();
+  else if (session.current.location.page === 'graces') graces.updateMarks();
+}
+
+async function act(action, id, element) {
+  if (action === 'diagnostics') return downloadFile(report(), '交界地行路图-诊断记录.json');
+  if (action === 'restart') return location.reload();
+  if (!session) return;
+  const {location: target, view} = session.current;
+  const section = target.page === 'shared' ? view.sharedStep : target.section;
+  switch (action) {
+    case 'source':
+      return visit({page: 'guide', itemId: element.dataset.item, siteId: id, origin: target.origin});
+    case 'resume-trip': {
+      const trip = progress.lastTrip();
+      if (!trip) return render(session.current);
+      const {frequency, ...goal} = trip;
+      return visit({page: 'guide', ...goal}, {resume: true, frequency});
+    }
+    case 'todo': {
+      if ((current?.item?.todoId ?? current?.item?.id) !== id && !(target.page === 'cycle' && progress.value('todo', id))) return;
+      reportSave((await progress.change('todo', id)).status);
+      if (target.page === 'cycle') await cycles.show();
+      return;
+    }
+    case 'nearby':
+      if (current?.target && current.site.siteId === id)
+        return visit({page: 'nearby', ...current.target}, {fromGrace: false});
+      return;
+    case 'standing': return visit(target, {fromGrace: id === 'grace'}, true);
+    case 'more': {
+      if (!nearby?.cursor || element.disabled) return;
+      element.disabled = true;
+      const y = page.scrollTop;
+      const task = ++revision;
+      try {
+        await findConnections(task, nearby.cursor);
+        if (task === revision) page.scrollTop = y;
+      } finally { element.disabled = false; }
+      return;
+    }
+    case 'detour': return selectDetour(view.previewId !== 'detour');
+    case 'junction': return junction(id);
+    case 'follow': {
+      const entry = nearby?.rows.find(e => next.keyOf(e) === id);
+      if (entry && view.previewId === id) return visit({page: 'chain', ...entry.target,
+        via: current.site.siteId, origin: view.fromGrace ? entry.origin.id : undefined});
+      return;
+    }
+    case 'fallback': {
+      const option = nearby?.fallback.find(row => next.keyOf(row) === id);
+      if (option) return visit({page: 'guide', ...option.target, origin: option.origin.id});
+      return;
+    }
+    case 'local-guide': return visit({page: 'guide', ...current.target});
+    case 'guide': {
+      const run = guidance(lastWalk.steps, progress.value('journey', current.site.siteId), id);
+      session.remember({frequency: id});
+      return step(run.next);
+    }
+    case 'stop-guide':
+      session.remember({frequency: undefined});
+      return step(section);
+    case 'arrive': {
+      const active = lastWalk?.steps[section];
+      if (!view.frequency || !active?.anchor || active.anchor !== id) return;
+      const task = revision;
+      const selected = current;
+      const {status} = await progress.change('journey', selected.site.siteId, id);
+      if (status === 'saved') progress.rememberTrip(selected, target, view.frequency);
+      reportSave(status);
+      const here = current?.shared ? session.current.view.sharedStep : session.current.location.section;
+      if (task === revision && section === here && status === 'saved')
+        step(guidance(lastWalk.steps, id, view.frequency).next);
+      return;
+    }
+    case 'alternatives':
+      // Keep the old reference so even a single remaining location requires an explicit choice.
+      // 保留撤回的地点编号，即使只剩一处候选也要由玩家选定。
+      if (target.page === 'shared' && current?.requested)
+        return visit({page: 'guide', ...current.requested, origin: current.origin});
+      return;
+    case 'replan': {
+      if (target.page !== 'shared' || !current?.target) return;
+      const origin = current.shared?.origin.id ?? current.origin;
+      return visit({page: 'guide', ...current.target, origin, mode: origin ? 'walk' : 'local'}, {replanned: true});
+    }
+    case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {replanned: view.replanned}, true);
+    case 'availability':
+      travelAvailable = !travelAvailable;
+      return render(session.current);
+    case 'gate':
+      if (lastWalk?.steps.some(s => s.gate?.id === id)) {
+        const task = revision;
+        const {status} = await progress.change('mechanism', id);
+        if (task !== revision) return;
+        saveReading();
+        await render(session.current);
+        reportSave(status);
+      }
+      return;
+    case 'graces':
+      if (current?.shared) return visit({page: 'graces'});
+      return visit({page: 'graces', itemId: target.itemId, form: target.form, ...current?.target, origin: target.origin},
+        {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins,
+          approach: id === 'approach' ? current.origin.name : undefined});
+    case 'filter': {
+      const flags = id === 'all' ? {unclaimed: false, guided: false, origins: false} : {[id]: !view[id]};
+      return render(session.remember({...flags, step: 0, previewId: undefined, scrollTop: 0}));
+    }
+    case 'classes': return visit({page: 'classes', origin: target.origin, start: element.dataset.start,
+      gift: element.dataset.gift});
+    case 'ingredient':
+      return visit({page: 'guide', itemId: element.dataset.ingredient, siteId: id, origin: target.origin}, {lookup: readingPlace()});
+    case 'member': {
+      const member = current?.set?.members.find(m => m.id === id);
+      if (!member || id === current.item.id) return;
+      if (!member.target) return visit({page: 'guide', itemId: id, origin: target.origin});
+      return visit({...target, ...member.target}, view, true);
+    }
+    case 'featured': {
+      const {itemId, siteId, sourceId} = directory.entries[id];
+      return visit({page: 'guide', itemId, siteId, sourceId, origin: target.origin});
+    }
+    case 'walks': return visit({page: 'graces'}, {walkable: true});
+    case 'origin': {
+      const next = target.page === 'graces' && target.itemId ?
+        {...target, page: 'guide', origin: id, depart: undefined, mode: view.approach ? 'walk' : undefined} : {...home, origin: id};
+      return visit(next, next.itemId ? {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins} : {camera: map.camera()}, target.page === 'graces');
+    }
+    case 'drop-origin': return visit({...target, origin: undefined}, {...view, guided: false, origins: false}, true);
+    case 'reset-origin': return visit(home, {camera: map.camera()}, true);
+    case 'toggle-grace':
+      reportSave((await progress.change('grace', id)).status);
+      return render(session.current);
+    case 'depart': return visit({page: 'graces', depart: id});
+    case 'continue-item': return visit({page: 'guide', ...current.continuation});
+    case 'world': return visit({...target, world: id}, {}, true);
+    case 'destination': return visit({page: 'march', depart: target.depart, destination: id});
+    case 'select': case 'clear': case 'invert': case 'undo-graces': case 'served': case 'reset-area':
+    case 'lit': case 'locate': return graces.act(action, id);
+    case 'home': return visit({...home, origin: target.origin}, {camera: map.camera(), panel: 'reading'});
+    case 'cycle': return visit({page: 'cycle', origin: target.origin}, {camera: map.camera()});
+    case 'legacy': case 'legacy-report': case 'legacy-open': case 'review-claim':
+    case 'import': case 'merge': case 'cancel-import': case 'undo-import': case 'switch':
+    case 'new-character': case 'new-cycle': case 'rename': case 'refresh-cycle':
+      if (target.page !== 'cycle') return;
+      if (['switch', 'new-character', 'new-cycle', 'legacy-open'].includes(action)) travelAvailable = false;
+      return cycles.perform(action, id);
+    case 'expand': return sheet.toggle();
+    case 'collapse': return sheet.change('closed');
+    case 'back': return session.canGoBack ? session.back() : visit(home, {}, true);
+    case 'retry': return render(map.camera()?.manual ? session.remember({camera: map.camera()}) : session.current);
+    case 'query': return search(id);
+    case 'offset': return search(view.query, Number(id), true);
+    case 'sites': return render(session.remember({step: Number(id), previewId: undefined, scrollTop: 0}));
+    case 'preview': return preview(id);
+    case 'choose': {
+      const selected = current?.choices?.flatMap(c => [c, ...(c.alternatives ?? [])])
+        .find(c => c.site.siteId === id);
+      if (selected) return visit({page: 'guide', ...selected.target, origin: target.origin});
+      break;
+    }
+    case 'plane': {
+      if (keepingGuide) {
+        $('layerSelect').value = plane;
+        toast('点选地点后即可预览所在图层。');
+        return;
+      }
+      const entry = session.remember({camera: undefined});
+      const task = ++revision;
+      await setPlane(id);
+      if (task !== revision) return;
+      map.setLines([]);
+      if (lastWalk && (current?.site?.position.layer === plane || lastWalk.lines.some(line => line.layer === plane))) drawWalk(current, lastWalk, section);
+      else if (nearby) drawCandidates(view.previewId);
+      else if (continuation) next.plot(map, continuation, plane, false);
+      else if (target.page === 'graces') graces.syncMap();
+      else if (current?.choices) showLocations(entry.view);
+      else map.setPins(gracePins());
+      break;
+    }
+    case 'return-guide': return session.returnToGuide();
+    case 'prepare': return visit({page: 'guide', itemId: id, origin: target.origin}, {lookup: readingPlace()});
+    case 'item': return visit({page: 'guide', itemId: id, form: element.dataset.form, origin: target.origin,
+      sourceId: element.dataset.source}, {fromKit: target.page === 'classes'});
+    case 'step': return step(Number(id));
+    case 'all': return step();
+    case 'claim':
+      if (id && (id === current?.recordId || current?.tasks?.some(t => t.recordId === id)))
+        reportSave((await progress.change('claim', id)).status);
+      break;
+    case 'duplicate': case 'unused': case 'correct': {
+      const key = current?.site?.mausoleumId;
+      if (!key) return;
+      const previous = progress.value('mausoleum', key);
+      if (action === 'correct' ? previous !== id : key !== id || (action === 'duplicate' && previous))
+        return reportSave('stale');
+      const next = action === 'unused' ? false : current.item.id;
+      reportSave((await progress.change('mausoleum', key, next, action === 'correct')).status);
+      return;
+    }
+    case 'retry-save': return retrySave();
+    case 'export': return progress.download();
+  }
+}
+
+for (const layer of $('layers').children) {
+  $('layerSelect').add(new Option(layer.textContent, layer.dataset.id));
+}
+$('layerSelect').addEventListener('change', async event => {
+  try {
+    await act('plane', event.target.value);
+  } catch (error) {
+    event.target.value = plane;
+    if (error.name !== 'AbortError') toast('图层读取失败，请重试。');
+  }
+});
+
+// Centering a choice can move another row under a stationary pointer.
+// 预览行居中时，静止的鼠标下可能换成另一行。只在鼠标移动或焦点变化时切换高亮。
+let indicatedRow;
+function indicateLocation(event) {
+  if (keepingGuide || !current?.choices) return;
+  const row = event.target.closest('[data-action="preview"]');
+  if (event.type === 'pointermove' && row === indicatedRow) return;
+  indicatedRow = row;
+  const id = row?.dataset.id ?? session.current.view.previewId;
+  map.highlight(id ? 'site:' + id : null);
+}
+page.addEventListener('toggle', event => {
+  const panel = event.target;
+  if (!panel.isConnected || !panel.matches('details.profile')) return;
+  if (panel.open || panel.dataset.touched) session.remember({folded: panel.open ? undefined : panel.dataset.anchor});
+}, true);
+page.addEventListener('click', event => {
+  const profile = event.target.closest('details.profile');
+  if (profile) profile.dataset.touched = 'true';
+});
+page.addEventListener('change', event => {
+  const control = event.target;
+  const {location, view} = session.current;
+  if (control.matches('select[data-field="form"]')) {
+    void visit({page: 'guide', itemId: location.itemId, origin: location.origin, form: control.value || undefined});
+    return;
+  }
+  if (location.page !== 'classes' || !control.matches('select[data-field]')) return;
+  const [left, right] = page.querySelectorAll('.equipment select');
+  const start = left.value;
+  const compare = start === right?.value ? left.dataset.previous : right?.value;
+  const gift = page.querySelector('select[data-field="gift"]')?.value || undefined;
+  void visit({...location, start, compare, gift}, {...view, scrollTop: page.scrollTop}, true);
+});
+page.addEventListener('focusin', indicateLocation);
+page.addEventListener('pointermove', indicateLocation);
+page.addEventListener('pointerleave', indicateLocation);
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (!button || button.disabled) return;
+  act(button.dataset.action, button.dataset.id, button).catch(error => {
+    if (error.name !== 'AbortError') {
+      console.error(error);
+      toast('操作未完成，请重试。');
+    }
+  });
+});
+
+let composing = false;
+function queueSearch() {
+  clearTimeout(searchTimer);
+  const term = input.value;
+  searchTimer = setTimeout(() => search(term, 0, !!session.current.view.query), 135);
+}
+input.addEventListener('compositionstart', () => {
+  composing = true;
+  clearTimeout(searchTimer);
+});
+input.addEventListener('compositionend', () => {
+  composing = false;
+  queueSearch();
+});
+input.addEventListener('input', event => {
+  if (!composing && !event.isComposing) queueSearch();
+});
+input.form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (composing || event.isComposing) return;
+  clearTimeout(searchTimer);
+  await search(input.value, 0, !!session.current.view.query);
+  page.querySelector('button')?.focus();
+});
+page.addEventListener('scroll', () => {
+  if (!session) return;
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(saveReading, 100);
+});
+window.addEventListener('pagehide', saveReading);
+
+async function start() {
+  const response = await fetch('./launch.json', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Missing launch configuration');
+  const config = await response.json();
+  if (document.documentElement.dataset.program !== config.pin?.programVersion)
+    throw Object.assign(new Error('Stale launch configuration'), {code: 'incompatible'});
+  const root = new URL(config.root, document.baseURI).href;
+  const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
+  const index = await request('catalog');
+  directory = {...index, ...metadata, publicUrl: publicAddress(config.publicUrl, location)};
+  progress = await cycle(index, metadata.version.snapshotId, incoming => {
+    const arrivals = Object.values(incoming.records).filter(row => row.kind === 'journey');
+    if (arrivals.length) return request('verify-arrivals', arrivals);
+  }, raw => request('prepare-legacy', raw), !!demo);
+  graceById = new Map(directory.graces.map(g => [g.id, g]));
+  const known = new Set([...index.items, ...index.graces.map(g => g.id)]);
+  session = createSession({
+    historical: await historicalLocation(request), paired: !!demo,
+    initial: {location: home, view: {panel: innerWidth < innerHeight ? 'summary' : 'reading'}},
+    validateTarget: target => (!target.itemId || known.has(target.itemId)) &&
+      [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
+    onRestore: render,
+  });
+  cycles = records({page, progress, request, render, report: reportSave, session});
+  sheet = bindPanel(map, session);
+  graces = graceDirectory({page, progress, graces: directory.graces, counts: directory.counts, map, request, session, report: reportSave,
+    async locate(grace) {
+      const task = revision;
+      await setPlane(grace.position.layer);
+      if (task !== revision) return;
+      graces.syncMap();
+      map.focus(grace.position.point, 1.3);
+    },
+  });
+  progress.shelf.events.addEventListener('invalidate', async () => {
+    if (progress.store.state.pending || progress.store.state.busy) return;
+    await progress.store.refresh();
+    if ((current?.target && lastWalk) || current?.choices || continuation || nearby) {
+      saveReading();
+      await render(session.current);
+    }
+    else if (session.current.location.page === 'cycle' && !progress.shelf.importing) await cycles.show();
+    else if (session.current.location.page === 'graces') graces.updateMarks();
+  });
+  if (session.rejected) toast('链接中的目标无法还原，请重新选择。');
+  if (!demo && !progress.store.state.canExport)
+    toast('暂时无法读取本周目。可以继续浏览，或到“本周目”重新读取。');
+  input.disabled = false;
+  await render(session.current);
+  if (demo) {
+    if (!lastWalk?.steps.length || session.rejected) throw new Error('Missing preview route');
+    window.addEventListener('message', ({origin, source, data}) => {
+      if (origin === location.origin && source === parent && data?.kind === 'guide-review-step' &&
+          data.key === demo && Number.isInteger(data.pos) && lastWalk.steps[data.pos]) step(data.pos);
+    });
+    parent.postMessage({kind: 'guide-review-ready', key: demo, version: config.pin.manifest.sha256,
+      name: current.item.name, titles: lastWalk.steps.map(s => s.title), featured: directory.featured}, location.origin);
+  }
+}
+
+start().catch(error => {
+  if (demo) parent.postMessage({kind: 'guide-review-error', key: demo}, location.origin);
+  console.error(error);
+  page.replaceChildren(...ui.title('地图暂时无法打开', '交界地行路图',
+    recovery(error, true)), ui.actions(ui.button('重新打开', 'restart'), ui.button('导出诊断记录', 'diagnostics')));
+  announce();
+});
