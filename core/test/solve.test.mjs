@@ -180,6 +180,47 @@ test('reference stops preserve direction, terrain and locks without inventing wa
     assert.throws(() => graceNetwork({...book, waypoints: {nodes: {}, edges: [pair]}}, version, known, null));
 });
 
+test('a lift joins onward walks, but an unmeasured crossing keeps its direction and conditions', () => {
+  const version = {snapshotId: 'test', rulesVersion: 'guide'};
+  const book = {schema: 1, ...version, routes: {lift: ['gate', 'hill', 122, 10]},
+    pairs: {gate: {hill: 'lift'}}, crater: {}, waypoints: {nodes: {}, edges: [['gate', 'ruins']],
+      directions: [['hill', 'ruins', 'Cross the bridge.', ['Open the gate.']]]}};
+  const api = graceNetwork(book, version, ['gate', 'hill', 'ruins'], null);
+  assert.equal(api.inspect('gate', 'hill', 100).meters, 122);
+  const trip = api.inspect('gate', 'ruins', 100);
+  assert.equal(trip.meters, undefined);
+  assert.deepEqual(trip.waypoints, [{id: 'gate', walk: 'hill'},
+    {id: 'hill', directions: 'Cross the bridge.', requires: ['Open the gate.']}, {id: 'ruins'}]);
+  assert.equal(api.inspect('ruins', 'gate', 100).waypoints, undefined);
+  assert(api.range('ruins', true, query).guided.has('gate'));
+  assert(!api.range('ruins', false, query).guided.has('gate'));
+});
+
+test('preview reuses lit intermediates in both directions without changing progress', () => {
+  const version = {snapshotId: 'test', rulesVersion: 'guide'};
+  const ids = ['gate', 'tower', 'bridge', 'lake'];
+  const book = {schema: 1, ...version, crater: {}, pairs: {gate: {tower: 'out'}, bridge: {lake: 'in'}},
+    routes: {out: ['gate', 'tower', 610, 0], in: ['bridge', 'lake', 193, 0]}};
+  const policy = {...version, rule: 'allowed', graces: ids, noDeparture: ['bridge'], noArrival: ['tower']};
+  const api = graceNetwork(book, version, ids, policy);
+  const start = {...query, to: 'lake', facts: {...facts, fulfilled: new Set(), lit: new Set(['tower', 'bridge'])}};
+  assert.deepEqual(api.preview(start), {origin: 'gate', from: 'tower', to: 'bridge',
+    allowed: false, missing: [], before: 610, after: 193});
+  for (const reverse of [true, false]) {
+    const range = api.range(reverse ? 'lake' : 'gate', reverse, start);
+    assert.deepEqual(range.transfers.get(reverse ? 'gate' : 'lake'), {meters: 803, transfers: 1});
+    assert.equal(range.allowed, false);
+    assert.equal(api.range(reverse ? 'gate' : 'lake', reverse, start).transfers.size, 0);
+  }
+  assert.equal(api.preview({...start, budget: 1}), undefined);
+  assert.equal(start.facts.fulfilled.size, 0);
+  assert.deepEqual([...start.facts.lit], ['tower', 'bridge']);
+  start.facts.lit.delete('tower');
+  assert.deepEqual(api.preview(start).missing, ['gate']);
+  start.facts.lit.clear();
+  assert.deepEqual(api.preview(start).missing, ['gate', 'lake']);
+});
+
 test('one sweep uses the same gates, walking distance and transfer eligibility as point planning', () => {
   const planner = createPlanner([last, edge('gate', 'ruins', 10), edge('gate', 'locked', 1, {
     unlock: {id: 'seal', keys: 2},

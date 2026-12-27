@@ -140,15 +140,16 @@ async function networkForEdition(signal) {
 }
 
 const gateNames = new Map(gateLabels());
-function travelConfirmation(reason, from, to, facts, rules) {
-  if (!['unlit-departure', 'unlit-arrival', 'condition'].includes(reason)) return;
-  const endpoints = [from, to].map(id => ({id, name: catalog.grace(id).name}));
-  return {from: endpoints[0], to: endpoints[1], allowed: facts.fulfilled.has(rules.rule),
-    missing: [from, to].filter(id => !facts.lit.has(id))};
+function travelConfirmation(graph, from, to, options) {
+  const preview = graph.preview({...options, from, to}, options.world);
+  if (!preview) return;
+  const endpoint = id => ({id, name: catalog.grace(id).name});
+  return {...preview, from: endpoint(preview.from), to: endpoint(preview.to)};
 }
 
 function travelToGrace(graph, from, to, selection) {
-  const {facts, preference, world, budget} = localAccess(edition.version, selection, graph, searchBudget);
+  const options = localAccess(edition.version, selection, graph, searchBudget);
+  const {facts, preference, world, budget} = options;
   const {travel} = graph.solve({from, to, preference, facts, budget}, world);
   if (travel.state === 'budget') return {state: 'budget', reason: 'budget'};
   if (travel.state === 'available') {
@@ -159,7 +160,7 @@ function travelToGrace(graph, from, to, selection) {
     return {state: 'available', steps};
   }
   const reason = travelBlock(graph.rules, facts, from, to) ?? 'no-transfer';
-  return {state: 'blocked', reason, confirm: travelConfirmation(reason, from, to, facts, graph.rules)};
+  return {state: 'blocked', reason, confirm: travelConfirmation(graph, from, to, options)};
 }
 
 function graceWalk(graph, from, to, {world, opened}, pickup) {
@@ -167,7 +168,7 @@ function graceWalk(graph, from, to, {world, opened}, pickup) {
   if (walk.gates) walk.gates = walk.gates.map(id => ({id, label: gateNames.get(id), open: opened?.includes(id)}));
   if (walk.state === 'blocked') {
     if (walk.waypoints) walk.waypoints = walk.waypoints.map(point =>
-      point.name ? point : catalog.grace(point.id));
+      point.name ? point : {...catalog.grace(point.id), ...point});
     const range = graph.walkingRange(from, false, searchBudget, world, new Set(opened));
     const arrivals = graph.walkingRange(to, true, searchBudget, world, new Set(opened));
     if (range.complete && arrivals.complete) {
@@ -232,27 +233,33 @@ async function plan(data, signal) {
   const access = graceWalk(graph, origin ?? local, local, data, pickup);
   if (access.state === 'blocked' && graph.pending(pickup, options.world, options.facts.fulfilled))
     access.local = graceWalk(graph, local, local, data, pickup);
-  const confirm = travelConfirmation(result.answers.travel?.reason, origin, local, options.facts, graph.rules);
+  const confirm = result.answers.travel?.state === 'blocked' && origin
+    ? travelConfirmation(graph, origin, local, options) : undefined;
   return {access, confirm, mode: path.mode, parts: await project(path, signal), meters: path.walkingMeters,
     share: sharePayload(selected, path.mode, journeyCatalog(edition, catalog, graph)),
     answers: result.answers, origin: origin && catalog.grace(origin), available, revision};
+}
+
+// Crossings use the same calibrated frames in a grace walk and in the approach to an item.
+// 赐福行程和取物行程共用同一套跨图坐标校准与换段高差。
+async function displayTrace(trace, origin, signal) {
+  if (!trace) return null;
+  let links;
+  if (trace.receipt.crossMap && trace.parts.length > 1) {
+    const proof = await edition.connection(trace.id, origin, signal);
+    if (proof.links.length + 1 !== trace.parts.length) throw new Error('Missing crossing');
+    links = proof.links;
+  }
+  return {id: trace.id, returning: trace.returning, parts: trace.parts.map(part => displayPart(part, guide.assets)),
+    guide: trace.guide, receipt: trace.receipt, links};
 }
 
 async function project(path, signal) {
   const loaded = await loadPath(path, edition, signal);
   return Promise.all(loaded.map(async ({section, trace}) => {
     const {from, to} = section;
-    // Map frames have different vertical origins. Use the same measured links as the return planner.
-    // 不同地图的高度原点可能不同。跨图时复用折返规划器核验过的接缝高差。
-    let links;
-    if (trace?.receipt.crossMap && trace.parts.length > 1) {
-      const proof = await edition.connection(trace.id, from.nodeId, signal);
-      if (proof.links.length + 1 !== trace.parts.length) throw new Error('Missing crossing');
-      links = proof.links;
-    }
     return {section, origin: catalog.grace(from.nodeId), arrival: catalog.grace(to.nodeId),
-      trace: trace && {id: trace.id, returning: trace.returning, parts: trace.parts.map(part => displayPart(part, guide.assets)),
-        guide: trace.guide, receipt: trace.receipt, links}};
+      trace: await displayTrace(trace, from.nodeId, signal)};
   }));
 }
 
@@ -283,37 +290,52 @@ async function shared({text, selection, opened}, signal) {
     origin: catalog.grace(original.origin), revision: selection.revision}};
 }
 
-async function verifyArrivals(records, signal) {
+async function verifyArrivals(records, signal, returnsOnly = false) {
   const graph = await networkForEdition(signal);
   const requested = new Map();
+  const returning = new Set();
   for (const {id, history} of records) {
     const pickup = directory.sites.get(id);
     for (const {value} of history) {
       if (!value) continue;
       const [routeId, part, point, ...position] = JSON.parse(anchorValue(value));
+      if (returnsOnly && !graph.returning(routeId)) continue;
       const from = routeId === pickup?.routeId ? pickup.origin : graph.byId(routeId)?.from;
       if (!from) throw new Error('Unknown landmark');
       const group = requested.get(routeId) ?? {from, marks: []};
-      group.marks.push({part, point, position});
+      group.marks.push({part, point, position, value});
       requested.set(routeId, group);
     }
   }
   for (const [id, {from, marks}] of requested) {
     const route = await edition.route(id, from, signal);
-    const indices = new Set(route.guide.steps.map(([p, i]) => p + '/' + i));
-    for (const {part, point, position} of marks) {
-      const xyz = route.parts[part]?.points[point];
-      if (!indices.has(part + '/' + point) || !xyz || !xyz.every((x, i) => x === position[i]))
-        throw new Error('Unverified landmark');
+    const reverse = graph.returning(id);
+    const matches = trace => {
+      const indices = new Set(trace.guide.steps.map(([p, i]) => p + '/' + i));
+      return ({part, point, position}) => {
+        const xyz = trace.parts[part]?.points[point];
+        return indices.has(part + '/' + point) && xyz?.every((x, i) => x === position[i]);
+      };
+    };
+    const forward = matches(route);
+    // Saved landmarks retain the original route key, even when their point index starts at the far end.
+    // 返程地标从另一端开始计数，保存时仍沿用原路线编号。
+    const backward = reverse && matches(await readLeg(edition, id, reverse.from, reverse.to, true, signal));
+    for (const mark of marks) {
+      if (forward(mark)) continue;
+      if (backward?.(mark)) returning.add(mark.value);
+      else if (!returnsOnly) throw new Error('Unverified landmark');
     }
   }
-  return true;
+  return returning;
 }
 
 async function query(action, data, signal) {
   switch (action) {
     case 'prepare-legacy': return prepareLegacy(data, {edition, catalog, guide, book, signal});
-    case 'verify-arrivals': return verifyArrivals(data, signal);
+    case 'verify-arrivals':
+      await verifyArrivals(data, signal);
+      return true;
     case 'open': return open(data, signal);
     case 'catalog': return loadIndex(signal);
     case 'plane': return edition.resource('maps/' + guide.assets[data][0].slice('/assets/maps/'.length), signal);
@@ -322,8 +344,8 @@ async function query(action, data, signal) {
     case 'walking-origins': {
       const graph = await networkForEdition(signal);
       const reverse = action === 'walking-origins';
-      return graph.walkingRange(reverse ? data.to : data.from, reverse, searchBudget, data.world,
-        new Set(data.opened), data.pickup);
+      const options = localAccess(edition.version, data, graph, searchBudget);
+      return graph.range(reverse ? data.to : data.from, reverse, options, data.world, data.pickup);
     }
     case 'graces': {
       const {term, area, walkable, from, layer} = data;
@@ -334,8 +356,12 @@ async function query(action, data, signal) {
         .map(row => ({id: row.id, connected: served.has(row.id)}));
     }
     case 'march': return march(data, signal);
-    case 'ledger': return directory.ledger(data,
-      data.some(row => row.kind === 'journey') ? await networkForEdition(signal) : undefined);
+    case 'ledger': {
+      const records = data.filter(row => row.kind === 'journey').map(({id, before, after}) =>
+        ({id, history: [{value: before}, {value: after}]}));
+      if (!records.length) return directory.ledger(data);
+      return directory.ledger(data, await networkForEdition(signal), await verifyArrivals(records, signal, true));
+    }
     case 'connections': return connections(data, signal);
     case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);
@@ -343,7 +369,8 @@ async function query(action, data, signal) {
       const graph = await networkForEdition(signal);
       const edge = graph.byId(data.id);
       if (!edge || edge.from !== data.from || edge.to !== data.to) throw new Error('Invalid approach');
-      return readLeg(edition, edge.reverseOf ?? edge.id, edge.from, edge.to, !!edge.reverseOf, signal);
+      const trace = await readLeg(edition, edge.reverseOf ?? edge.id, edge.from, edge.to, !!edge.reverseOf, signal);
+      return displayTrace(trace, edge.from, signal);
     }
     case 'material': {
       const item = catalog.named(data);

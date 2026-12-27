@@ -35,10 +35,10 @@ export function directoryFor(catalog, sources) {
     })).sort((a, b) => a.sites[0].meters - b.sites[0].meters || a.id.localeCompare(b.id));
   }
 
-  function journeyLabel(value, site, network) {
+  function journeyLabel(value, site, network, returning) {
     const mark = anchorValue(value);
     const [routeId, part, point] = JSON.parse(mark);
-    const leg = network.byId(routeId);
+    const leg = returning.has(value) ? network.returning(routeId) : network.byId(routeId);
     const from = catalog.grace(leg?.from ?? site.access.origin);
     const to = leg && catalog.grace(leg.to);
     const route = from?.name && to?.name ? from.name + ' 至 ' + to.name :
@@ -47,7 +47,7 @@ export function directoryFor(catalog, sources) {
       (value === mark ? '（已到达）' : '（上次查看）');
   }
 
-  function ledger(rows, network) {
+  function ledger(rows, network, returning = new Set()) {
     const active = new Map(rows.filter(r => r.kind === 'claim' || r.kind === 'mausoleum').map(r => [r.id, r.value]));
     const groups = [];
     const seen = new Set();
@@ -57,7 +57,7 @@ export function directoryFor(catalog, sources) {
       const {site} = catalog.getBySite(item, id);
       const marks = new Map();
       for (const value of [before, after]) {
-        if (value) marks.set(value, journeyLabel(value, site, network));
+        if (value) marks.set(value, journeyLabel(value, site, network, returning));
       }
       groups.push({recordId: id, name: site.name, marks});
     }

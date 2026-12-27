@@ -576,7 +576,7 @@ async function retrySave() {
   reportSave(result.status);
   if (store.state.pending) return;
   if (session.current.location.page === 'cycle') await cycles.show();
-  else if (session.current.location.page === 'graces') graces.updateMarks();
+  else if (session.current.location.page === 'graces') await graces.updateMarks();
 }
 
 async function act(action, id, element) {
@@ -666,14 +666,15 @@ async function act(action, id, element) {
     case 'waypoint': return waypoint.toggle(element);
     case 'travel-walk': {
       const {from, to} = element.dataset;
-      const leg = current?.travel?.steps?.find(step =>
-        step.kind === 'walk' && step.from.id === from && step.to.id === to);
+      const guide = current?.approach?.waypoints ?? lastWalk?.plan?.access?.waypoints;
+      const leg = guide?.some(point => point.id === from && point.walk === to)
+        || current?.travel?.steps?.some(step => step.kind === 'walk' && step.from.id === from && step.to.id === to);
       if (leg) return visit({page: 'march', origin: from, destination: to, world: target.world});
       return;
     }
     case 'confirm-travel': {
       const prompt = current?.travel?.confirm ?? lastWalk?.plan?.confirm;
-      if (!prompt || prompt.from.id !== target.origin) return;
+      if (!prompt || prompt.origin !== target.origin) return;
       const task = revision;
       if (prompt.missing.length) {
         const {status} = await progress.markGraces(prompt.missing, 'select');
@@ -687,6 +688,9 @@ async function act(action, id, element) {
     }
     case 'availability':
       travelAvailable = !travelAvailable;
+      if (current?.target && (target.mode === 'travel' || lastWalk?.plan?.confirm?.missing.length === 0))
+        return visit({...target, ...current.target, mode: travelAvailable ? 'travel' : 'local',
+          section: undefined}, {replanned: view.replanned}, true);
       return render(session.current);
     case 'seal':
     case 'gate': {
@@ -939,6 +943,7 @@ async function start() {
   cycles = records({page, progress, request, render, report: reportSave, session});
   sheet = bindPanel(map, session);
   graces = graceDirectory({page, progress, search: input, graces: directory.graces, counts: directory.counts, map, request, session, report: reportSave,
+    available: () => travelAvailable,
     async locate(grace) {
       const task = revision;
       await setPlane(grace.position.layer);
@@ -955,7 +960,7 @@ async function start() {
       await render(session.current);
     }
     else if (session.current.location.page === 'cycle' && !progress.shelf.importing) await cycles.show();
-    else if (session.current.location.page === 'graces') graces.updateMarks();
+    else if (session.current.location.page === 'graces') await graces.updateMarks();
   });
   if (session.rejected) toast('链接中的目标无法还原，请重新选择。');
   if (!demo && !progress.store.state.canExport)

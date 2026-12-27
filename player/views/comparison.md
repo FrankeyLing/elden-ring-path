@@ -4,9 +4,9 @@ The planner supplies both options for the same pickup. `panel.js` passes the sel
 
 规划器会为同一个领取点返回两种走法。`panel.js` 把当前步骤、机关状态和剩余的钥匙需求交给 `comparison.js`。玩家选中走法后，下方的详细步骤就会切换。暂时无法选用的走法会显示规划器给出的原因。
 
-The origin picker uses the planner’s reverse walking search from the local grace. Each distance includes the fixed pickup leg. If the approach is unavailable, the guide identifies both ends of the missing leg and labels the local distance separately.
+The origin picker runs the same planner in reverse, including the departure and landing restrictions on transfers. Each distance includes the final pickup leg. The list distinguishes measured walks, directions without a continuous trace, and routes through lit graces.
 
-玩家更换起点时，规划器会从当地赐福沿步行路段反向查找可用起点。列表显示的距离包含到领取点的末段。如果前段缺失，手册会标明缺失路段的两端，并单独列出当地距离。
+玩家更换起点时，规划器会从当地赐福反向查找可用的出发地，同时核对传送方向和点亮记录。列表会分别标出完整步行、分段走法和经已点亮赐福中转的行程。显示的距离包含领取末段。
 
 When only the local guide is open, the itinerary keeps the selected origin. The guide names the local grace where the directions begin. Choosing another origin preserves the item and the exact pickup site.
 
@@ -16,9 +16,9 @@ Both grace and pickup pages use `confirmTravel` to show the intended landing. Co
 
 赐福页和取物攻略都通过 `confirmTravel` 展示传送落点。玩家确认后，手册会把缺少的赐福登记为本周目已点亮。本次传送许可会在刷新时失效。玩家取消许可后，已点亮的记录会保留。若赐福之间的快速旅行包含步行路段，玩家可以点开该段的逐步指引。
 
-When the planner returns only a sequence of reference points for the walk, the panel lists them in order without drawing a path or displaying a distance. Each point with a position can temporarily replace the map with its own pin. Returning restores the bookmarked map and keeps the same destination.
+The itinerary lists actions and conditions for passages such as a ride across a ravine or a lift between floors. Players can open a measured walking leg or locate an intermediate stop and return to the original trip. A pair of landmarks without directions stays a reference.
 
-如果规划器只查到了途经地点，手册就按顺序列出这些地点。由于路段缺少连续轨迹，地图不会画线，手册也不会显示这段路的距离。玩家可以在地图上单独查看有坐标的地点，点“返回”恢复原行程地图，终点保持不变。
+手册会在“沿途走法”中列出骑马、乘升降机和穿过城门等动作及通行条件。玩家可以点“查看这段步行”单独打开带轨迹的路段，或点“定位”在地图上预览途经地点。返回后会保留原起点和终点。只有地名的连接会显示为“途经地点参考”。
 
 Each approach lists the changes of map layer and fast travel instructions before the total walking distance and number of trips. A crossing can move into the common list only once for each match of route and direction. The comparison reads both plans from the index and uses the selected pickup trace for their common last section.
 

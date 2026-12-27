@@ -133,7 +133,10 @@ function option(mode, label, plan, notices) {
   card.append(node('strong', label));
   if (card.disabled) {
     const waiting = result.reason === 'missing-approach' && ['terrain', 'locked'].includes(plan.access?.state);
-    card.append(node('small', waiting ? '请先确认沿途通行条件' : reasons[result.reason] ?? '暂时无法连接'));
+    const guided = mode === 'walk' && plan.access?.waypoints?.some(p => p.directions);
+    const permission = mode === 'travel' && plan.confirm && !plan.confirm.missing.length;
+    card.append(node('small', guided ? '下方有分段走法' : permission ? '请确认游戏当前允许传送' :
+      waiting ? '请先确认沿途通行条件' : reasons[result.reason] ?? '暂时无法连接'));
     return card;
   }
   for (const {text} of notices) card.append(node('small', text));
@@ -172,14 +175,22 @@ function permission(allowed, pending) {
   return control;
 }
 
-function confirmTravel(parent, {from, to, missing, allowed}) {
+function confirmTravel(parent, {from, to, missing, allowed, before = 0, after = 0}, pickupMeters) {
   const names = [from, to].filter(g => missing.includes(g.id)).map(g => '「' + g.name + '」');
   const scope = names.length === 2 ? '两端' : names[0];
   const label = scope ? '确认' + scope + '已点亮' + (allowed ? '' : '并允许传送') : '确认游戏当前允许传送';
   const info = node('div', '', 'travel-confirm');
-  info.append(node('div', '传送落点 · 「' + to.name + '」'));
+  const start = before ? '步行 ' + before + ' 米至「' + from.name + '」，' : '';
+  const remaining = after + (pickupMeters ?? 0);
+  const end = remaining ? '，再走 ' + remaining + ' 米' : '';
+  info.append(node('div', start + '传送至「' + to.name + '」' + end, 'travel-preview'));
   if (names.length) info.append(node('small', '确认后会把' + names.join('和') + '登记为本周目已点亮。'));
-  info.append(button(label, 'confirm-travel', null, 'primary'));
+  else {
+    const meters = before + remaining;
+    info.append(node('small', '本周目已点亮 · ' + (meters ? '步行 ' + meters + ' 米 · 传送 1 次' : '可直接传送')));
+  }
+  const authorize = !names.length && pickupMeters != null;
+  info.append(button(label, authorize ? 'availability' : 'confirm-travel', null, 'primary'));
   parent.append(info);
 }
 
@@ -221,8 +232,15 @@ export function graceTravel(page, travel) {
 
 function waypoints(page, points, crossing) {
   const block = node('section', '', 'waypoints');
-  block.append(node('strong', '途经地点参考'),
-    node('small', crossing + '这段路缺少完整步行指引，可按下列地点辨认方向。'));
+  const guided = points.some(point => point.directions);
+  const complete = points.slice(0, -1).every(point => point.directions || point.walk);
+  const conditions = [...new Set(points.flatMap(point => point.requires ?? []))];
+  block.append(node('strong', complete ? '沿途走法 · 不用传送' : '途经地点参考'));
+  if (guided) {
+    for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
+    block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '部分路段只有地名，可用来辨认方向。') +
+      (points.some(point => point.walk) ? '点“查看这段步行”可在地图上跟着走。' : '')));
+  } else block.append(node('small', crossing + '这段路缺少完整步行指引，可按下列地点辨认方向。'));
   const list = node('ol');
   for (const [index, point] of points.entries()) {
     const row = node('li');
@@ -230,6 +248,13 @@ function waypoints(page, points, crossing) {
     row.append(node('span', role, 'waypoint-role'), node('span', point.name, 'waypoint-name'));
     const control = locator(point);
     if (control) row.append(control);
+    if (point.directions) row.append(node('p', point.directions, 'directions'));
+    if (point.walk) {
+      const walk = button('查看这段步行', 'travel-walk');
+      walk.dataset.from = point.id;
+      walk.dataset.to = point.walk;
+      row.append(walk);
+    }
     list.append(row);
   }
   block.append(list);
@@ -249,13 +274,15 @@ export function approaches(page, plan, context) {
   const {walk, travel, common} = differences(plan.answers, context.planes);
   const shared = preparation(plan, common, context);
   const local = plan.parts.at(-1).origin;
-  const pending = plan.confirm?.missing.length;
-  if (pending) confirmTravel(page, plan.confirm);
+  if (plan.confirm) confirmTravel(page, plan.confirm, context.pickupMeters);
   if (shared) page.append(shared);
   const group = node('div', '', 'comparison');
   group.append(option('walk', '全程步行', plan, walk), option('travel', '快速旅行', plan, travel));
   page.append(group);
-  page.append(actions(permission(plan.available, pending), button('当地攻略', 'mode', 'local')));
+  const controls = actions();
+  if (!plan.confirm || plan.confirm.missing.length) controls.append(permission(plan.available, !!plan.confirm));
+  controls.append(button('当地攻略', 'mode', 'local'));
+  page.append(controls);
   if (plan.access?.state === 'blocked') {
     const layers = [plan.origin, local].map(g => context.planes[g.position?.layer]);
     const crossing = layers.every(Boolean) && layers[0] !== layers[1] ? layers.join(' → ') + ' · ' : '';
