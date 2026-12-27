@@ -53,7 +53,7 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
       return guided;
     }
     function path(query: Search) {
-      const {walk} = planner.solve(query);
+      const walk = planner.walkTo(query);
       if (walk.state !== 'available' || !walk.score) return;
       const guided = walk.route.some(edge => instructions.has(edge.id));
       return [query.from, ...walk.route.map(edge => edge.to)].map((id, index) => {

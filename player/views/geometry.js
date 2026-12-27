@@ -51,6 +51,7 @@ export function walkView(route, selection) {
   }
   const steps = guide.steps.map(([part, point, level, title, hint, next, lost, marker], i) => {
     const here = parts[part]?.points[point];
+    if (i === 0 && route.notice) hint += ' ' + route.notice;
     if (route.returning) {
       if (i === 0) {
         title = title.replace(/^返程/, '');

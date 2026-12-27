@@ -175,6 +175,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   display: block; margin-top: 4px; color: var(--muted); font-size: .86rem; line-height: 1.55;
 }
 .waypoints ol { margin: 8px 0 0; padding: 0; }
+.waypoints .passage-summary { color: var(--jade); font-variant-numeric: tabular-nums; }
 .waypoints .directions, .waypoints [data-action="travel-walk"] { grid-column: 1 / -1; margin: 0; }
 .waypoints .directions { font-size: .92rem; line-height: 1.7; }
 .passage-condition { color: var(--gold); margin: .55rem 0; font-size: .9rem; }

@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createCatalog} from '../dist/catalog/index.js';
-import {graceNetwork, planPickup, journeyCatalog, loadPath, gateFor, gateIds, encodeShare, restoreShare} from '../dist/journey/index.js';
+import {graceNetwork, planPickup, journeyCatalog, loadPath, readLeg, gateFor, gateIds, encodeShare, restoreShare} from '../dist/journey/index.js';
+
+test('return instructions warn before the hidden wall and leave the original guide intact', async () => {
+  const trace = {id: 'road', receipt: {}, parts: [{points: [0, 1, 2, 3, 4, 5]}],
+    guide: {steps: [[0, 2, 0, '墙面', '向前', '', '', '隐藏墙']]},
+    retrace: {steps: [0, 1, 3, 5].map(i => [0, i, 0, '回程', '返回', '', ''])}};
+  const before = structuredClone(trace);
+  const back = await readLeg({route: async () => trace}, trace.id, 'gate', 'town', true);
+  const marked = back.guide.steps.filter(step => step[7] === '隐藏墙');
+  assert.deepEqual(marked.map(s => s[1]), [1]);
+  assert.match(marked[0][4], /敲一下墙面/);
+  assert.deepEqual(trace, before);
+});
 
 test('each permanent seal charges the right key once and leaves its own door independent', () => {
   const gate = (kind, flag, stoneswordKeys) => gateFor({mechanism: {kind, flag, stoneswordKeys}});

@@ -42,6 +42,8 @@ function repeated(path: Candidate) {
 
 export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | null) {
   const links = indexPassages(edges);
+  const simpleBudget = [...links.values()].reduce((n, group) =>
+    group.some(edge => edge.unlock) ? Infinity : n + group.length, 0);
 
   function run({from, preference, facts, budget}: Omit<Search, 'to'>, to?: string,
                record?: (candidate: Candidate) => void) {
@@ -143,6 +145,27 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
     return run(query, query.to);
   }
 
+  // Reuse one settled search when the player browses destinations from the same start.
+  // 玩家从同一起点浏览不同终点时，复用一次搜索已确定的路线。
+  let row: {key: string; paths: Map<string, Candidate>} | undefined;
+  function walkTo(query: Search) {
+    const {from, to, facts, budget, preference} = query;
+    check(label(to), 'destination');
+    if (facts.keys !== 0 || facts.lit.size || budget < simpleBudget) return solve(query).walk;
+    const key = JSON.stringify([from, preference, budget, facts.version, [...facts.fulfilled].sort()]);
+    if (row?.key !== key) {
+      const paths = new Map<string, Candidate>();
+      const result = run(query, undefined, candidate => {
+        if (!paths.has(candidate.node)) paths.set(candidate.node, candidate);
+      });
+      if (result.walk.state === 'budget') return {state: 'budget'} as const;
+      row = {key, paths};
+    }
+    const path = row.paths.get(to);
+    return path ? {state: 'available' as const, route: path.route.slice(), score: path.score} :
+      {state: 'blocked' as const};
+  }
+
   // Settle all local starts in one pass. Never treat an exhausted budget as evidence of a blocked approach.
   // 一次搜索覆盖所有当地起点，超出计算预算时不把尚未查到的地点判为受阻。
   function approaches(query: Omit<Search, 'to'>) {
@@ -158,5 +181,5 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
     });
     return {costs, complete: result.walk.state !== 'budget', examined: result.examined};
   }
-  return {solve, approaches};
+  return {solve, walkTo, approaches};
 }

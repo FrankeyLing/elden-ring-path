@@ -10,7 +10,7 @@ import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {legacyEntry, prepareLegacy, validSequence} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess, searchLimit, stagesFor} from './places.js';
 
-let edition, searchBudget, guide, catalog, network, book, directory, connections;
+let edition, searchBudget, guide, catalog, network, book, directory, connections, walkNotices;
 const requests = new Map();
 const readings = new WeakMap();
 
@@ -135,6 +135,7 @@ async function networkForEdition(signal) {
   if (!network) {
     const walks = await edition.registry('grace-walks', signal);
     network = graceNetwork(walks, edition.version, Object.keys(guide.graces), guide.travelPolicy ?? null);
+    walkNotices = walks.notices;
   }
   return network;
 }
@@ -251,7 +252,7 @@ async function displayTrace(trace, origin, signal) {
     links = proof.links;
   }
   return {id: trace.id, returning: trace.returning, parts: trace.parts.map(part => displayPart(part, guide.assets)),
-    guide: trace.guide, receipt: trace.receipt, links};
+    guide: trace.guide, receipt: trace.receipt, notice: walkNotices?.[trace.id], links};
 }
 
 async function project(path, signal) {

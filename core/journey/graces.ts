@@ -217,11 +217,12 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   // 常规搜索未找到路线时，才核实这趟行程能否通过确认地形或封印接通。
   function inspect(from: string, to: string, budget: number, world?: Terrain,
                    opened: ReadonlySet<string> = new Set(), pickup?: string) {
+    check(graces.has(from) && graces.has(to), 'grace endpoints');
     const tail = requirements(pickup);
     function find(state: Terrain | undefined, fulfilled: ReadonlySet<string>) {
       if (pending(pickup, state, fulfilled)) return {state: 'blocked'} as const;
-      const {walk} = solve({from, to, budget, preference: 'balanced',
-        facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled}}, state);
+      const walk = planners(state).forward.walkTo({from, to, budget, preference: 'balanced',
+        facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled}});
       if (walk.state !== 'available') return {state: walk.state};
       const gates = new Set([...tail.gates, ...walk.route.flatMap(edge => edge.conditions ?? [])]);
       return {state: 'available' as const, legs: walk.route, meters: walk.score, gates: [...gates]};

@@ -10,6 +10,23 @@ const edge = (from, to, cost, fields) => ({id: from + '-' + to, from, to, cost, 
 const last = edge('ruins', 'chest', 12);
 const walk = edge('gate', 'ruins', .5);
 
+test('browsing destinations preserves direction, unlock changes and limited searches', () => {
+  const planner = createPlanner([walk, {...last, conditions: ['open']}], rules);
+  const fulfilled = new Set();
+  const start = {...query, facts: {...facts, keys: 0, lit: new Set(), fulfilled}};
+  assert.equal(planner.walkTo(start).state, 'blocked');
+  fulfilled.add('open');
+  const path = planner.walkTo(start);
+  assert.equal(path.score, 12.5);
+  path.route.pop();
+  assert.deepEqual(planner.walkTo(start).route, planner.solve(start).walk.route);
+  assert.equal(planner.walkTo({...start, to: 'ruins'}).score, .5);
+  assert.equal(planner.walkTo({...start, budget: 1}).state, 'budget');
+  assert.equal(planner.walkTo({...start, from: 'chest', to: 'gate'}).state, 'blocked');
+  fulfilled.delete('open');
+  assert.equal(planner.walkTo(start).state, 'blocked');
+});
+
 test('terrain-dependent walks require an explicit world and a verified forward binding', () => {
   const version = {snapshotId: 'test', rulesVersion: 'first'};
   const book = {schema: 1, ...version, routes: {ridge: ['gate', 'ruins', 52, 6]},

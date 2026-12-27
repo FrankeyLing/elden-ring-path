@@ -348,15 +348,24 @@ async function readEntry({location, view}, task) {
   return {selection, detail};
 }
 
+async function gracePath(legs, detail) {
+  const parts = await Promise.all(legs.map(async edge => ({
+    origin: graceById.get(edge.from), arrival: graceById.get(edge.to), section: {kind: 'walk'},
+    trace: await session.load('route/' + edge.id, signal => request('link', edge, signal)),
+  })));
+  return pathView({parts}, detail);
+}
+
+function keepView(before, restore) {
+  const after = map.camera();
+  const moved = after.manual && (after.zoom !== before.zoom ||
+    after.center.some((x, i) => x !== before.center[i]));
+  return before.plane === plane && (moved || restore);
+}
+
 async function readWalk(detail, location, selection, task) {
   if (detail.shared) return pathView(detail.shared, detail);
-  if (detail.legs) {
-    const parts = await Promise.all(detail.legs.map(async edge => ({
-      origin: graceById.get(edge.from), arrival: graceById.get(edge.to), section: {kind: 'walk'},
-      trace: await session.load('route/' + edge.id, signal => request('link', edge, signal)),
-    })));
-    return pathView({parts}, detail);
-  }
+  if (detail.legs) return gracePath(detail.legs, detail);
   const params = {...selection, mode: location.mode, target: detail.target, sequence: task};
   const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
   return pathView({...plan, publicUrl: directory.publicUrl}, detail);
@@ -436,6 +445,21 @@ async function showEntry(entry, task, retain) {
     ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress.value('grace', g.id));
     $('caption').textContent = location.origin ? '本次行程' : '地区赐福';
     aroundGrace(page, detail.groups, progress, session);
+    // Show the destination immediately. A late route must not replace a newer trip or undo a pan.
+    // 先显示终点。路线载入后保留玩家拖动的视野，行程已变时丢弃旧结果。
+    if (detail.approach?.legs?.length) {
+      const before = map.camera();
+      try {
+        const walk = await gracePath(detail.approach.legs, detail);
+        if (task !== revision || plane !== before.plane) return;
+        const lines = walk.lines.filter(line => line.layer === plane);
+        map.setLines(lines);
+        if (lines.length && !keepView(before, restore))
+          map.fit(lines.flatMap(line => line.points), {padding: 58, maxZoom: 4});
+      } catch (error) {
+        if (task === revision && error.name !== 'AbortError') toast('路线预览未能载入，点“步行到这里”重试。');
+      }
+    }
   } else if (detail.state === 'resolved' && ['nearby', 'chain'].includes(location.page)) {
     await findConnections(task);
   } else if (detail.state !== 'resolved' && detail.state !== 'march') {
@@ -469,10 +493,7 @@ async function showEntry(entry, task, retain) {
       if (task !== revision) return;
     }
     showGuide(reading);
-    const after = map.camera();
-    const moved = after.manual && (after.zoom !== before.zoom ||
-      after.center.some((x, i) => x !== before.center[i]));
-    drawWalk(detail, lastWalk, reading, before.plane === plane && (moved || restore));
+    drawWalk(detail, lastWalk, reading, keepView(before, restore));
   }
 }
 
