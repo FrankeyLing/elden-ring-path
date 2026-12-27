@@ -251,7 +251,8 @@ test('a sealed route keeps its gates alongside a usable one-way detour', () => {
 
 test('nearby battlefields and the two Loretta battles unlock independently', () => {
   const version = {snapshotId: 'test', rulesVersion: 'guide'};
-  const flags = ['flag:31150800', 'flag:32070560', 'flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570',
+  const flags = ['flag:20000800', 'flag:21010800', 'flag:11000540',
+    'flag:31150800', 'flag:32070560', 'flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570',
     'flag:1042550800', 'flag:12030800', 'flag:12020800', 'flag:12010800'];
   for (const key of flags) {
     const book = {schema: 1, ...version, routes: {passage: ['gate', 'exit', 10, 1]},
