@@ -2,7 +2,7 @@ import {createSession, historicalLocation} from './session/index.js';
 import {createMap} from './map/index.js';
 import {startClient} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
-import {pathView, guidedLines, itineraryOverlay} from './views/geometry.js';
+import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js';
 import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
@@ -407,12 +407,16 @@ function drawOverview(restore) {
   overviewReady(overview);
 }
 
+function tripAccess(detail) {
+  return detail?.state === 'locked' ? detail : detail?.approach;
+}
+
 // The reader stays interactive while the map downloads the trip. A new selection owns its own view.
 // 下载轨迹时手册可以继续翻阅。玩家改选行程后，旧请求不能重画地图。
 async function previewTrip(detail, restore) {
   const before = map.camera();
   try {
-    const data = await readOverview(detail.approach, detail);
+    const data = await readOverview(tripAccess(detail), detail);
     if (detail !== current) return;
     overview = data;
     if (!waypoint.locating()) drawOverview(plane !== before.plane || keepView(before, restore));
@@ -472,7 +476,9 @@ async function showEntry(entry, task, retain) {
   const position = preview?.site.position ?? detail?.site?.position ?? detail?.item?.position;
   const region = picking && graces.regionFor(entry, detail);
   const pickerLayer = picking ? view.camera?.plane ?? (region === 'all' ? plane : region) : undefined;
-  const layer = pickerLayer ?? position?.layer ?? view.camera?.plane ??
+  const trip = tripAccess(detail)?.waypoints;
+  const focus = trip ? view.camera?.plane ?? itineraryLayer(trip, position?.layer) : position?.layer;
+  const layer = pickerLayer ?? focus ?? view.camera?.plane ??
     detail?.choices?.[0]?.site.position.layer ?? graceById.get(location.origin)?.position?.layer ?? plane ?? 'M00';
   if (!itemId && location.page === 'explore') return explore(location, view, layer, task);
   await setPlane(layer);
@@ -493,6 +499,7 @@ async function showEntry(entry, task, retain) {
     unavailable(page, detail);
   } else if (detail?.state === 'terrain' || detail?.state === 'locked') {
     ui.terrain(page, detail);
+    if (trip) void previewTrip(detail, restore);
   } else if (detail?.state === 'unknown-form') {
     page.replaceChildren(ui.node('p', '找不到链接指定的物品款式。'),
       ui.button('重新选择款式', 'item', detail.alternative));
@@ -503,8 +510,8 @@ async function showEntry(entry, task, retain) {
     map.setPins(gracePins());
     if (position && !restore) {
       const start = graceById.get(location.origin)?.position;
-      const points = start?.layer === plane ? [start.point, position.point] : [position.point];
-      map.fit(points, {maxZoom: 1.8, padding: 58});
+      const points = [start, position].filter(p => p?.layer === plane).map(p => p.point);
+      if (points.length) map.fit(points, {maxZoom: 1.8, padding: 58});
     }
     map.highlight(g.id);
     ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress.value('grace', g.id));
@@ -625,7 +632,6 @@ function search(text, offset = 0, replace = false) {
 }
 
 function reportSave(status) {
-  $('pending').hidden = !progress.store.state.pending;
   if (current?.target && lastWalk) {
     const y = page.scrollTop;
     showGuide(current.shared ? session.current.view.sharedStep : session.current.location.section);
@@ -635,6 +641,11 @@ function reportSave(status) {
     saveReading();
     void render(session.current);
   }
+  saveNotice(status);
+}
+
+function saveNotice(status) {
+  $('pending').hidden = !progress.store.state.pending;
   if (status === 'saved' || status === 'duplicate') toast('本周目已保存');
   else if (status === 'stale') toast('其他页面已修改进度，请核对后重试。');
   else if (status !== 'unsaved') toast('进度暂时无法写入。');
@@ -751,7 +762,7 @@ async function act(action, id, element) {
     }
     case 'travel-walk': {
       const {from, to} = element.dataset;
-      const guide = current?.approach?.waypoints ?? lastWalk?.plan?.access?.waypoints;
+      const guide = tripAccess(current)?.waypoints ?? lastWalk?.plan?.access?.waypoints;
       const leg = guide?.some(point => point.id === from && point.walk === to)
         || current?.travel?.steps?.some(step => step.kind === 'walk' && step.from.id === from && step.to.id === to);
       if (leg) return visit({page: 'march', origin: from, destination: to, world: target.world});
@@ -791,7 +802,7 @@ async function act(action, id, element) {
           session.remember({camera: undefined, scrollTop: page.scrollTop});
         } else saveReading();
         await render(session.current);
-        reportSave(status);
+        saveNotice(status);
       }
       return;
     }

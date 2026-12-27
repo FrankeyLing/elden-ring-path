@@ -44,6 +44,10 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
   return (walks: Passage[]) => {
     const entries = [...edges.values(), ...walks.map(edge => ({...edge, cost: 0}))];
     const planner = createPlanner(entries, null);
+    // A detour around a closed gate must be usable now, including every written step.
+    // 绕过未开启的关卡时，各段文字走法都必须能直接执行。
+    const detours = createPlanner(entries.filter(edge =>
+      !edges.has(edge.id) || instructions.get(edge.id)?.requires.length === 0), null);
     const incoming = createPlanner(entries.map(edge => ({...edge, from: edge.to, to: edge.from})), null);
     function range(query: Omit<Search, 'to'>, reverse: boolean) {
       const {costs} = (reverse ? incoming : planner).approaches(query);
@@ -52,24 +56,23 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
         if (graces.has(id) && penalty > 0 && penalty <= graces.size + names.size) guided.add(id);
       return guided;
     }
-    function path(query: Search, seals: ReadonlySet<string>) {
-      let walk = planner.walkTo(query);
+    function path(query: Search, seals?: ReadonlySet<string>) {
+      let walk = (seals ? planner : detours).walkTo(query);
       const opened = query.facts.fulfilled;
       // Only preview an unconfirmed trip if every gap has instructions. Keep actual reachability unchanged.
       // 每处缺口都有走法时才预览待确认的行程。预览不计入当前可达范围。
       const limit = graces.size + names.size;
       if ((walk.state === 'blocked' || (walk.state === 'available' && walk.score > limit)) &&
-          instructions.size && [...seals].some(id => !opened.has(id))) {
+          seals && instructions.size && [...seals].some(id => !opened.has(id))) {
         const facts = {...query.facts, fulfilled: new Set([...opened, ...seals])};
         const preview = planner.walkTo({...query, facts});
         if (preview.state === 'available' && preview.score > 0 && preview.score <= limit) walk = preview;
       }
       if (walk.state !== 'available' || !walk.score) return;
-      const guided = walk.route.some(edge => instructions.has(edge.id));
       return [query.from, ...walk.route.map(edge => edge.to)].map((id, index) => {
         const edge = walk.route[index];
         const point = names.has(id) ? {id, name: names.get(id)!} : {id};
-        if (!guided || !edge) return point;
+        if (!edge) return point;
         if (!edges.has(edge.id)) {
           const requires = edge.conditions?.filter(id => !opened.has(id)).map(id => '请先确认通行条件「' + labels.get(id) + '」。');
           return {...point, walk: edge.to, ...(requires?.length ? {requires} : {})};

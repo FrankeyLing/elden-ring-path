@@ -16,6 +16,10 @@ Both grace and pickup pages use `confirmTravel` to show the intended landing. Co
 
 赐福页和取物攻略都通过 `confirmTravel` 展示传送落点。玩家确认后，手册会把缺少的赐福登记为本周目已点亮。本次传送许可会在刷新时失效。玩家取消许可后，已点亮的记录会保留。若赐福之间的快速旅行包含步行路段，玩家可以点开该段的逐步指引。
 
+If a measured route needs a gate confirmation, an available detour appears before the gate controls. Opening a segment or withdrawing confirmation keeps the original endpoints. A trip that ends at a lift can open on the departure layer when the arrival layer has no route markers.
+
+如果有可直接走的绕行路线，手册会把它列在原路线的开门条件之前。玩家查看单段走法或撤销开门确认时，手册会保留原起终点。行程以升降梯结束且终点层没有路线标记时，地图会先展开出发层。
+
 The overview draws every measured leg using the same route reader as the step view. Numbered markers link to the corresponding directions. A dotted bearing requires two known positions on the same layer and contributes no walking distance.
 
 选定终点后，地图会用逐步指引的路线读取器画出各段轨迹。玩家点地图上的编号就能跳到对应的走法。文字段的两端都能在同一层地图上定位时，地图会用虚线标出方向。虚线不计入步行距离。

@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {atlasOffset} from '../../core/dist/catalog/atlas.js';
-import {displayPart, guidedLines, itineraryOverlay, pathView, walkView} from '../../player/views/geometry.js';
+import {displayPart, guidedLines, itineraryLayer, itineraryOverlay, pathView, walkView} from '../../player/views/geometry.js';
 import {guidance, pendingAnchor} from '../../player/views/landmarks.js';
 
 const origin = {id: 'grace-start', position: {layer: 'surface', point: [400, 300]}};
 const site = {name: '地窖', position: {layer: 'surface', point: [430, 300]}};
+
+test('a trip ending at a lift opens on a layer with directions or a recorded walk', () => {
+  const exit = {name: '井底', position: {layer: 'depths', point: [50, 60]}};
+  const lift = {...site, directions: '乘梯下行'};
+  assert.equal(itineraryLayer([lift, exit], 'depths'), 'surface');
+  assert.equal(itineraryLayer([{...origin, preview: [{}]}, site, exit], 'depths'), 'surface');
+  assert.equal(itineraryLayer([lift, {...exit, preview: [{}]}, exit], 'depths'), 'depths');
+  assert.equal(itineraryLayer([lift, {...exit, directions: '步行过桥'}, exit], 'depths'), 'depths');
+  assert.equal(itineraryLayer([origin, exit], 'depths'), 'depths');
+});
 
 test('instruction numbering spans a whole itinerary without drawing gaps or projecting across layers', () => {
   const exit = {name: '出口', position: {layer: 'depths', point: [50, 60]}};

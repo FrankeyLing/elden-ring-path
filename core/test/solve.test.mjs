@@ -214,7 +214,7 @@ test('reference stops preserve direction, terrain and locks without inventing wa
   const hint = api.inspect('gate', 'church', 50, 'crater', unlocked);
   assert.equal(hint.state, 'blocked');
   assert.equal(hint.meters, undefined);
-  assert.deepEqual(hint.waypoints, [{id: 'gate'}, {id: 'ruins'}, {id: 'fork', name: 'Lower trail'}, {id: 'church'}]);
+  assert.deepEqual(hint.waypoints, [{id: 'gate', walk: 'ruins'}, {id: 'ruins'}, {id: 'fork', name: 'Lower trail'}, {id: 'church'}]);
   assert.equal(api.inspect('church', 'ruins', 50).waypoints, undefined);
   assert.equal(api.walkingOrigins('church', 50, 'crater', unlocked).costs.size, 1);
   assert.equal(api.inspect('gate', 'ruins', 50, 'crater', unlocked).meters, 45);
@@ -222,9 +222,36 @@ test('reference stops preserve direction, terrain and locks without inventing wa
     assert.throws(() => graceNetwork({...book, waypoints: {nodes: {}, edges: [pair]}}, version, known, null));
 });
 
+test('a sealed route keeps its gates alongside a usable one-way detour', () => {
+  const version = {snapshotId: 'test', rulesVersion: facts.version};
+  const flag = 'flag:1050390201';
+  const book = {schema: 1, ...version, routes: {
+    lane: ['gate', 'ruins', 30, 1], castle: ['gate', 'church', 10, 1]},
+    pairs: {gate: {ruins: 'lane', church: 'castle'}}, crater: {},
+    restrictions: {gates: {castle: [flag]}, terrain: {}},
+    waypoints: {nodes: {fork: 'Path'}, edges: [], directions: [
+      ['ruins', 'fork', 'Walk downhill', []], ['fork', 'church', 'Over the bridge', []],
+      ['ruins', 'church', 'Cross the river', ['Lower the water first']]]}};
+  const api = graceNetwork(book, version, known, null);
+  const result = api.inspect('gate', 'church', 100);
+  assert.equal(result.state, 'locked');
+  assert.deepEqual(result.gates, [flag]);
+  assert.deepEqual(result.waypoints.map(p => p.id), ['gate', 'ruins', 'fork', 'church']);
+  assert.equal(result.waypoints[0].walk, 'ruins');
+  assert.equal(result.meters, undefined);
+  assert.equal(api.walkingRange('gate', false, 100).costs.has('church'), false);
+  assert.equal(api.inspect('church', 'gate', 100).waypoints, undefined);
+  const confirmed = api.inspect('gate', 'church', 100, undefined, new Set([flag]));
+  assert.equal(confirmed.meters, 10);
+  assert.equal(confirmed.waypoints, undefined);
+  book.waypoints.directions.shift();
+  const sealed = graceNetwork(book, version, known, null);
+  assert.equal(sealed.inspect('gate', 'church', 100).waypoints, undefined);
+});
+
 test('nearby battlefields and the two Loretta battles unlock independently', () => {
   const version = {snapshotId: 'test', rulesVersion: 'guide'};
-  const flags = ['flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570',
+  const flags = ['flag:31150800', 'flag:32070560', 'flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570',
     'flag:1042550800', 'flag:12030800', 'flag:12020800', 'flag:12010800'];
   for (const key of flags) {
     const book = {schema: 1, ...version, routes: {passage: ['gate', 'exit', 10, 1]},

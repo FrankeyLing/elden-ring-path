@@ -247,11 +247,11 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
       if (possible.state === 'available') missing = possible.gates.filter(key => !opened.has(key));
     }
     if (Object.keys(costs).length) return {state: 'terrain' as const, costs};
-    if (missing) return {state: 'locked' as const, gates: missing};
-    if (pending(pickup, world, opened)) return current;
+    const result = missing ? {state: 'locked' as const, gates: missing} : current;
+    if (pending(pickup, world, opened)) return result;
     const waypoints = planners(world).hint?.path({from, to, budget, preference: 'balanced',
-      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, seals);
-    return waypoints ? {...current, waypoints} : current;
+      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, missing ? undefined : seals);
+    return waypoints ? {...result, waypoints} : result;
   }
 
   function direct(from: string, to: string, terrain?: Terrain) {

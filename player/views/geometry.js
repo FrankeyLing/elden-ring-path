@@ -107,6 +107,17 @@ export function guidedLines(walk, run) {
   });
 }
 
+// A lift at the end of a trip can leave the arrival layer with no route to show.
+// 行程以升降梯结束时，终点层上可能没有路标或轨迹。
+export function itineraryLayer(points, preferred) {
+  if (!points?.length || points[0].position?.layer === preferred) return preferred;
+  const layers = new Set(itineraryOverlay(points).pins.map(pin => pin.layer));
+  for (const point of points) {
+    if (point.preview?.length && point.position) layers.add(point.position.layer);
+  }
+  return layers.has(preferred) ? preferred : layers.values().next().value ?? preferred;
+}
+
 // Each instruction is anchored at its departure. A dotted bearing has no distance or walking steps.
 // 编号标记放在文字段的出发处。方向虚线只供识别走向，不计入里程或步数。
 export function itineraryOverlay(points) {
