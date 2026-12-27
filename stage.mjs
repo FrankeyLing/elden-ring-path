@@ -3,20 +3,31 @@ import {mkdir, readFile, writeFile, copyFile, readdir, realpath} from 'node:fs/p
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const [installation, pack, output, resourceRoot] = process.argv.slice(2);
-assert(resourceRoot && process.argv.length === 6, 'expected installed package, pack, empty output and resource root');
+const [installation, pack, output, resourceRoot, publicUrl] = process.argv.slice(2);
+assert(resourceRoot && [6, 7].includes(process.argv.length), 'Expected package, pack, empty output, data root and optional website');
+const audience = publicUrl === undefined ? 'internal' : 'public';
+
+function directory(value) {
+  const online = audience === 'public';
+  const url = new URL(value, online ? undefined : 'http://127.0.0.1/');
+  assert(online ? url.protocol === 'https:' && url.href === value :
+    url.protocol === 'http:' && url.hostname === '127.0.0.1', 'Invalid deployment origin');
+  assert(!url.username && !url.password && !url.search && !url.hash && url.pathname.endsWith('/'),
+    'Expected a directory without credentials, query or fragment');
+}
+directory(resourceRoot);
+if (audience === 'public') directory(publicUrl);
+
 const source = dirname(fileURLToPath(import.meta.url));
 const runtime = await realpath(installation);
 const manifest = await readFile(join(pack, 'manifest.json'));
 const {version: programVersion, name} = JSON.parse(await readFile(join(runtime, 'package.json')));
 assert.equal(name, '@elden-ring-path/program');
 const {digest, openEdition} = await import(pathToFileURL(join(runtime, 'dist/release/index.js')));
-const pin = {manifest: {sha256: await digest(manifest), size: manifest.length}, programVersion, audience: 'internal'};
+const pin = {manifest: {sha256: await digest(manifest), size: manifest.length}, programVersion, audience};
 const edition = await openEdition(key => readFile(join(pack, key)), pin);
 assert(JSON.parse(manifest).resources.catalog, 'Missing catalog');
-const root = new URL(resourceRoot, 'http://127.0.0.1/');
-assert(root.hostname === '127.0.0.1' && root.protocol === 'http:' && root.pathname.endsWith('/') &&
-  !root.username && !root.password && !root.search && !root.hash, 'Trial configuration requires a loopback address');
+if (audience === 'public') assert.equal(JSON.parse(manifest).projection, 'player');
 const dest = resolve(output);
 assert(dest !== source && dest !== runtime && dest !== await realpath(pack));
 await mkdir(dest, {recursive: true});
@@ -46,5 +57,6 @@ for (const folder of ['player', 'dist']) {
     await copy(base, relative, folder === 'player' ? relative : join('core', relative));
   }
 }
-await writeFile(join(dest, 'launch.json'), JSON.stringify({root: resourceRoot, pin}));
+if (audience === 'public') await writeFile(join(dest, '.nojekyll'), '');
+await writeFile(join(dest, 'launch.json'), JSON.stringify({root: resourceRoot, pin, publicUrl}));
 console.log(JSON.stringify(edition.version));

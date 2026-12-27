@@ -1,5 +1,7 @@
 # 交界地行路图 · 玩家程序
 
+[打开交界地行路图](https://frankeyling.github.io/elden-ring-path/) · [开发工具](https://github.com/FrankeyLing/elden-ring-path-tools) · [验收用例](https://github.com/FrankeyLing/elden-ring-path-checks)
+
 玩家可以从地图或搜索框选地点，查看当地走法并登记领取。同一地点有多种走法时，玩家可以展开这一行，按出发赐福和距离选择路线。页面从静态目录读取地图与路线。浏览器在后台线程中检查资料版本，按玩家选择的地点读取对应路线包。页面和命令行使用同一个程序包查询、核对行程及处理周目进度。
 
 [行路手册](player/README.md)列出了周目操作。玩家查看大卢恩时，可以在击败首领和前往神授塔的攻略之间切换。黑夜骑兵的整套装备只需登记一次，手册会同步更新两个站位。

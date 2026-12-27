@@ -44,7 +44,7 @@ function rewardsFor(key, catalog, directory) {
   const sourceId = directory.sameAction?.[itemId]?.[parts[0]] ?? parts[0];
   const source = rows.find(row => row.sourceId === sourceId);
   const old = directory.sources[sourceId];
-  if (!source || !old?.rewards.some(r => r.item === itemId)) return [];
+  if (!source || old?.incomplete || !old?.rewards.some(r => r.item === itemId)) return [];
   // Filtering out a withdrawn site cannot turn a formerly ambiguous claim into a unique one.
   // 撤回一个地点后，不能把原本含糊的领取记录强行记到剩下的地点。
   if (!old.sites.length) return source.sites.length ? [] : [reward(source, itemId)].filter(Boolean);
