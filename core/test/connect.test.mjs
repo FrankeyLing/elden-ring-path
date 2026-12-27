@@ -16,7 +16,12 @@ function sample({id = 'cross', floor = 'surface', anchors = ['grace', 'fork', nu
 
 test('mechanism names follow the same registry as progress records', () => {
   assert.deepEqual(gateLabels().map(([id]) => id), gateIds());
-  assert.equal(new Map(gateLabels()).get('flag:1047400570'), '雕像封印');
+  const labels = new Map(gateLabels());
+  assert.equal(labels.size, gateIds().length);
+  assert.equal(labels.get('flag:1047400570'), '雕像封印');
+  assert.match(labels.get('flag:1049390201'), /西北侧封印/);
+  assert.match(labels.get('flag:1049390800'), /诺克斯剑士/);
+  assert.match(labels.get('flag:11000850'), /金色幻影/);
 });
 
 test('branch at verified landing, not at an overlapping location on another floor', async () => {
