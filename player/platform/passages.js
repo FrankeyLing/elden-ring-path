@@ -1,7 +1,7 @@
 export function passagePrompt({id, label, open}) {
   if (id === 'rold_medallion') {
     const reminder = '乘坐洛德大升降机前，请确认' + label + '。';
-    return {text: open ? '本周目已确认' + label + '。' : reminder, reminder,
+    return {text: open ? '本周目' + label + '。' : reminder, reminder,
       action: open ? '已取得 · 撤销' : '确认已取得'};
   }
   return {text: '途中经过' + label + '。', reminder: '请核对' + label + '是否已解除。',
