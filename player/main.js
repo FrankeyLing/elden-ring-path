@@ -1,4 +1,4 @@
-import {createSession, historicalLocation} from './session/index.js';
+import {createSession, historicalLocation, reverseTrip} from './session/index.js';
 import {createMap} from './map/index.js';
 import {routeRelief} from './map/sheets.js';
 import {startClient} from './platform/client.js';
@@ -80,8 +80,8 @@ const waypoint = waypointPreview({page, map, setPlane});
 
 // Carry the same departure through a new destination, form or page of search results.
 // 换终点、切换款式或翻页时，保留同一处赐福或取物点及其地形状态。
-function departure({origin, fromSite, world}) {
-  return {origin, fromSite, world};
+function departure({origin, fromSite, fromItem, world}) {
+  return {origin, fromSite, fromItem, world};
 }
 
 // A second grace completes the pair. Only an explicit origin choice replaces the start.
@@ -390,10 +390,11 @@ async function readEntry({location, view}, task) {
   const {siteId, sourceId, claimId} = location;
   const itemId = location.itemId ?? location.destination;
   const ref = {itemId, siteId, sourceId, claimId, form: location.form, offset: view.step ?? 0};
-  const selection = {origin: location.origin ?? null, fromSite: location.fromSite, revision: progress.store.state.view.revision,
+  const selection = {origin: location.origin ?? null, fromSite: location.fromSite, fromItem: location.fromItem,
+    revision: progress.store.state.view.revision,
     lit: progress.marked('grace'), opened: progress.marked('mechanism'), available: travelAvailable, world: location.world,
     unclaimed: view.unclaimed, guided: view.guided, origins: view.origins};
-  const lookup = JSON.stringify([ref, selection.origin, selection.fromSite, selection.revision, view.unclaimed, view.guided,
+  const lookup = JSON.stringify([ref, selection.origin, selection.fromSite, selection.fromItem, selection.revision, view.unclaimed, view.guided,
     view.origins, travelAvailable, location.world]);
   const detail = location.page === 'shared'
     ? await session.load('shared/' + task, signal => request('shared', {text: location.share,
@@ -657,6 +658,7 @@ async function render(entry, retain = false) {
   const task = ++revision;
   const {location, view} = entry;
   if (!retain) map.setRelief({world: location.world, grace: location.destination ?? location.origin});
+  $('swap').hidden = true;
   current = lastWalk = nearby = continuation = overview = null;
   delete $('map').dataset.overview;
   clearTimeout(scrollTimer);
@@ -679,6 +681,7 @@ async function render(entry, retain = false) {
   try {
     await showEntry(entry, task, retain === true);
     if (task !== revision) return;
+    $('swap').hidden = !reverseTrip(location, current);
     if (lookup && location.itemId === 'item_stonesword_key')
       $('caption').textContent = '为' + lookup.name + '找钥匙';
     announce();
@@ -754,8 +757,17 @@ async function act(action, id, element) {
   const {location: target, view} = session.current;
   const section = target.page === 'shared' ? view.sharedStep : target.section;
   switch (action) {
-    case 'from-site':
-      return visit({...home, fromSite: id, world: target.world});
+    case 'swap': {
+      const trip = reverseTrip(target, current);
+      if (trip) return visit(trip, {panel: 'reading'});
+      return;
+    }
+    case 'set-end':
+      return visit({page: 'graces', destination: id, world: target.world}, {}, target.page === 'graces');
+    case 'from-site': {
+      const fromItem = target.fromSite === id ? target.fromItem : current?.item?.id;
+      return visit({...home, fromSite: id, fromItem, world: target.world});
+    }
     case 'source':
       return visit({page: 'guide', itemId: element.dataset.item, siteId: id, ...departure(target)});
     case 'resume-trip': {
@@ -921,7 +933,7 @@ async function act(action, id, element) {
     case 'walks': return visit({page: 'graces'}, {walkable: true});
     case 'origin': return changeOrigin(id);
     case 'end': return selectGrace(id);
-    case 'drop-origin': return visit({...target, origin: undefined, fromSite: undefined}, {...view, guided: false, origins: false}, true);
+    case 'drop-origin': return visit({...target, origin: undefined, fromSite: undefined, fromItem: undefined}, {...view, guided: false, origins: false}, true);
     case 'reset-origin': return visit(home, {camera: map.camera()}, true);
     case 'toggle-grace':
       reportSave((await progress.change('grace', id)).status);
@@ -1127,7 +1139,8 @@ async function start() {
   session = createSession({
     historical: await historicalLocation(request), paired: !!demo,
     initial: {location: home, view: {panel: innerWidth < innerHeight ? 'summary' : 'reading'}},
-    validateTarget: target => (!target.fromSite || sites.has(target.fromSite)) && (!target.itemId || known.has(target.itemId)) &&
+    validateTarget: target => (!target.fromSite || sites.has(target.fromSite)) &&
+      [target.itemId, target.fromItem].every(id => !id || known.has(id)) &&
       [target.origin, target.depart, target.destination].every(id => !id || graceById.has(id)),
     onRestore: render,
   });

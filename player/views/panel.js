@@ -42,9 +42,10 @@ export function grace(page, detail, origin, hint, lit) {
   if (!origin) {
     page.replaceChildren(...title(item.name, hint(item) + '  /  赐福', item.en));
     if (item.position) {
-      const options = actions(button('设为起点', 'origin', item.id, 'primary'));
-      if (detail.connected) options.append(button('步行到其他赐福', 'depart', item.id));
+      const options = actions(button('设为起点', 'origin', item.id, 'primary'),
+        button('设为终点', 'set-end', item.id));
       page.append(options);
+      if (detail.connected) page.append(button('步行到其他赐福', 'depart', item.id, 'link'));
     } else page.append(node('p', '这处赐福尚无可靠的地图位置。'));
   } else {
     page.replaceChildren(itinerary(origin, item, {edit: button('换起点', 'graces'), note: hint(item)}));

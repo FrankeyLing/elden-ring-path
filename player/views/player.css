@@ -64,6 +64,11 @@ main { flex: 1; position: relative; isolation: isolate; min-height: 0; }
 #handle { border-bottom: 1px solid var(--rim); padding: 3px 9px; color: var(--gold); user-select: none; }
 #handle span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 8px; font-size: .9rem; letter-spacing: .1em; }
 #handle button { padding: 0; width: 42px; font: 1.5rem/1 system-ui; }
+#handle #swap {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  width: auto; padding-inline: 10px; color: var(--jade); font: 600 .9rem/1.2 system-ui;
+}
+#handle #swap:active { background: #b2e4d324; }
 #handle [data-action="expand"] { display: none; }
 #page { padding: 20px 21px max(28px, env(safe-area-inset-bottom)); overflow: auto; overscroll-behavior: contain;
   scrollbar-color: #d8c49166 transparent; scrollbar-width: thin; overflow-wrap: anywhere; }

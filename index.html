@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-program="1.0.0-alpha.56">
+<html lang="zh-CN" data-program="1.0.0-alpha.57">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -51,6 +51,11 @@
       <div id="handle">
         <button id="back" data-action="back" aria-label="返回上页">‹</button>
         <span id="caption">交界地行路图</span>
+        <button id="swap" data-action="swap" aria-label="交换起点和终点" title="交换起点和终点" hidden>
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 6h15l-4-4M18 14H3l4 4"/>
+          </svg>交换
+        </button>
         <button data-action="expand" aria-controls="page" aria-label="展开详情">⌃</button>
         <button data-action="collapse" aria-controls="panel" aria-label="收起面板">−</button>
       </div>

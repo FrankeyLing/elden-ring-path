@@ -3,11 +3,31 @@ import { createPlanner } from './solve.js';
 function validateTrails(trails, bothLocated) {
     check(bothLocated && trails && typeof trails === 'object' && (trails.before || trails.after)
         && Object.keys(trails).every(side => side === 'before' || side === 'after'), 'direction trails');
+    check(!(trails.before?.throughText && trails.after?.throughText), 'ambiguous through directions');
     for (const trail of Object.values(trails)) {
         check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
+            && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText))
             && Number.isSafeInteger(trail.part) && trail.part >= 0
             && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
     }
+}
+// A pickup beyond a grace can already use its approach. Only draw the spur when
+// the grace itself starts or ends the complete trip, including pickup legs.
+// 取物支路可能已走过同一个岔口。只有整趟行程从这处赐福出发或在此结束时才补画这段路。
+function instructionAt(step, edge, ends) {
+    if (!step?.trails)
+        return step;
+    const { before, after } = step.trails;
+    const side = before?.throughText ? 'before' : after?.throughText ? 'after' : undefined;
+    if (!side)
+        return step;
+    const { throughText, ...trail } = step.trails[side];
+    const terminal = side === 'before' ? edge.from === ends.from : edge.to === ends.to;
+    if (terminal)
+        return { ...step, trails: { ...step.trails, [side]: trail } };
+    const trails = { ...step.trails };
+    delete trails[side];
+    return { directions: throughText, requires: step.requires, ...(trails.before || trails.after ? { trails } : {}) };
 }
 // A reference can join verified walks but never replace a walk or enter its distance index.
 // 地点参考可以串接已核实的步行段，不能替代已有路段，也不计入步行里程。
@@ -61,7 +81,7 @@ export function itineraryHints(book, graces, outgoing, labels) {
                     guided.add(id);
             return guided;
         }
-        function path(query, seals) {
+        function path(query, seals, ends = query) {
             let walk = (seals ? planner : detours).walkTo(query);
             const opened = query.facts.fulfilled;
             // Retain an open, drawable itinerary unless the preview fills every gap.
@@ -89,7 +109,7 @@ export function itineraryHints(book, graces, outgoing, labels) {
                     const requires = edge.conditions?.filter(id => !opened.has(id)).map(id => '请先确认通行条件「' + labels.get(id) + '」。');
                     return { ...point, walk: edge.to, ...(requires?.length ? { requires } : {}) };
                 }
-                return { ...point, ...instructions.get(edge.id) };
+                return { ...point, ...instructionAt(instructions.get(edge.id), edge, ends) };
             });
         }
         return { path, range };

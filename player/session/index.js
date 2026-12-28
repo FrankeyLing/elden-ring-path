@@ -1,6 +1,6 @@
 const format = 'player-view@1';
 const fields = {
-  fromSite: 'fromSite', via: 'via', share: 'share', page: 'page', itemId: 'item', form: 'form', sourceId: 'source', siteId: 'site', claimId: 'claim',
+  fromSite: 'fromSite', fromItem: 'fromItem', via: 'via', share: 'share', page: 'page', itemId: 'item', form: 'form', sourceId: 'source', siteId: 'site', claimId: 'claim',
   routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then', start: 'start', compare: 'compare', gift: 'gift',
 };
 const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes', 'nearby', 'chain'];
@@ -11,6 +11,23 @@ const index = value => Number.isSafeInteger(value) && value >= 0;
 
 function requireField(valid, field) {
   if (!valid) throw new TypeError('Invalid session field: ' + field);
+}
+
+// Swap only the two places. Directional legs, gates and step numbers belong to the old trip.
+// 交换时只保留两处地点。路线、门槛和步骤编号都要按新方向重算。
+export function reverseTrip(location, detail) {
+  if (!detail?.item || !['explore', 'guide', 'march'].includes(location.page)) return;
+  const {origin, item, site, fromSite} = detail;
+  const start = fromSite ?? location.origin ?? origin?.id;
+  const pickup = site?.siteId;
+  const end = pickup ?? item.id;
+  if (!start || start === end || site?.access?.level === 'recorded') return;
+  if (!pickup && !item.position) return;
+  const departure = pickup ? {fromSite: end, fromItem: item.id} : {origin: end};
+  const arrival = fromSite
+    ? {page: 'guide', itemId: origin.itemId, siteId: fromSite}
+    : {page: 'explore', [pickup ? 'itemId' : 'destination']: start};
+  return {...arrival, ...departure, world: location.world};
 }
 
 function route(value) {
@@ -32,6 +49,7 @@ function route(value) {
     params.set(name, item);
   }
   requireField(pages.includes(location.page), 'page');
+  if (location.fromItem) requireField(location.fromSite, 'fromItem');
   if (location.fromSite) requireField(['explore', 'guide'].includes(location.page) &&
     !location.origin && !location.mode && !location.depart && !location.routeId, 'fromSite');
   if (location.page === 'chain' || location.page === 'nearby')
