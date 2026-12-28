@@ -91,6 +91,22 @@ test('a different crater state or a closed seal disqualifies both approaches to 
   }
 });
 
+test('the Shadow Keep exit stays gated independently of the plaza battle', () => {
+  const gate = 'shadow-keep:main-gate-open', plaza = 'flag:21000850';
+  const network = graceNetwork({...version, schema: 1, crater: {},
+    pairs: {start: {ruins: 'enter'}, ruins: {start: 'exit'}},
+    routes: {enter: ['start', 'ruins', 642, 46], exit: ['ruins', 'start', 642, 46]},
+    restrictions: {terrain: {}, gates: {exit: [gate]}}}, version, ids, null);
+  const progress = new Set([plaza]);
+  const leave = () => network.inspect('ruins', 'start', 100, undefined, progress);
+  assert.equal(network.inspect('start', 'ruins', 100, undefined, progress).state, 'available');
+  assert.deepEqual(leave(), {state: 'locked', gates: [gate]});
+  progress.add(gate);
+  assert.equal(leave().state, 'available');
+  progress.delete(gate);
+  assert.deepEqual(leave(), {state: 'locked', gates: [gate]});
+});
+
 test('a cleared battlefield leaves the one-sided cathedral door independent', () => {
   const boss = 'flag:10000800', door = 'flag:10008540';
   const network = graceNetwork({...version, schema: 1, crater: {},

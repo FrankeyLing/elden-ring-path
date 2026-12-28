@@ -18,6 +18,7 @@ test('mechanism names follow the same registry as progress records', () => {
   assert.deepEqual(gateLabels().map(([id]) => id), gateIds());
   const labels = new Map(gateLabels());
   assert.equal(labels.size, gateIds().length);
+  assert.match(labels.get('shadow-keep:main-gate-open'), /正门已打开，门内的升降机已启用/);
   assert.equal(labels.get('flag:1047400570'), '雕像封印');
   assert.match(labels.get('flag:1049390201'), /西北侧封印/);
   assert.match(labels.get('flag:1049390800'), /诺克斯剑士/);

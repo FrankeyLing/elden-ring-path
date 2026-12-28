@@ -1,5 +1,7 @@
 # 交界地行路图 · 玩家程序
 
+从大道旁的十字记号走到幽影城正门时，玩家可以沿实线走到升降机前。返程前请先确认正门已经打开、升降机已经启用。
+
 从龙洞往外走，地图会显示通往洞口内侧转弯处的步行轨迹。从隐匿之地往幽影城走时，玩家可以沿实线走到西坡坡脚，再按编号查看密道的通行条件。
 
 [打开交界地行路图](https://frankeyling.github.io/elden-ring-path/) · [开发工具](https://github.com/FrankeyLing/elden-ring-path-tools) · [验收用例](https://github.com/FrankeyLing/elden-ring-path-checks)
