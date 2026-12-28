@@ -1,0 +1,135 @@
+import {reverseStep, type Track} from './connect.js';
+import {check} from './contract.js';
+import {returnLeg, wallWarning} from './sections.js';
+
+type Cue = readonly [number, number, number, string, string, string, string, string?];
+type Link = Track['evidence']['links'][number];
+type Pickup = Track['trace'] & {
+  origin: string;
+  guide: {steps: readonly Cue[]; labels: readonly string[]; levels: readonly string[]; length: number; relief: number};
+  receipt: {gaps: readonly {reason: string}[]; crossMap?: boolean; approachOnly?: boolean};
+};
+type Span = Pickup & {links: readonly Link[]; returning?: boolean};
+
+const boundary = '核对两段亮线相接的位置，确认脚下有路再跨过交界处。';
+
+// A reverse transfer starts at the opposite landing, in the opposite height frame.
+// 反向过界时从另一侧落脚点出发，实际高差和地图高度基准差都要反号。
+function returnLink(link: Link): Link {
+  check(link.kind === 'map_edge' && link.reverse, 'pickup return crossing');
+  return {...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
+    ...(link.offsetY === undefined ? {} : {offsetY: -link.offsetY})};
+}
+
+function instructions(stops: Track['stops'], point: number, next: number) {
+  const start = stops[point]!, end = stops[next]!;
+  const [x, , z] = start.position, [u, , v] = stops[point + 1]!.position;
+  const bearing = Math.round(Math.atan2(v - z, u - x) * 4 / Math.PI);
+  const heading = ['东', '东北', '北', '西北', '西', '西南', '南', '东南'][(bearing + 8) % 8];
+  const title = x === u && z === v ? '沿亮线前进' : '向' + heading + '出发';
+  const meters = Math.round(Math.abs(end.distance - start.distance));
+  const rise = Math.round(end.position[1] - start.position[1]);
+  const slope = rise ? '，' + (rise > 0 ? '升高' : '下降') + '约 ' + Math.abs(rise) + ' 米' : '';
+  const hint = (meters ? '沿亮线走约 ' + meters + ' 米' : '走到下一处标记') + slope + '。';
+  return [title, hint, '抵达标记后核对下一段亮线。', '请退回上一处标记，核对高度和箭头。'] as const;
+}
+
+// A fork changes the meaning of the old destination, turn numbers and pickup text.
+// Retain measured waypoints and actions only on edges that are actually traversed.
+// 从岔口转向后，原终点、步骤编号和领取提示都可能失效。仅保留沿途标记及本次经过的动作。
+function clippedGuide(trace: Pickup, rows: Track['stops'][], links: readonly Link[], reverse: boolean) {
+  const steps: Cue[] = [], labels: string[] = [], levels: string[] = [];
+  let low = Infinity, high = -Infinity, offset = 0;
+  for (const [part, stops] of rows.entries()) {
+    const start = stops[0]!, last = stops.length - 1;
+    if (part) offset += rows[part - 1]!.at(-1)!.position[1] + links[part - 1]!.rise - start.position[1];
+    for (const stop of stops) {
+      low = Math.min(low, stop.position[1] + offset);
+      high = Math.max(high, stop.position[1] + offset);
+    }
+    const crossing = part < links.length;
+    const marks = new Set([0, last]);
+    const actions = new Map<number, Cue>();
+    const terrain = new Map<number, string>();
+    for (const cue of trace.guide.steps) {
+      if (cue[0] !== start.part) continue;
+      const marker = cue[7];
+      // Warn on the approach, before crossing the wall or the door from either side.
+      // 穿墙或过门前先提示，反向走时提示也要移到门的另一侧。
+      const action = marker === '隐藏墙' || marker === '用钥匙开门';
+      const point = reverse ? start.point - cue[1] - Number(action) : cue[1] - start.point;
+      if (point < 0 || point > last || (action && point === last)) continue;
+      marks.add(point);
+      terrain.set(point, trace.guide.levels[cue[2]]!.replace(/^第 \d+ 段·/, ''));
+      if (action || (!reverse && marker === '衔接' && crossing)) actions.set(point, cue);
+    }
+    const points = [...marks].sort((a, b) => a - b);
+    for (const [i, point] of points.entries()) {
+      const cue = actions.get(point);
+      const name = (rows.length === 1 ? '' : '第 ' + (part + 1) + ' 段·') + (terrain.get(point) ?? '沿途地形');
+      if (!levels.includes(name)) levels.push(name);
+      const level = levels.indexOf(name);
+      if (point === last && crossing && reverse) {
+        steps.push([part, point, level, '沿路跨过交界处', boundary, '沿下一段亮线前进。', '请退回交界处。', '衔接']);
+        labels.push('地块交界');
+      } else if (cue) {
+        const [, , , title, hint, next, lost, marker] = cue;
+        if (marker === '衔接') {
+          steps.push([part, point, level, title, hint, next, lost, marker]);
+        } else {
+          const wall = marker === '隐藏墙';
+          const back = wall ? wallWarning : '门锁着时，请先' + title + '。';
+          steps.push([part, point, level, reverse && wall ? '检查隐藏墙' : title, reverse ? back : hint,
+            '通过后沿亮线前进。', '请核对通道入口的位置。', marker!]);
+        }
+        labels.push(marker === '衔接' ? title : marker!);
+      } else if (point === last) {
+        check(!crossing, 'missing pickup crossing');
+        steps.push([part, point, level, '抵达本段终点', '请核对脚下高度和地图标记。', '', '请沿亮线退回上一处转弯。']);
+        labels.push('本段终点');
+      } else {
+        const text = instructions(stops, point, points[i + 1]!);
+        steps.push([part, point, level, ...text]);
+        labels.push(text[0]);
+      }
+    }
+  }
+  const length = Math.abs(rows.at(-1)!.at(-1)!.distance - rows[0]![0]!.distance);
+  return {steps, labels, levels, length, relief: Math.round(high - low)};
+}
+
+// The planner indexes all stops consecutively, including both sides of each transfer.
+// 规划器按整条路线连续编号，换层前后的落脚点各占一个下标。
+export function pickupSpan(track: Track, first: number, last: number): Span {
+  const {stops, evidence} = track;
+  const trace = track.trace as Pickup;
+  const reverse = first > last;
+  const lo = Math.min(first, last), hi = Math.max(first, last);
+  check(Number.isInteger(first) && Number.isInteger(last) && lo >= 0 && hi < stops.length, 'pickup span');
+  check(trace.guide?.steps?.length && !trace.receipt?.approachOnly &&
+    trace.receipt?.gaps?.length === evidence.links.length, 'incomplete pickup');
+  if (reverse) {
+    check(evidence.canDepart, 'pickup departure');
+    for (let i = first; i > last; i--) check(reverseStep(track, i).allowed, 'pickup return');
+  }
+  const a = stops[lo]!.part, b = stops[hi]!.part;
+  const links = evidence.links.slice(a, b), gaps = trace.receipt.gaps.slice(a, b);
+  check(links.every((link, i) => link.forward && link.kind === gaps[i]?.reason), 'pickup crossing');
+  if (lo === 0 && hi === stops.length - 1) {
+    if (!reverse) return {...trace, links};
+    if (!links.length) return {...returnLeg(trace, trace.origin), links};
+  }
+  const rows: Track['stops'][] = [];
+  const selected = stops.slice(lo, hi + 1);
+  for (const stop of reverse ? selected.reverse() : selected) {
+    if (rows.at(-1)?.[0]?.part !== stop.part) rows.push([]);
+    rows.at(-1)!.push(stop);
+  }
+  const parts = rows.map(row => ({...trace.parts[row[0]!.part]!, points: row.map(s => s.position)}));
+  const travel = reverse ? links.reverse().map(returnLink) : links;
+  const receipt = {start: stops[first]!.position, end: stops[last]!.position,
+    ...(trace.receipt.crossMap ? {crossMap: true} : {}),
+    gaps: reverse ? travel.map(link => ({reason: link.kind, detail: boundary})) : gaps};
+  return {id: trace.id, origin: trace.origin, parts, receipt, links: travel,
+    guide: clippedGuide(trace, rows, travel, reverse)};
+}

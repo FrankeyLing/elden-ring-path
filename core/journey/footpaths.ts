@@ -1,4 +1,4 @@
-import {type Document, type Layer, checkCatalog} from '../catalog/schema.js';
+import {type Document, type Layer, type Site, checkCatalog} from '../catalog/schema.js';
 import type {OpenEdition} from '../release/index.js';
 import {readTrack, reverseStep, type Track} from './connect.js';
 import {check} from './contract.js';
@@ -98,11 +98,32 @@ export async function openFootpaths(edition: OpenEdition, layer: Layer, world?: 
   checkCatalog(catalog, edition.version.snapshotId, edition.audience);
   const book = await edition.registry('grace-walks', signal) as Parameters<typeof graceNetwork>[0];
   const network = graceNetwork(book, edition.version, catalog.graces.map(g => g.id), null);
-  const endpoints = new Set(catalog.graces.filter(g => g.position?.layer === layer).map(g => g.id));
+  function* sites() {
+    for (const source of catalog.sources) yield* source.sites;
+  }
+  return buildPaths(edition, network, {layer, graces: catalog.graces, sites: sites(), world, signal});
+}
+
+// The player supplies the chosen approaches. The auditor streams the entire plane through
+// the same junction builder. Only a live query retains its tracks for rendering.
+// 玩家只传入选中的两端，检查工具传入整个位面的地点。二者共用岔口判断，只有玩家查路时保留绘图轨迹。
+type Scope = {
+  layer: Layer; graces: Document['graces']; sites: Iterable<Site>; world?: Terrain; signal?: AbortSignal | undefined;
+};
+
+export async function selectedFootpaths(edition: OpenEdition, network: Network, scope: Scope) {
+  const tracks = new Map<string, Track>();
+  const {walk} = await buildPaths(edition, network, scope, tracks);
+  return {walk, tracks};
+}
+
+async function buildPaths(edition: OpenEdition, network: Network,
+                          {layer, graces, sites, world, signal}: Scope, tracks?: Map<string, Track>) {
+  const endpoints = new Set(graces.filter(g => g.position?.layer === layer).map(g => g.id));
   check(endpoints.size, 'unknown walking layer');
   const edges: Road[] = [...network.walkingEdges(world)].filter(e => endpoints.has(e.from) && endpoints.has(e.to));
   const walks = new Map<string, Walk>();
-  for (const source of catalog.sources) for (const {access: a, siteId, position} of source.sites) {
+  for (const {access: a, siteId, position} of sites) {
     if (position.layer !== layer || a.level === 'recorded') continue;
     check(endpoints.has(a.origin) && !endpoints.has(siteId), 'invalid walking endpoint');
     if (a.level === 'here') {
@@ -121,7 +142,9 @@ export async function openFootpaths(edition: OpenEdition, layer: Layer, world?: 
   const paths = junctions();
   for await (const id of edition.routeOrder(walks.keys(), signal)) {
     const walk = walks.get(id)!;
-    paths.add(await readTrack(edition, id, walk.origin, signal), walk);
+    const track = await readTrack(edition, id, walk.origin, signal);
+    paths.add(track, walk);
+    tracks?.set(id, track);
   }
   signal?.throwIfAborted();
   for (const road of paths.roads(network)) edges.push(road);

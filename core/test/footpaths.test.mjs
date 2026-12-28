@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {gateIds, openFootpaths, readTrack, trailStop} from '../dist/journey/index.js';
+import {gateIds, graceNetwork, openFootpaths, selectedFootpaths, readTrack, trailStop} from '../dist/journey/index.js';
 
 const version = {snapshotId: 'b'.repeat(64), rulesVersion: 'test'};
 const named = (id, kind) => ({id, kind, name: id, aliases: [], en: ''});
@@ -146,4 +146,32 @@ test('a surveyed turn cannot cross a one-way descent in reverse or borrow a diff
   assert.throws(() => trailStop(track, bend, false), /trail crossing/);
   evidence.canDepart = false;
   assert.throws(() => trailStop(track, {part: 0, point: 1, anchor: 'mark-3'}, true), /trail departure/);
+});
+
+test('a selected pickup keeps the hall key and the return latch on opposite sides', async () => {
+  const {place, edition, book} = sample();
+  const first = [0, 0, 0], door = [3, 0, 0];
+  place('key', 'tower', [first, door, [3, 0, 1]]);
+  place('room', 'tower', [first, door, [12, 0, 0]]);
+  place('island', 'bridge', [first, [5, 0, 0]]);
+  const hall = 'manor:drawing-room-access', latch = 'flag:16008552';
+  book.restrictions.gates['route-room'] = [hall];
+  book.restrictions.thresholds = {'route-room': [[hall, 1, 2], [latch, 2, 1]]};
+  const catalog = await edition.registry('catalog');
+  const graces = catalog.graces;
+  const network = graceNetwork(book, version, graces.map(g => g.id), null);
+  const sites = catalog.sources[0].sites.slice(0, 2);
+  const {walk, tracks} = await selectedFootpaths(edition, network, {layer: 'M00', graces, sites});
+  assert.deepEqual([...tracks.keys()], ['route-key', 'route-room']);
+  assert.equal(walk('island', 'key', none).state, 'missing');
+  assert.equal(walk('tower', 'key', none).meters, 4);
+  assert.equal(walk('key', 'room', new Set([latch])).state, 'blocked');
+  assert.equal(walk('room', 'key', new Set([hall])).state, 'blocked');
+  const full = await openFootpaths(edition, 'M00');
+  for (const [from, to, condition] of [['room', 'key', latch], ['key', 'room', hall]]) {
+    const permission = new Set([condition]);
+    assert.equal(walk(from, to, permission).meters, 10);
+    assert.deepEqual(walk(from, to, permission), full.walk(from, to, permission));
+    assert.equal(walk(from, to, none).state, 'blocked');
+  }
 });

@@ -1,6 +1,6 @@
 const format = 'player-view@1';
 const fields = {
-  via: 'via', share: 'share', page: 'page', itemId: 'item', form: 'form', sourceId: 'source', siteId: 'site', claimId: 'claim',
+  fromSite: 'fromSite', via: 'via', share: 'share', page: 'page', itemId: 'item', form: 'form', sourceId: 'source', siteId: 'site', claimId: 'claim',
   routeId: 'route', origin: 'from', mode: 'mode', section: 'section', depart: 'depart', destination: 'destination', world: 'world', then: 'then', start: 'start', compare: 'compare', gift: 'gift',
 };
 const pages = ['explore', 'guide', 'journey', 'cycle', 'graces', 'march', 'classes', 'nearby', 'chain'];
@@ -32,6 +32,8 @@ function route(value) {
     params.set(name, item);
   }
   requireField(pages.includes(location.page), 'page');
+  if (location.fromSite) requireField(['explore', 'guide'].includes(location.page) &&
+    !location.origin && !location.mode && !location.depart && !location.routeId, 'fromSite');
   if (location.page === 'chain' || location.page === 'nearby')
     requireField(location.itemId && location.siteId && !location.section, 'connection');
   requireField((location.page === 'chain') === !!location.via, 'via');
@@ -118,7 +120,10 @@ function reading(value) {
         // Keep only enough information to reopen the map after reloading a lookup.
         // 临时查询刷新后只需按原位置重读地图，不保存路线数据或嵌套查询。
         const {location} = route(guide.location);
-        requireField(location.page === 'shared' || location.page === 'guide' && location.itemId && location.siteId, key);
+        const graceTrip = location.page === 'explore' && location.fromSite &&
+          location.itemId?.startsWith('grace_') && !location.siteId;
+        requireField(location.page === 'shared' || graceTrip ||
+          (location.page === 'guide' && location.itemId && location.siteId), key);
         const {camera, frequency, sharedStep} = guide.view;
         requireField(camera && Object.keys(guide.view).every(field =>
           ['camera', 'frequency', 'sharedStep'].includes(field)), key);

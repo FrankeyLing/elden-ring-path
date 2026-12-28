@@ -3,6 +3,7 @@ import type {OpenEdition} from '../release/index.js';
 
 type Point = readonly [number, number, number];
 type Gap = Readonly<{
+  reason?: string;
   mechanism?: {kind: string; flag?: number; stoneswordKeys?: number};
   footholds?: readonly Point[];
 }>;
@@ -24,6 +25,8 @@ function join(previous: Point | undefined, next: Point) {
   check(difference <= .10, 'unverified junction');
 }
 
+export const wallWarning = '如果墙面挡住去路，敲一下墙面，等缺口出现后穿过。';
+
 // An illusory wall sits just after its outward marker. Warn before reaching it from the other side.
 // 隐藏墙位于去程标记之后，返程要在从另一侧抵达墙面前提示玩家。
 function returnSteps(outward: Trace['guide'], back: Trace['guide'], points: number) {
@@ -40,7 +43,7 @@ function returnSteps(outward: Trace['guide'], back: Trace['guide'], points: numb
     const step = steps[index];
     check(Array.isArray(step) && typeof step[4] === 'string', 'return wall approach');
     const marked = step.slice();
-    marked[4] += ' 如果墙面挡住去路，敲一下墙面，等缺口出现后穿过。';
+    marked[4] += ' ' + wallWarning;
     marked[7] = '隐藏墙';
     steps[index] = marked;
   }
@@ -53,7 +56,10 @@ export async function readLeg(edition: Pick<OpenEdition, 'route'>, id: string, f
                               reverse: boolean, signal?: AbortSignal) {
   const trace = await edition.route(id, reverse ? to : from, signal) as Trace & {retrace?: Trace['guide']};
   check(trace.id === id && trace.guide?.steps?.length && !trace.receipt?.approachOnly, 'incomplete walk');
-  if (!reverse) return trace;
+  return reverse ? returnLeg(trace, from) : trace;
+}
+
+export function returnLeg<T extends Trace & {retrace?: Trace['guide']}>(trace: T, from: string) {
   const [part] = trace.parts;
   check(trace.parts.length === 1 && part?.points.length && !trace.receipt.gaps?.length &&
     trace.retrace?.steps.length, 'incomplete return');
@@ -141,6 +147,8 @@ export function gateLabels(): [string, string][] {
     ['stormveil:portcullis-open', '史东薇尔正门的铁闸（门卫或门旁小屋的拉杆可以升起铁闸）'],
     ['flag:10000800', '葛瑞克的战场封锁（击败「接肢」葛瑞克后解除）'],
     ['flag:31150800', '海岸洞窟的战场封锁（击败两名亚人首领后解除）'],
+    ['manor:drawing-room-access', '火山官邸的客房（持有客房钥匙或已打开通往暗道的客房门）'],
+    ['flag:16008552', '火山官邸的客房门（须先从官邸走廊一侧用客房钥匙打开）'],
     ['flag:32070560', '盖尔坑道后门（先从矿井内侧推开）'],
     ['flag:10008540', '史东薇尔城的圣堂双扇门（须从葛瑞克的战场一侧推开）'],
     ['flag:1049390800', '瑟利亚椅子庙的战场封锁（击败诺克斯剑士与诺克斯修士后解除）'],
@@ -151,12 +159,15 @@ export function gateLabels(): [string, string][] {
     ['flag:15000850', '圣树镇的战场封锁（击败「圣树骑士」罗蕾塔后解除）'],
     ['flag:20000800', '神兽舞台入口（击败神兽舞狮后，确认大门已开启且雾墙已消失）'],
     ['shadow-keep:main-gate-open', '幽影城正门的通行限制（确认正门已打开，门内的升降机已启用）'],
+    ['flag:2050480800', '幽影树的化身战场（连续打倒三次化身后，确认礼树教堂北门的雾墙已消失）'],
     ['flag:21010800', '梅瑟莫的暗室（击败梅瑟莫后，确认暗室大门已开启且雾墙已消失）'],
     ['flag:11000540', '王城大道西南尽头的双扇门（请确认两扇门均已打开）'],
     ['leyndell:pre-ash', '王城尚未化灰'],
     ['flag:11008550', '王城大道东端的双扇门（请确认两扇门均已打开）'],
     ['flag:34140550', '通往禁域的长桥封印（请确认封印已解除）'],
-    ['flag:2047448500', '恩希斯城检查站的铁门（从门内侧扳动机关后，确认铁门已经升起）'],
+    ['flag:2047448500', '恩希斯城检查站的铁门（门外可从窄巷的地洞下去，出洞向东走到护城河，爬梯进城。到门内侧的房间扳动机关，确认铁门已经升起）'],
+    ['flag:2047448540', '恩希斯城教堂通往城墙的侧门（从教堂沿长廊走到门前，推开后再确认）'],
+    ['flag:20000542', '塔之镇正门（从长阶一侧推开双扇门，确认大门已经打开）'],
     ['flag:43010800', '龙洞坑底的古龙人（击败后可推开战场南门）'],
     ['flag:2047350500', '米凯拉的大卢恩已破碎，石棺大洞入口的封印已消失'],
     ['flag:22000800', '已击败融泥骑士，可以进入深紫花园'],
@@ -177,6 +188,8 @@ export function gateLabels(): [string, string][] {
     ['flag:12010800', '安瑟尔河水门附近的战场封锁（击败诺克史黛拉的龙人士兵后解除）'],
     ['flag:12019280', '诺克史黛拉水潭附近的战斗（请确认已击败灾厄影子）'],
     ['flag:12020850', '仿身泪滴的战场封锁（击败仿身泪滴后解除）'],
+    ['flag:13000850', '龙教堂的战场封锁（击败神皮双人组后解除）'],
+    ['flag:13000800', '法姆·亚兹拉的战场封锁（击败“黑剑”玛利喀斯并完成灰城转场后解除）'],
     ['flag:12050800', '神人坠眠之茧附近的战场封锁（击败「鲜血君王」蒙格后解除）'],
     ['flag:35000800', '弃置恶兆的大教堂封锁（击败「恶兆之子」蒙格后解除）'],
     ['flag:39200800', '古遗迹断崖的封锁（击败「熔岩土龙」马卡尔后解除）'],

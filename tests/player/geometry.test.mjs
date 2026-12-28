@@ -43,6 +43,26 @@ const route = {
   id: 'walk-out', parts: [{points: [0, 1, 2, 3, 4, 5, 6].map(i => xyz(i))}],
   guide: {steps: [0, 1, 3, 5, 6].map(i => [0, i, 0, '向东']), labels: [], levels: ['地表']},
 };
+
+test('leaving a pickup retains its starting point and numbers markers across the next walk', () => {
+  const back = {...route, returning: true, projectionAnchor: xyz(6), guide: {...route.guide, steps: [
+    [0, 0, 0, '返程向东', '从终点出发，沿亮线前进。', '', '请退回目标位置，核对返程箭头。'],
+    [0, 6, 0, '抵达赐福', '请核对赐福名称。'],
+  ]}};
+  const outward = {...route, guide: {...route.guide, steps: [
+    [0, 0, 0, '向东', '沿亮线前进。', '到第 2 个标记后，向北走。'],
+    [0, 6, 0, '抵达终点', '', '', '请退回第 1 个标记。'],
+  ]}};
+  const parts = [back, outward].map(trace => ({trace, origin, arrival: site, section: {kind: 'walk'}}));
+  const {steps} = pathView({parts}, {fromSite: 'pickup'});
+  assert.deepEqual(steps[0].point, [370, 300]);
+  assert.equal(steps[0].hint, '从取物点出发，沿亮线前进。');
+  assert.equal(steps[0].lost, '请退回取物点，核对路线箭头。');
+  assert.equal(steps[2].next, '到第 4 个标记后，向北走。');
+  assert.equal(steps[3].lost, '请退回第 3 个标记。');
+  assert.equal(walkView(outward, {origin, site}).steps[0].next, '到第 2 个标记后，向北走。');
+});
+
 // The return retraces only the middle two edges, with additional samples in each.
 // 回程只有中间两条边沿原路返回，每条边都比去程多一个采样点。
 const featured = {routeId: route.id, guide: {}, return: [[
@@ -52,6 +72,48 @@ const view = () => walkView(route, {origin, site, featured});
 const draw = (walk, confirmed, mode) => guidedLines(walk, guidance(walk.steps, confirmed, mode));
 const active = lines => lines.filter(l => l.kind === 'active');
 const summary = lines => lines.filter(l => l.kind !== 'return').map(l => [l.kind, l.first, l.points.length]);
+
+// These slices share a route and restart local point numbering at every fork.
+// 同一条取物路线在岔口拆段后，每段都从零开始编号。
+function slice(first, {rise = 0, layer = 'surface', junction = true} = {}) {
+  const points = [first, first + 1, first + 2].map(i => xyz(i, 9 + i + rise));
+  const guide = {...route.guide, length: 10, steps: [
+    [0, 0, 0, '向东', '', '到第 2 个标记后转弯。'],
+    [0, 2, 0, '到达路口'],
+  ]};
+  const trace = {id: route.id, parts: [{points}], projectionAnchor: xyz(0), guide};
+  return {trace, origin: {...origin, position: {...origin.position, layer}}, arrival: site, section: {kind: 'walk', junction}};
+}
+
+test('one instruction and one elevation stop per fork, with arrows on the correct side', () => {
+  const walk = pathView({parts: [slice(0), slice(2), slice(4)]}, {fromSite: 'pickup'});
+  assert.deepEqual(walk.steps.map(step => step.point), [0, 2, 4, 6].map(xy));
+  assert.deepEqual(walk.steps.map(step => step.next), [
+    '到第 2 个标记后转弯。', '到第 3 个标记后转弯。', '到第 4 个标记后转弯。', undefined,
+  ]);
+  assert.deepEqual(walk.elevation.stops.map(({run, distance, height}) => [run, distance, height]), [
+    [0, 0, 0], [1, 10, 2], [2, 20, 4], [2, 30, 6],
+  ]);
+  for (const [index, line] of walk.lines.entries()) {
+    const preview = active(guidedLines(walk, null, index));
+    assert.deepEqual(preview, [{...line, kind: 'active'}]);
+    assert.deepEqual(active(draw(walk, walk.steps[index].anchor, 'each')), preview);
+  }
+  assert.deepEqual(active(guidedLines(walk, null, 3)), []);
+});
+
+test('a shared map pixel alone never merges elevations, layers or separate arrivals', () => {
+  for (const parts of [
+    [slice(0), slice(2, {rise: 10})],
+    [slice(0), slice(2, {layer: 'depths'})],
+    [slice(0, {junction: false}), slice(2)],
+  ]) {
+    const walk = pathView({parts}, {fromSite: 'pickup'});
+    assert.deepEqual(walk.steps.map(step => step.point), [0, 2, 2, 4].map(xy));
+    assert.equal(walk.elevation.stops.length, 4);
+    assert.deepEqual(active(guidedLines(walk, null, 1)), []);
+  }
+});
 
 test('crop each registered origin once and leave an ordinary walk unchanged', () => {
   const points = [[10, 3, -22], [12, 4, -24]];

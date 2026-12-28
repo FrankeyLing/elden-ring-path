@@ -15,6 +15,7 @@ type WalkBook = Readonly<{
     terrain: Record<string, Terrain>;
     returns?: Record<string, number>;
     thresholds?: Record<string, Threshold[]>;
+    oneWay?: string[];
   };
   snapshotId: string;
   rulesVersion: string;
@@ -57,6 +58,10 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   const outgoing = new Map<string, Set<string>>();
   const variants = new Set<string>();
   const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
+  const oneWay = book.restrictions?.oneWay;
+  check(!oneWay || (Array.isArray(oneWay) && oneWay.every(label) && new Set(oneWay).size === oneWay.length),
+    'one-way pickup walks');
+  const diversions = new Set(oneWay ?? locks.keys());
   const thresholds = new Map(Object.entries(book.restrictions?.thresholds ?? {}));
   const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
   const known = new Map(gateLabels());
@@ -306,6 +311,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
   return {rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
+    mayDivert: (id: string) => thresholds.has(id) || diversions.has(id),
     walkingEdges: (world?: Terrain) => planners(world).entries.values(),
     byId: (id: string) => walks.get(id),
     returning: (id: string) => returns.get(id),

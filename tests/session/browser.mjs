@@ -104,7 +104,8 @@ async function lookup(page) {
   assert.equal(page.url(), root + '?page=explore&item=stone-key');
   await page.reload();
   assert.deepEqual(await state(page), {location: key, view: {lookup}});
-  for (const bad of [{...guide, location: key}, {...guide, view: {...guide.view, lookup}},
+  for (const bad of [{...guide, location: key}, {...guide, location: {...key, fromSite: 'mushroom'}},
+      {...guide, location: {...key, itemId: 'grace_gatefront'}}, {...guide, view: {...guide.view, lookup}},
       {...guide, view: {...guide.view, camera: {...view.camera, zoom: 0}}}]) {
     await assert.rejects(page.evaluate(({lookup, bad}) =>
       session.remember({lookup: {...lookup, guide: bad}}), {lookup, bad}), /Invalid session field/);
@@ -112,6 +113,19 @@ async function lookup(page) {
   await page.evaluate(() => session.returnToGuide());
   await page.waitForSelector('body[data-page="guide"]');
   assert.deepEqual(await state(page), guide);
+
+  const trip = {location: {page: 'explore', fromSite: 'mushroom', itemId: 'grace_gatefront', section: 3},
+    view: {camera: view.camera}};
+  const place = {depth: 0, name: '关卡前方', step: '第 4 步', guide: trip};
+  await page.evaluate(({trip, place, key}) => {
+    session.replace(trip.location, trip.view);
+    session.push(key, {lookup: place});
+  }, {trip, place, key});
+  await page.reload();
+  assert.deepEqual(await state(page), {location: key, view: {lookup: place}});
+  await page.evaluate(() => session.returnToGuide());
+  await page.waitForSelector('body[data-reason="popstate"]');
+  assert.deepEqual(await state(page), trip);
 }
 
 async function stale(page) {

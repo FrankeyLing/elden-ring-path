@@ -1,0 +1,164 @@
+import {gateLabels, pickupSpan, selectedFootpaths} from '../../core/dist/journey/index.js';
+import {displayPart, projectionAnchor} from '../views/geometry.js';
+
+const labels = new Map(gateLabels());
+const allGates = new Set(labels.keys());
+
+export function gateStatus(ids, opened) {
+  return [...new Set(ids)].map(id => ({id, label: labels.get(id), open: opened.has(id)}));
+}
+
+export function departureSite(catalog, id) {
+  const item = catalog.itemsAt(id)[0];
+  const site = item && catalog.getBySite(item, id)?.site;
+  if (!site || site.access.level === 'recorded') return;
+  return {id, name: site.name, position: site.position, site};
+}
+
+// Keep the original map anchor when reversing a path or leaving it at a fork.
+// 返程或从岔口接续时，投影仍沿用原路线的起点。
+function pickupPart(segment, tracks, catalog, sites, assets, junction) {
+  const {routeId, origin, first, last} = segment;
+  const track = tracks.get(routeId);
+  const grace = catalog.grace(origin);
+  const site = sites.find(s => s.access.routeId === routeId);
+  const trace = pickupSpan(track, first, last);
+  const anchor = projectionAnchor(track.trace, {origin: grace, site});
+  const parts = trace.parts.map(part => displayPart(part, assets));
+  return {origin: grace, arrival: last === 0 ? grace : site, section: {kind: 'walk', junction},
+    trace: {...trace, parts, projectionAnchor: anchor}};
+}
+
+// When a door or one-way step blocks the shared approach, a third trail can stay
+// on the same side. Its anchors and permissions go through the normal path search.
+// 遇到门或单向台阶时，可以沿同侧的第三条路绕行。岔口和通行许可仍由同一套路网核对。
+function approaches(start, end, directory, network) {
+  if (!end) return [start];
+  const sites = [start, end];
+  const origin = start.access.origin;
+  const diverted = site => site.access.level === 'walk' && network.mayDivert(site.access.routeId);
+  if (start.access.routeId === end.access.routeId || origin !== end.access.origin || !sites.some(diverted)) return sites;
+  const seen = new Set(sites.map(s => s.access.routeId));
+  for (const site of directory.approaches(origin)) {
+    if (!diverted(site) || seen.has(site.access.routeId)) continue;
+    seen.add(site.access.routeId);
+    sites.push(site);
+  }
+  return sites;
+}
+
+export async function onward({edition, network, catalog, graces, directory, assets, graceWalk}, detail, selection, signal) {
+  const origin = departureSite(catalog, selection.fromSite);
+  if (!origin) return {state: 'missing'};
+  const {site, item, target} = detail;
+  const end = site ?? item;
+  const destination = site?.siteId ?? item.id;
+  const layer = origin.position.layer;
+  // A different approach can bypass a door, but cannot change when loot appears.
+  // 从另一侧接近可能绕过门槛，物品出现的条件仍然相同。
+  const base = {origin, item, site: end, destination, continuation: target, fromSite: origin.id,
+    requirement: detail.grant?.condition};
+  const stop = reason => ({...base, state: 'interrupted', reason});
+  if (end.position?.layer !== layer) return stop('起点和终点不在同一位面。');
+  if (destination === origin.id) return stop('你选的起点和终点是同一处。');
+  if (site?.access.level === 'recorded') return stop('这处地点尚缺完整的步行轨迹。');
+  const sites = approaches(origin.site, site, directory, network);
+  const {world, opened} = selection;
+  const required = new Set([origin.site, site].map(s => network.requirements(s?.access.routeId).terrain).filter(Boolean));
+  if (required.size > 1) return stop('这两处地点分属陨石坑出现前后的地形。');
+  const [terrain] = required;
+  const {walk, tracks} = await selectedFootpaths(edition, network, {layer, graces, sites, world: terrain ?? world, signal});
+  const permissions = new Set(opened);
+
+  // Zero-length site bindings carry permissions but no geometry.
+  // 领取点与落脚点之间只核对通行许可，不额外画线。
+  function legs(path) {
+    const roads = path.roads.filter(road => road.segment || network.byId(road.id));
+    return roads.map((road, i) => {
+      if (!road.segment) return road;
+      const junction = Boolean(roads[i + 1]?.segment && road.segment.last !== 0);
+      return {part: pickupPart(road.segment, tracks, catalog, sites, assets, junction)};
+    });
+  }
+
+  function gateLeg({segment, from, to}) {
+    const grace = id => '「' + catalog.grace(id).name + '」';
+    if (from === origin.id) return '返回' + grace(origin.site.access.origin);
+    if (site && to === destination) return '从' + grace(site.access.origin) + '前往终点';
+    if (segment) return segment.first > segment.last ? '返回' + grace(segment.origin) : '从' + grace(segment.origin) + '前往终点';
+    return '从' + grace(from) + '前往' + grace(to);
+  }
+
+  // A preview identifies the doors on this exact directed span. Only a real walk
+  // can supply instructions or contribute a distance.
+  // 预查只用来找出选中方向上的门。步行指引和里程只能取自当前条件下能走的路线。
+  function inspect(from, to) {
+    const current = walk(from, to, permissions);
+    const locked = current.state !== 'available';
+    const path = locked ? walk(from, to, allGates) : current;
+    if (path.state !== 'available') return;
+    const gates = gateStatus(path.roads.flatMap(edge => edge.conditions ?? []), permissions);
+    for (const gate of gates) {
+      const first = path.roads.find(edge => edge.conditions?.includes(gate.id));
+      gate.leg = gateLeg(first);
+    }
+    return {...path, locked, gates};
+  }
+  const needsTerrain = terrain && terrain !== world;
+  const chooseTerrain = meters => ({...base, state: 'terrain', costs: {[terrain]: meters}});
+  const path = inspect(origin.id, destination);
+  if (path && !path.locked) {
+    const meters = Math.round(path.meters);
+    if (needsTerrain) return chooseTerrain(meters);
+    const parts = legs(path);
+    if (!parts.length) return stop('两处地点共用同一个落脚点。');
+    return {...base, state: 'march', meters, legs: parts, gates: path.gates};
+  }
+  if (needsTerrain && path) return chooseTerrain(null);
+  const blocked = path ? {...base, state: 'locked', gates: path.gates} : stop('目前找不到能从这里走完全程的路线。');
+
+  // Keep both approaches only if they can actually be walked. Between the two graces
+  // reuse the same terrain choices, directions and numbered markers as a grace trip.
+  // 首尾两段都能按指定方向走通时，才接入赐福之间已有的地形选项、文字走法和编号路标。
+  const from = origin.site.access.origin, to = site?.access.origin ?? destination;
+  const head = inspect(origin.id, from);
+  if (!head) return path ? blocked :
+    {...stop('从这处取物点无法沿原路返回出发赐福。'), noReturn: true};
+  if (from === to) return blocked;
+  const tail = site && inspect(to, destination);
+  if (site && !tail) return blocked;
+  const middle = graceWalk(network, from, to, {...selection, world: terrain ?? world});
+  const locked = head.locked || tail?.locked;
+  if (middle.state === 'terrain') {
+    const costs = {};
+    for (const [key, meters] of Object.entries(middle.costs)) {
+      if (!terrain || terrain === key) costs[key] = locked ? null : Math.round(head.meters + meters + (tail?.meters ?? 0));
+    }
+    return Object.keys(costs).length ? {...base, state: 'terrain', costs} : blocked;
+  }
+  if (!middle.waypoints?.length && (path || middle.state !== 'locked')) return blocked;
+  if (needsTerrain) return chooseTerrain(null);
+
+  // Report a shared seal once. A shorter alternative through another gate must
+  // not become a requirement for leaving the pickup or reaching the destination.
+  // 同一处封印只提示一次。捷径上的门不能成为取物点出发或抵达终点的前提。
+  const gates = [];
+  function add(rows, leg) {
+    for (const gate of rows ?? []) {
+      if (!gates.some(g => g.id === gate.id)) gates.push(leg ? {...gate, leg} : gate);
+    }
+  }
+  add(head.gates);
+  if (!middle.waypoints) add(middle.gates, gateLeg({from, to}));
+  add(tail?.gates);
+  if (locked || !middle.waypoints?.length) return {...base, state: 'locked', gates};
+  add(middle.gates, '另一条路线');
+  const points = middle.waypoints.slice();
+  if (head.roads.some(r => r.segment))
+    points.unshift({id: origin.id, name: origin.name, position: origin.position, walk: from, preview: legs(head)});
+  if (tail?.roads.some(r => r.segment)) {
+    points[points.length - 1] = {...points.at(-1), walk: destination, preview: legs(tail)};
+    points.push({id: destination, name: site.name, position: site.position});
+  }
+  return {...base, state: 'guided', waypoints: points, gates};
+}

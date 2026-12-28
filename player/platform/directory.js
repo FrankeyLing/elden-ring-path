@@ -18,6 +18,10 @@ export function directoryFor(catalog, sources) {
       groups.get(source.sourceId).sites.push(site);
     }
   }
+  function* approaches(origin) {
+    const groups = starts.get(origin);
+    if (groups) for (const group of groups.values()) yield* group.sites;
+  }
   function counts() {
     return Object.fromEntries([...starts].map(([id, groups]) => [id, groups.size]));
   }
@@ -88,5 +92,5 @@ export function directoryFor(catalog, sources) {
     }
     return groups;
   }
-  return {sites, counts, groupsFor, ledger};
+  return {sites, counts, groupsFor, approaches, ledger};
 }

@@ -1,16 +1,17 @@
 import {anchorValue} from '../views/landmarks.js';
 import {displayPart} from '../views/geometry.js';
 import {openEdition, webSource} from '../../core/dist/release/index.js';
-import {gateLabels, graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, readTrack, trailStop, travelBlock} from '../../core/dist/journey/index.js';
+import {graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, readTrack, trailStop, travelBlock} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
 import {directoryFor} from './directory.js';
+import {departureSite, gateStatus, onward} from './onward.js';
 import {createConnections} from './connections.js';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {legacyEntry, prepareLegacy, validSequence} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess, searchLimit, stagesFor} from './places.js';
 
-let edition, searchBudget, guide, catalog, network, book, directory, connections, walkNotices;
+let edition, graces, searchBudget, guide, catalog, network, book, directory, connections, walkNotices;
 const requests = new Map();
 const readings = new WeakMap();
 
@@ -36,6 +37,7 @@ async function open({root, pin, budget}, signal) {
 
 async function loadIndex(signal) {
   const data = await edition.registry('catalog', signal);
+  graces = data.graces;
   catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
   book = indexFeatured(await edition.registry('featured', signal), catalog);
   directory = directoryFor(catalog, data.sources);
@@ -140,7 +142,6 @@ async function networkForEdition(signal) {
   return network;
 }
 
-const gateNames = new Map(gateLabels());
 function travelConfirmation(graph, from, to, options) {
   const preview = graph.preview({...options, from, to}, options.world);
   if (!preview) return;
@@ -178,7 +179,7 @@ function inspectWalk(graph, from, to, world, opened, {pickup, segment = false}) 
 function graceWalk(graph, from, to, {world, opened}, pickup) {
   const facts = new Set(opened);
   const walk = inspectWalk(graph, from, to, world, facts, {pickup});
-  if (walk.gates) walk.gates = walk.gates.map(id => ({id, label: gateNames.get(id), open: opened?.includes(id)}));
+  if (walk.gates) walk.gates = gateStatus(walk.gates, facts);
   if (walk.waypoints) walk.waypoints = walk.waypoints.map((point, index, points) => {
     const place = point.name ? point : {...catalog.grace(point.id), ...point};
     const next = points[index + 1]?.id;
@@ -218,7 +219,7 @@ async function march({routeId, depart, origin: start, destination, world, then, 
       return {state: 'terrain', origin, item, costs: {intact: route.intact.cost, crater: route.crater?.cost}};
     if (route.state === 'available' && world) return {state: 'missing'};
     const edge = route.state === 'available' ? route.edge : route[world];
-    const gates = edge.conditions?.map(id => ({id, label: gateNames.get(id), open: opened?.includes(id)}));
+    const gates = edge.conditions && gateStatus(edge.conditions, new Set(opened));
     if (gates?.some(g => !g.open)) return {state: 'locked', origin, item, gates};
     walk = {meters: edge.cost, legs: [edge], gates};
   } else {
@@ -416,7 +417,14 @@ async function query(action, data, signal) {
       return {item, choices, tasks: catalog.sources(data).filter(row => !row.sites.length)};
     }
     case 'classes': return catalog.startingKit();
-    case 'detail': return detail(data, signal);
+    case 'departure': return departureSite(catalog, data);
+    case 'detail': {
+      const result = await detail(data, signal);
+      const {fromSite} = data.selection;
+      if (!fromSite) return result;
+      if (!['grace', 'resolved'].includes(result.state)) return {...result, departure: departureSite(catalog, fromSite)};
+      return onward({edition, network, catalog, graces, directory, graceWalk, assets: guide.assets}, result, data.selection, signal);
+    }
     case 'historical': return historical(data, signal);
     default: throw new TypeError('Unknown request');
   }
