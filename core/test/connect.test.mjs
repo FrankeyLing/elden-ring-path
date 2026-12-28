@@ -96,3 +96,15 @@ test('a reachable todo takes precedence and equal walks use stable location keys
   assert.deepEqual(rankConnections(rows).map(row => row.siteId), ['c', 'a', 'b']);
   assert.equal(rows[0].siteId, 'b');
 });
+
+test('a shared turn is allowed on the near side of a locked threshold only', async () => {
+  const start = await sample();
+  const near = await sample({id: 'near', points: [[0, 0, 0], [3, 0, 4], [3, 0, 9]]});
+  const across = await sample({id: 'across', points: [[0, 0, 0], [3, 0, 4], [3, 0, 9]]});
+  const match = connectFrom(start, false, (id, first, last) =>
+    first > last || first !== (id === 'near' ? 0 : 1));
+  assert.equal(match(near).to.point, 1);
+  assert.equal(match(across), undefined);
+  const closed = connectFrom(start, false, (_, first, last) => first < last);
+  assert.equal(closed(near), undefined);
+});

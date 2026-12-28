@@ -244,10 +244,13 @@ export function createConnections(edition, catalog, pickups, network) {
     if (only) nearby = nearby.length && target?.routeId && target.origin === origin ? [[only.siteId, target]] : [];
     // A common turn on the map cannot bridge two different versions of the ground.
     // 接续的两段必须属于当前地形，并且沿途封印已解除。
-    const ready = row => !network.pending(row?.routeId, input.world, context.mechanisms);
-    const choices = fromGrace || ready(access) ? nearby.filter(([, row]) => ready(row)) : [];
+    // Check a restart from the grace in full. For a shared turn, test doors on the traversed steps.
+    // 从赐福重新出发时核对整条路线。在岔口接续时只检查途中经过的门。
+    const ready = (row, span) => !network.pending(row?.routeId, input.world, context.mechanisms, span);
+    const partial = fromGrace ? undefined : [0, 0];
+    const choices = fromGrace || ready(access, partial) ? nearby.filter(([, row]) => ready(row, partial)) : [];
     const queue = candidates(catalog, choices, source, context);
-    const restart = queue.reduce((best, group) => !best || group.access.meters < best.access.meters ? group : best, null);
+    const restart = queue.filter(group => ready(group.access)).reduce((best, group) => !best || group.access.meters < best.access.meters ? group : best, null);
     return {...context, queue, restart};
   }
 
@@ -267,6 +270,7 @@ export function createConnections(edition, catalog, pickups, network) {
     async function read(access) {
       const track = await readTrack(edition, access.routeId, access.origin, signal);
       active();
+      network.checkThresholds(track.trace.id, track.stops.length);
       return track;
     }
 
@@ -274,7 +278,8 @@ export function createConnections(edition, catalog, pickups, network) {
     if (session.access?.routeId && !session.fromGrace && !session.start) {
       try {
         session.start = await read(session.access);
-        session.match = connectFrom(session.start);
+        session.match = connectFrom(session.start, false, (id, first, last) =>
+          !network.pending(id, input.world, session.mechanisms, [first, last]));
         if (!session.start.evidence.canDepart) session.queue = [];
       } catch {
         active();

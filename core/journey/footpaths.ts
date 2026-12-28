@@ -55,11 +55,12 @@ function junctions() {
   function roads(network: Network) {
     const best = new Map<string, Road>();
     for (const {id, walk, visits, depart} of lines) {
-      const conditions = network.requirements(id).gates;
+      network.checkThresholds(id, visits.at(-1)!.index + 1);
       function part(a: Visit, b: Visit) {
         const from = a.anchor.node, to = b.anchor.node;
         if (from === to) return;
         const cost = Math.abs(b.meters - a.meters);
+        const conditions = network.requirements(id, [a.index, b.index]).gates;
         const key = JSON.stringify([from, to, conditions]);
         const prior = best.get(key);
         const name = id + '/' + a.index + '/' + b.index;
@@ -74,6 +75,7 @@ function junctions() {
         if (depart && end.barriers === start.barriers) part(end, start);
         start = end;
       }
+      const conditions = network.requirements(id, [start.index, start.index]).gates;
       for (const site of walk.sites) {
         for (const edge of access(site, start.anchor.node, depart, conditions)) best.set(edge.id, edge);
       }

@@ -262,7 +262,7 @@ test('nearby battlefields and the two Loretta battles unlock independently', () 
     'flag:1042550800', 'flag:12030800', 'flag:12020800', 'flag:12010800', 'flag:12020850', 'flag:2047448500',
     'leyndell:pre-ash', 'flag:11008550', 'flag:34140550', 'flag:2048440800', 'flag:21020560',
     'flag:43010800', 'flag:2047350500', 'flag:22000800',
-    'flag:124', 'flag:21008542'];
+    'flag:124', 'flag:21008542', 'flag:330', 'flag:20018540'];
   for (const key of flags) {
     const book = {schema: 1, ...version, routes: {passage: ['gate', 'exit', 10, 1]},
       pairs: {gate: {exit: 'passage'}}, crater: {},

@@ -5,10 +5,17 @@ import type {Passage, TravelRules} from './passage.js';
 import {itineraryHints, type WaypointBook} from './waypoints.js';
 
 type Terrain = 'intact' | 'crater';
+type Threshold = [flag: string, from: number, to: number];
+type Span = readonly [first: number, last: number];
 type WalkBook = Readonly<{
   schema: 1;
   waypoints?: WaypointBook;
-  restrictions?: {gates: Record<string, string[]>; terrain: Record<string, Terrain>; returns?: Record<string, number>};
+  restrictions?: {
+    gates: Record<string, string[]>;
+    terrain: Record<string, Terrain>;
+    returns?: Record<string, number>;
+    thresholds?: Record<string, Threshold[]>;
+  };
   snapshotId: string;
   rulesVersion: string;
   pairs: Record<string, Record<string, string>>;
@@ -50,12 +57,24 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   const outgoing = new Map<string, Set<string>>();
   const variants = new Set<string>();
   const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
+  const thresholds = new Map(Object.entries(book.restrictions?.thresholds ?? {}));
   const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
   const known = new Map(gateLabels());
   const seals = new Set<string>();
   for (const [id, flags] of locks) {
     check(label(id) && Array.isArray(flags) && flags.length > 0 && flags.every(key => known.has(key)), 'walk gates');
     for (const flag of flags) seals.add(flag);
+  }
+  for (const [id, rows] of thresholds) {
+    check(label(id) && !Object.hasOwn(book.routes, id) && Array.isArray(rows) && rows.length, 'pickup thresholds');
+    for (const row of rows) {
+      check(Array.isArray(row) && row.length === 3, 'threshold');
+      const [flag, from, to] = row;
+      check(known.has(flag) && Number.isSafeInteger(from) && Number.isSafeInteger(to) &&
+        Math.min(from, to) >= 0 && Math.abs(from - to) === 1 &&
+        (from > to || locks.get(id)?.includes(flag)), 'threshold direction');
+      seals.add(flag);
+    }
   }
   for (const [id, state] of terrain)
     check(label(id) && (state === 'intact' || state === 'crater'), 'pickup terrain');
@@ -134,8 +153,25 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     });
   }
 
-  function requirements(id?: string) {
-    return {terrain: id ? terrain.get(id) : undefined, gates: id ? locks.get(id) ?? [] : []};
+  // A door applies only where the selected span crosses its locked side. Keep every
+  // other condition, including seals shared by the entire walk.
+  // 只有选中路段从锁门一侧穿过门槛才检查这扇门。整条路共用的封印等条件照常检查。
+  function requirements(id?: string, span?: Span) {
+    const ground = id ? terrain.get(id) : undefined;
+    const gates = id ? locks.get(id) ?? [] : [];
+    const doors = id && thresholds.get(id);
+    if (!doors || !span) return {terrain: ground, gates};
+    const [first, last] = span;
+    const required = new Set(gates);
+    for (const [flag] of doors) required.delete(flag);
+    for (const [flag, a, b] of doors) {
+      if (a < b ? first <= a && b <= last : first >= a && b >= last) required.add(flag);
+    }
+    return {terrain: ground, gates: [...required].sort()};
+  }
+
+  function checkThresholds(id: string, length: number) {
+    for (const [, a, b] of thresholds.get(id) ?? []) check(Math.max(a, b) < length, 'threshold outside track');
   }
 
   // Try the player's actual unlocks first. A preview must never mark a grace or open a gate.
@@ -183,8 +219,8 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     return {...walk, allowed, transfers, guided};
   }
 
-  function pending(id: string | undefined, world: Terrain | undefined, opened: ReadonlySet<string>) {
-    const required = requirements(id);
+  function pending(id: string | undefined, world: Terrain | undefined, opened: ReadonlySet<string>, span?: Span) {
+    const required = requirements(id, span);
     if (required.gates.some(flag => !opened.has(flag))) return 'seal';
     if (required.terrain && required.terrain !== world) return 'terrain';
     return undefined;
@@ -269,7 +305,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
-  return {rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, pending, direct,
+  return {rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
     walkingEdges: (world?: Terrain) => planners(world).entries.values(),
     byId: (id: string) => walks.get(id),
     returning: (id: string) => returns.get(id),

@@ -63,7 +63,8 @@ export function reverseStep({evidence, stops}: Track, index: number) {
   return {link, allowed: link ? link.reverse : evidence.parts[p.part]!.reverse};
 }
 
-export function connectFrom(start: Track, fromGrace = false) {
+export function connectFrom(start: Track, fromGrace = false,
+                            canCross?: (route: string, first: number, last: number) => boolean) {
   const junctions = new Map<string, Stop>();
   const {evidence, stops} = start;
   let rim = -1;
@@ -72,7 +73,7 @@ export function connectFrom(start: Track, fromGrace = false) {
     for (let i = fromGrace ? 0 : stops.length - 1; i >= 0; i--) {
       const p = stops[i]!;
       if (p.key && !junctions.has(p.key)) junctions.set(p.key, p);
-      if (!i) break;
+      if (!i || (canCross && !canCross(start.trace.id, i, i - 1))) break;
       const {link, allowed} = reverseStep(start, i);
       // Keep the reachable side of the first blocked crossing for the map.
       // 地图标出折返时最先受阻的位置，标记落在玩家能走到的这一侧。
@@ -87,6 +88,7 @@ export function connectFrom(start: Track, fromGrace = false) {
     let best;
     let distanceViaStart: number | undefined;
     for (let i = last; i >= 0; i--) {
+      if (i < last && canCross && !canCross(next.trace.id, i, i + 1)) break;
       const q = next.stops[i]!;
       const p = q.key ? junctions.get(q.key) : undefined;
       if (p && distance(p.position, q.position) < .001 && (!accept || accept(q))) {

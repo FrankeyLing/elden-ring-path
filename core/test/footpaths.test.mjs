@@ -102,3 +102,28 @@ test('junction identities survive repacking and insertion of unrelated routes', 
   edition.routeOrder = ids => [...ids].reverse();
   assert.deepEqual(await path(), before);
 });
+
+test('a one-sided door protects just its crossing, including inside a compressed span', async () => {
+  const {place, edition, book} = sample();
+  const hall = [[0, 0, 0], [2, 0, 0], [4, 0, 0], [6, 0, 0]];
+  place('entry', 'tower', [hall[0], hall[1], [2, 0, 1]]);
+  place('fern', 'tower', [...hall, [6, 0, 1]]);
+  place('lily', 'tower', [...hall, [6, 0, 2]]);
+  const door = 'flag:20018540';
+  book.restrictions.thresholds = {};
+  for (const id of ['route-fern', 'route-lily']) {
+    book.restrictions.gates[id] = [door];
+    book.restrictions.thresholds[id] = [[door, 1, 2]];
+  }
+  const net = await openFootpaths(edition, 'M00');
+  assert.equal(net.walk('tower', 'entry', none).meters, 3);
+  assert.equal(net.walk('entry', 'fern', none).state, 'blocked');
+  assert.equal(net.walk('tower', 'lily', none).state, 'blocked');
+  assert.equal(net.walk('fern', 'lily', none).meters, 3);
+  assert.equal(net.walk('lily', 'tower', none).meters, 8);
+  assert.equal(net.walk('entry', 'fern', new Set([door])).meters, 6);
+  book.restrictions.thresholds['route-fern'] = [[door, 4, 5]];
+  await assert.rejects(openFootpaths(edition, 'M00'), /threshold outside track/);
+  book.restrictions.thresholds['route-fern'] = [[door, 1, 3]];
+  await assert.rejects(openFootpaths(edition, 'M00'), /threshold direction/);
+});
