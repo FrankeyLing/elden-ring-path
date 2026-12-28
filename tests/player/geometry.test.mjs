@@ -93,6 +93,33 @@ test('correct each known sheet once and preserve unrelated registrations', () =>
   }
 });
 
+test('the map follows measured landings without moving steps or drawing unrecorded gaps', () => {
+  const footholds = [[3, 4, 1], [3, 1, 2]];
+  const trace = {
+    id: 'roof',
+    parts: [{points: [[0, 0, 0], [2, 0, 0]]}, {points: [[3, 1, 2], [5, 1, 2]]}],
+    guide: {labels: [], levels: ['Roof'], steps: [[0, 1, 0, '起跳', '', '', '', '衔接'], [1, 0, 0, '落脚']]},
+    receipt: {gaps: [{reason: 'stone_steps'}]},
+  };
+  const draw = () => walkView(trace, {origin, site});
+  const before = draw();
+  assert.deepEqual(before.lines[0].points, [[400, 300], [402, 300]]);
+  const gap = trace.receipt.gaps[0];
+  gap.footholds = footholds;
+  const after = draw();
+  assert.deepEqual(after.steps, before.steps);
+  assert.deepEqual(after.lines[0].points, [[400, 300], [402, 300], [403, 299], [403, 298]]);
+  assert.deepEqual(after.lines[1], before.lines[1]);
+  assert.equal(trace.parts[0].points.length, 2);
+  for (const bad of [[], [[3, 0, 2]], [[NaN, 3, 0], ...footholds]]) {
+    gap.footholds = bad;
+    assert.throws(draw, /Invalid footholds/);
+  }
+  gap.footholds = footholds;
+  trace.parts[1].frame = {point: [400, 300], layer: 'depths'};
+  assert.throws(draw, /Invalid footholds/);
+});
+
 test('a lift changes coordinate frames without connecting the lever to the walking line', () => {
   const trace = {
     id: 'walk-bridge',

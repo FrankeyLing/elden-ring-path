@@ -16,6 +16,8 @@
 
 从幽影之地的穆斯废墟出发，玩家可以跳下约 9.3 米高的岩台，前往古遗迹下方。如果目的地是波尼村，地图就会标出地道里的六次单向跳落和通往村口的长梯。其中最大落差约 14.5 米，请在起跳前补满生命。跳跃时机和落地伤害尚未在游戏中实测。
 
+沿艾拉克河下行时，地图会标出从洞窟到下游、再到青蓝海岸的落脚点。洞窟内第二次跳落的高差接近 16 米，请先补满生命。
+
 从[幽影城教区入口前往保藏库阁楼](https://frankeyling.github.io/elden-ring-path/?page=explore&from=grace_shadow_keep_church_district_entrance&destination=grace_shadow_keep_storehouse_loft)时，请顺着屋顶走到斜石梁，再分两次跳到环廊。乘升降机到内区后，可以从墙洞绕到外侧，再去阁楼。
 
 从[禁域前往洛德大升降机](https://frankeyling.github.io/elden-ring-path/?page=explore&from=grace_mountaintops_of_the_giants_forbidden_lands_forbidden_lands&destination=grace_grand_lift_of_rold)时，雾中的山路有两处断口。请下马，按手册标出的方向助跑起跳。返程的起跳位置也会标在地图上。
