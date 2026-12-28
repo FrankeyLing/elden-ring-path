@@ -18,6 +18,16 @@ test('a blocked return still has endpoints, without the outgoing route or step',
     {page: 'explore', origin: lake.id, destination: cliff.id, world});
 });
 
+test('a clipped leg keeps the full trip endpoints when swapping from either side', () => {
+  const origin = departureSite(catalog, site.siteId, item.id);
+  const leg = {page: 'guide', fromSite: origin.id, fromItem: item.id, itemId: 'key', siteId: 'door', world};
+  const branch = {origin, fromSite: origin.id, item: {id: 'key'}, site: {siteId: 'door'}};
+  const landmark = {id: 'fork', position: lake.position};
+  for (const preview of [{origin, item: landmark}, {origin: landmark, item: branch.item, site: branch.site}]) {
+    assert.deepEqual(reverseTrip(leg, {...preview, branch}), reverseTrip(leg, branch));
+  }
+});
+
 test('a selected drop survives a round trip through the same site', () => {
   const guide = {page: 'guide', origin: lake.id, itemId: item.id, siteId: site.siteId, world};
   const back = reverseTrip({...guide, mode: 'travel'}, {item, site, origin: cliff});

@@ -280,7 +280,7 @@ test('nearby battlefields and the two Loretta battles unlock independently', () 
 test('a spur belongs to the full trip endpoint, never an intermediate grace or pickup', () => {
   const version = {snapshotId: 'test', rulesVersion: facts.version};
   const low = {routeId: 'walk-low', part: 0, point: 1, anchor: 'fork', landmark: 'Junction'};
-  const high = {...low, routeId: 'walk-high', landmark: 'Cliff'};
+  const high = {...low, routeId: 'walk-high', landmark: 'Cliff', join: true};
   const spur = {...low, throughText: 'Stay on the main road.'};
   const rows = [
     ['ruins', 'church', 'Walk to the fork.', [], {before: spur, after: high}],
@@ -309,6 +309,10 @@ test('a spur belongs to the full trip endpoint, never an intermediate grace or p
   assert.throws(make, /ambiguous through directions/);
   rows[0][4] = {before: {...spur, throughText: ' '}};
   assert.throws(make, /trail endpoint/);
+  for (const trail of [{...spur, join: true}, {...high, join: 1}, {...high, part: 1}]) {
+    rows[0][4] = {before: trail};
+    assert.throws(make, /trail endpoint/);
+  }
 });
 
 test('guided previews expose both locks without recording them or changing the reachable set', () => {

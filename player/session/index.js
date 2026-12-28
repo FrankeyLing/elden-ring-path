@@ -17,6 +17,9 @@ function requireField(valid, field) {
 // 交换时只保留两处地点。路线、门槛和步骤编号都要按新方向重算。
 export function reverseTrip(location, detail) {
   if (!detail?.item || !['explore', 'guide', 'march'].includes(location.page)) return;
+  // A landmark only marks the end of the visible leg. Swap the original trip.
+  // 地标只是当前路段的端点，交换时仍使用整趟行程的起终点。
+  if (detail.branch) detail = detail.branch;
   const {origin, item, site, fromSite} = detail;
   const start = fromSite ?? location.origin ?? origin?.id;
   const pickup = site?.siteId;
@@ -119,7 +122,7 @@ function reading(value) {
     term: text, area: text, layer: value => ['all', 'M00', 'M01', 'M10'].includes(value), walkable: v => typeof v === 'boolean',
     overland: flag => typeof flag === 'boolean', unclaimed: flag => typeof flag === 'boolean', guided: flag => typeof flag === 'boolean',
     origins: flag => typeof flag === 'boolean', frequency: value => ['each', 'landmarks'].includes(value), folded: identifier, parentItem: identifier,
-    approach: identifier, closedMethods: value => Array.isArray(value) && value.every(identifier),
+    approach: identifier, branch: identifier, closedMethods: value => Array.isArray(value) && value.every(identifier),
     method: identifier, resume: flag => typeof flag === 'boolean', fromGrace: flag => typeof flag === 'boolean', replanned: flag => typeof flag === 'boolean', sharedStep: index, recipe: text, focusId: identifier, query: text, previewId: identifier, step: index,
   };
   for (const [key, item] of Object.entries(value)) {
@@ -142,10 +145,10 @@ function reading(value) {
           location.itemId?.startsWith('grace_') && !location.siteId;
         requireField(location.page === 'shared' || graceTrip ||
           (location.page === 'guide' && location.itemId && location.siteId), key);
-        const {camera, frequency, sharedStep} = guide.view;
+        const {camera, frequency, sharedStep, branch} = guide.view;
         requireField(camera && Object.keys(guide.view).every(field =>
-          ['camera', 'frequency', 'sharedStep'].includes(field)), key);
-        lookup.guide = Object.freeze({location, view: reading({camera, frequency, sharedStep})});
+          ['camera', 'frequency', 'sharedStep', 'branch'].includes(field)), key);
+        lookup.guide = Object.freeze({location, view: reading({camera, frequency, sharedStep, branch})});
       }
       view.lookup = Object.freeze(lookup);
     } else {

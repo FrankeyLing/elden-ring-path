@@ -170,10 +170,11 @@
 
 .erm-list {
   position: absolute;
-  left: calc(var(--erm-left) + 12px);
-  bottom: calc(var(--erm-bottom) + 12px);
-  max-height: min(calc(100% - var(--erm-bottom) - var(--erm-top) - 16px), 300px);
-  max-width: min(320px, calc(100% - var(--erm-left) - var(--erm-right) - 28px));
+  z-index: 3;
+  box-sizing: border-box;
+  width: 252px;
+  overflow-wrap: anywhere;
+  scroll-padding-top: 44px;
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--erm-plate);
@@ -182,7 +183,9 @@
   border-radius: 5px;
   touch-action: pan-y;
 }
-.erm-list button { width: 100%; padding: 8px 16px; justify-items: start; text-align: left; }
+.erm-list button { width: 100%; padding: 8px 12px; justify-items: start; text-align: left; }
+.erm-pin[aria-expanded="true"] .erm-label { display: none; }
+.erm-pin[aria-expanded="true"] .erm-face { outline: 2px solid #fff0b9; outline-offset: 3px; }
 .erm-list button:first-child { position: sticky; top: 0; background: #332f25; color: #f4db9a; }
 @media (prefers-reduced-motion: reduce) {
   .erm-face { transition: none; }

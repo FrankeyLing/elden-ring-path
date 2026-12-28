@@ -64,11 +64,12 @@ main { flex: 1; position: relative; isolation: isolate; min-height: 0; }
 #handle { border-bottom: 1px solid var(--rim); padding: 3px 9px; color: var(--gold); user-select: none; }
 #handle span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 8px; font-size: .9rem; letter-spacing: .1em; }
 #handle button { padding: 0; width: 42px; font: 1.5rem/1 system-ui; }
-#handle #swap {
+#handle :is(#swap, #clearTrip) {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   width: auto; padding-inline: 10px; color: var(--jade); font: 600 .9rem/1.2 system-ui;
 }
-#handle #swap:active { background: #b2e4d324; }
+#handle #clearTrip { padding-inline: 6px; color: var(--gold); }
+#handle :is(#swap, #clearTrip):active { background: #b2e4d324; }
 #handle [data-action="expand"] { display: none; }
 #page { padding: 20px 21px max(28px, env(safe-area-inset-bottom)); overflow: auto; overscroll-behavior: contain;
   scrollbar-color: #d8c49166 transparent; scrollbar-width: thin; overflow-wrap: anywhere; }
@@ -124,10 +125,17 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 @media (max-width: 540px) {
   form { padding-left: 10px; gap: 6px; }
   .brand svg { width: 30px; }
+  #handle { padding-inline: 3px; }
+  #handle span { margin-inline: 3px; }
+  #handle #swap { padding-inline: 5px; }
+  #handle :is(#swap, #clearTrip) { font-size: min(.9rem, 5vw); }
   header { padding: 6px 9px; gap: 8px; }
-  header nav [data-action="home"], form button { display: none; }
-  nav button { font-size: .86rem; padding: 3px 4px; }
+  form button { display: none; }
+  nav button { font-size: .9rem; padding: 3px 6px; }
   #page h1 { font-size: 1.55rem; }
+}
+@media (max-width: 22rem) {
+  #handle #swap svg { display: none; }
 }
 @media (max-height: 470px) {
   header { padding-block: 3px; }

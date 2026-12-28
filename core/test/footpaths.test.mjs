@@ -175,3 +175,51 @@ test('a selected pickup keeps the hall key and the return latch on opposite side
     assert.equal(walk(from, to, none).state, 'blocked');
   }
 });
+
+async function approach(change = () => {}) {
+  const {place, edition, book, routes} = sample();
+  const start = [0, 0, 0], fork = [2, 0, 0];
+  place('seed', 'tower', [start, fork, [3, 0, 0]]);
+  place('path', 'tower', [start, fork, [4, 0, 0]]);
+  for (const {trace} of routes.values()) trace.guide = {steps: [[0]]};
+  change(routes.get('route-path'), book);
+  const {graces, sources} = await edition.registry('catalog');
+  const network = graceNetwork(book, version, graces.map(g => g.id), null);
+  const sites = sources[0].sites.slice(0, 1);
+  const paths = await selectedFootpaths(edition, network, {layer: 'M00', graces, sites});
+  const ref = {routeId: 'route-path', part: 0, point: 2, anchor: 'mark-4', landmark: '坡脚', join: true};
+  const before = paths.walk('seed', 'tower', none).roads, after = paths.walk('tower', 'seed', none).roads;
+  return {...paths, before, after, ref};
+}
+
+test('a reviewed landmark joins both ends of a pickup at the last shared approach anchor', async () => {
+  const {meetTrail, before, after, tracks, ref} = await approach();
+  assert.equal(await meetTrail(before, 'tower', {...ref, join: undefined}, 'before'), undefined);
+  assert.equal(await meetTrail(before, 'tower', ref, 'after'), undefined);
+  assert.equal(await meetTrail(before, 'bridge', ref, 'before'), undefined);
+  assert.equal(tracks.has(ref.routeId), false);
+  const out = await meetTrail(before, 'tower', ref, 'before');
+  const back = await meetTrail(after, 'tower', ref, 'after');
+  assert.deepEqual(out.position, [4, 0, 0]);
+  const spans = result => result.segments.map(s => [s.routeId, s.first, s.last]);
+  assert.deepEqual(spans(out), [['route-seed', 2, 1], ['route-path', 1, 2]]);
+  assert.deepEqual(spans(back), [['route-path', 2, 1], ['route-seed', 1, 2]]);
+  const near = {...ref, point: 1, anchor: 'mark-2'};
+  assert.deepEqual(spans(await meetTrail(before, 'tower', near, 'before')), [['route-seed', 2, 1]]);
+  await assert.rejects(meetTrail(before, 'tower', {...ref, anchor: 'mark-0'}, 'before'), /trail anchor/);
+});
+
+test('later crossings, different heights, restricted paths and actions keep the grace detour', async () => {
+  for (const change of [
+    ({evidence}) => { evidence.parts[0].anchors[0] = null; },
+    ({evidence}) => { evidence.parts[0].floor = 'upper'; },
+    ({evidence}) => { evidence.parts[0].reverse = false; },
+    ({trace}) => { trace.parts[0].points[1] = [2, 1, 0]; },
+    ({trace}) => { trace.guide.steps[0][7] = 'door'; },
+    (_, book) => { book.restrictions.gates['route-path'] = [seal]; },
+    (_, book) => { book.restrictions.terrain['route-path'] = 'crater'; },
+  ]) {
+    const {meetTrail, before, ref} = await approach(change);
+    assert.equal(await meetTrail(before, 'tower', ref, 'before'), undefined);
+  }
+});

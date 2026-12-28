@@ -2,7 +2,8 @@ import {check, label} from './contract.js';
 import type {Passage} from './passage.js';
 import {createPlanner, type Search} from './solve.js';
 
-type Trail = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string; throughText?: string}>;
+export type Trail = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string;
+  throughText?: string; join?: true}>;
 type Margins = Readonly<{before?: Trail; after?: Trail}>;
 type Instruction = {directions: string; requires: string[]; trails?: Margins};
 
@@ -13,6 +14,7 @@ function validateTrails(trails: Margins, bothLocated: boolean) {
   for (const trail of Object.values(trails)) {
     check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
       && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText))
+      && (!Object.hasOwn(trail, 'join') || (trail.join === true && !trail.throughText && trail.part === 0))
       && Number.isSafeInteger(trail.part) && trail.part >= 0
       && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
   }

@@ -241,7 +241,7 @@ export function terrain(page, detail) {
 export function march(page, detail, walk, active, choose) {
   const {origin, item, meters, then, continuation} = detail;
   const {steps} = walk;
-  const heading = detail.fromSite ? '从取物点出发' : '赐福间步行';
+  const heading = detail.branch ? '沿路标步行' : detail.fromSite ? '从取物点出发' : '赐福间步行';
   page.replaceChildren(...title(item.name, heading + '  /  ' + (detail.site.area ?? item.area),
     departureLabel(origin) + '  ·  ' + meters + ' 米  ·  ' + steps.length + ' 步'));
   if (active == null || active + 1 === steps.length) pickupRequirement(page, detail);
@@ -254,7 +254,8 @@ export function march(page, detail, walk, active, choose) {
     if (continuation) page.append(actions(button('继续查看物品攻略', 'continue-item')));
     if (detail.fromSite && continuation)
       page.append(actions(button('从这里出发', 'from-site', continuation.siteId)));
-    else page.append(actions(button('从这里步行到其他赐福', 'depart', item.id)));
+    else if (!detail.branch) page.append(actions(button('从这里步行到其他赐福', 'depart', item.id)));
+    if (detail.branch) page.append(actions(button('返回整趟行程', 'back')));
   }
   if (active == null) stepList(page, steps);
 }

@@ -141,19 +141,29 @@ function hasGuide(detail) {
   return Boolean(detail?.target || (detail?.fromSite && detail.state === 'march'));
 }
 
+// A shared route or a single branch keeps the parent trip's address as steps change.
+// 查看分享路线或行程中的一段时，翻步只更新阅读位置，保留原行程的地址。
+function localSteps(detail) {
+  return Boolean(detail?.shared || detail?.branch);
+}
+
+function stepIndex({location, view}, detail) {
+  return localSteps(detail) ? view.sharedStep : location.section;
+}
+
 // Keep the reading place in this tab only, even across a nested lookup and reload.
 // 临时查询即使翻页或刷新，也只在本标签页保留原行程的阅读位置。
 function readingPlace() {
   const {location, view} = session.current;
   if (!hasGuide(current) || !lastWalk?.steps.length || (view.lookup && !current.fromSite)) return view.lookup;
   const target = current.target ?? current.continuation;
-  const index = current.shared ? view.sharedStep : location.section;
+  const index = stepIndex(session.current, current);
   const part = lastWalk.steps[index];
   const step = part ? '第 ' + (index + 1) + ' 步 · ' + part.title :
     current.site.name + ' · 共 ' + lastWalk.steps.length + ' 步';
   const guide = {
-    location: current.shared ? location : {...location, page: target ? 'guide' : 'explore', ...target},
-    view: {camera: waypoint.camera(), frequency: view.frequency, sharedStep: view.sharedStep},
+    location: localSteps(current) ? location : {...location, page: target ? 'guide' : 'explore', ...target},
+    view: {camera: waypoint.camera(), frequency: view.frequency, sharedStep: view.sharedStep, branch: view.branch},
   };
   return {depth: session.depth, name: current.item.name, step, guide};
 }
@@ -290,7 +300,7 @@ function step(index) {
   if (index != null && !lastWalk.steps[index]) return;
   waypoint.clear();
   const {location, view} = session.current;
-  if (current.shared) session.remember({sharedStep: index, panel: 'reading'});
+  if (localSteps(current)) session.remember({sharedStep: index, panel: 'reading'});
   else session.replace({...location, ...current.target, section: index},
     {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned, lookup: view.lookup});
   const layer = lastWalk.steps[index]?.layer ?? current.site.position.layer;
@@ -386,6 +396,22 @@ async function findConnections(task, cursor) {
   next.plot(map, continuation, plane, !!view.camera);
 }
 
+// Reopen only the retained spans in this trip. A landmark has no separate grace route.
+// 逐步引导直接使用本次行程保留的路段。地标没有独立的赐福路线。
+function branchDetail(detail, branch) {
+  if (!branch || detail?.state !== 'guided') return detail;
+  const points = detail.waypoints;
+  const index = points.findIndex(p => p.branch && p.id === branch);
+  if (index < 0) return detail;
+  const origin = points[index], legs = origin.preview;
+  const finish = points[index + 1], tail = finish.id === detail.destination;
+  const meters = Math.round(legs.reduce((n, {part}) => n + part.trace.guide.length, 0));
+  const trip = {origin: detail.origin, item: detail.item, site: detail.site, fromSite: detail.fromSite};
+  return {state: 'march', branch: trip, fromSite: detail.fromSite, origin, legs, meters,
+    item: tail ? detail.item : finish, site: tail ? detail.site : finish,
+    continuation: tail ? detail.continuation : undefined, requirement: tail ? detail.requirement : undefined};
+}
+
 async function readEntry({location, view}, task) {
   const {siteId, sourceId, claimId} = location;
   const itemId = location.itemId ?? location.destination;
@@ -403,7 +429,7 @@ async function readEntry({location, view}, task) {
     ? await session.load('march/' + selection.revision, signal => request('march', {...location, opened: selection.opened}, signal))
     : itemId && await session.load('item/' + lookup, signal => request('detail', {...ref,
       selection: {...selection, used: progress.usedPlaces(), claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
-  return {selection, detail};
+  return {selection, detail: branchDetail(detail, view.branch)};
 }
 
 async function gracePart(edge) {
@@ -524,7 +550,7 @@ async function restoreGuide(guide, task) {
   await setPlane(view.camera.plane);
   if (task !== revision) return false;
   map.restore(view.camera);
-  drawWalk(detail, walk, detail.shared ? view.sharedStep : location.section, true, view);
+  drawWalk(detail, walk, stepIndex(guide, detail), true, view);
   return true;
 }
 
@@ -616,7 +642,7 @@ async function showEntry(entry, task, retain) {
       session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
       toast('原走法当前不可用，已打开同一地点的当地攻略。');
     }
-    let reading = detail.shared ? view.sharedStep : session.current.location.section;
+    let reading = stepIndex(session.current, detail);
     if (view.resume && !detail.shared && !detail.legs) {
       const run = guidance(lastWalk.steps, progress.value('journey', detail.site.siteId), view.frequency);
       reading = run.last >= 0 ? run.last : run.next;
@@ -659,6 +685,8 @@ async function render(entry, retain = false) {
   const {location, view} = entry;
   if (!retain) map.setRelief({world: location.world, grace: location.destination ?? location.origin});
   $('swap').hidden = true;
+  $('clearTrip').hidden = !['explore', 'graces', 'guide', 'march'].includes(location.page) ||
+    !(location.origin || location.fromSite || location.destination || location.siteId || location.routeId);
   current = lastWalk = nearby = continuation = overview = null;
   delete $('map').dataset.overview;
   clearTimeout(scrollTimer);
@@ -713,7 +741,7 @@ function search(text, offset = 0, replace = false) {
 function reportSave(status) {
   if (current?.target && lastWalk) {
     const y = page.scrollTop;
-    showGuide(current.shared ? session.current.view.sharedStep : session.current.location.section);
+    showGuide(stepIndex(session.current, current));
     page.scrollTop = y;
   }
   else if ((current?.choices && session.current.location.page !== 'graces') || continuation) {
@@ -755,7 +783,7 @@ async function act(action, id, element) {
   if (action === 'restart') return location.reload();
   if (!session) return;
   const {location: target, view} = session.current;
-  const section = target.page === 'shared' ? view.sharedStep : target.section;
+  const section = stepIndex(session.current, current);
   switch (action) {
     case 'swap': {
       const trip = reverseTrip(target, current);
@@ -828,7 +856,7 @@ async function act(action, id, element) {
       const {status} = await progress.change('journey', selected.site.siteId, id);
       if (status === 'saved') progress.rememberTrip(selected, target, view.frequency);
       reportSave(status);
-      const here = current?.shared ? session.current.view.sharedStep : session.current.location.section;
+      const here = stepIndex(session.current, current);
       if (task === revision && section === here && status === 'saved')
         step(guidance(lastWalk.steps, id, view.frequency).next);
       return;
@@ -856,6 +884,8 @@ async function act(action, id, element) {
       const leg = guide?.some(point => point.id === from && point.walk === to)
         || current?.travel?.steps?.some(step => step.kind === 'walk' && step.from.id === from && step.to.id === to);
       if (leg && current?.fromSite) {
+        if (guide?.some(p => p.branch && p.id === from && p.walk === to))
+          return visit(target, {branch: from, panel: 'reading'});
         if (from === current.fromSite) return selectGrace(to);
         if (to === current.destination && current.continuation)
           return visit({page: 'guide', ...current.continuation, world: target.world});
@@ -934,7 +964,9 @@ async function act(action, id, element) {
     case 'origin': return changeOrigin(id);
     case 'end': return selectGrace(id);
     case 'drop-origin': return visit({...target, origin: undefined, fromSite: undefined, fromItem: undefined}, {...view, guided: false, origins: false}, true);
-    case 'reset-origin': return visit(home, {camera: map.camera()}, true);
+    case 'reset-origin':
+      map.highlight(null);
+      return visit({...home, world: target.world}, {camera: map.camera(), panel: 'reading'}, true);
     case 'toggle-grace':
       reportSave((await progress.change('grace', id)).status);
       return render(session.current);

@@ -2,7 +2,12 @@ import {check, label} from './contract.js';
 import type {OpenEdition} from '../release/index.js';
 
 type Point = readonly [number, number, number];
-type Trace = {id: string; parts: readonly {points: readonly Point[]}[]};
+type Trace = {
+  id: string;
+  parts: readonly {points: readonly Point[]; frame?: unknown}[];
+  receipt?: {crossMap?: boolean; bridgeStop?: unknown; approachOnly?: boolean};
+  guide?: {steps: readonly (readonly unknown[])[]};
+};
 type Link = {forward: boolean; reverse: boolean; kind: string; meters: number; rise: number; offsetY?: number};
 type Proof = {
   routeId: string;
