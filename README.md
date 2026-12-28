@@ -1,5 +1,7 @@
 # 交界地行路图 · 玩家程序
 
+从龙洞往外走，地图会显示通往洞口内侧转弯处的步行轨迹。从隐匿之地往幽影城走时，玩家可以沿实线走到西坡坡脚，再按编号查看密道的通行条件。
+
 [打开交界地行路图](https://frankeyling.github.io/elden-ring-path/) · [开发工具](https://github.com/FrankeyLing/elden-ring-path-tools) · [验收用例](https://github.com/FrankeyLing/elden-ring-path-checks)
 
 在塔之镇，从民宅小祭坛到舞台前方的 507 米路线有 24 步。玩家沿实线走到梯子旁就能查看攀爬提示，到了屋顶可以分别核对两次跳跃的起跳点和落脚点。这条路线只登记了前往舞台的走法。
