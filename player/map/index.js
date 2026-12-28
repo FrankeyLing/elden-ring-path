@@ -150,7 +150,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
 
   function choose(id) {
     selected = id;
-    paint();
+    // Keep the turn above the reading sheet when the player zooms in with the buttons.
+    // 以文字路标的实际转角为中心，避免按键放大时让转角落到阅读面板下方。
+    const pin = features.find(item => item.id === id);
+    if (pin?.kind === 'directions') move(pin.anchor, scale, true);
+    else paint();
     onSelect?.(id);
   }
 

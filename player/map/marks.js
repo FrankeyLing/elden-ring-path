@@ -159,6 +159,7 @@ export function drawLines(ctx, lines, project) {
       else {
         path.lineTo(...next);
         segments.push([previous, next]);
+        if (kind === 'directions') traveled += Math.hypot(next[0] - previous[0], next[1] - previous[1]);
         if (kind === 'active' || kind === 'both') {
           const dx = next[0] - previous[0], dy = next[1] - previous[1];
           const length = Math.hypot(dx, dy);
@@ -177,6 +178,9 @@ export function drawLines(ctx, lines, project) {
       previous = next;
     }
     ctx.setLineDash(kind === 'directions' ? [1, 10] : kind === 'preview' ? [6, 7] : []);
+    // Center a lone dot so the casing of the adjoining walk cannot cover it.
+    // 短虚线只够画一个点时，将点放在中间，避开相邻实线的描边。
+    if (kind === 'directions' && traveled < 15) ctx.lineDashOffset = -Math.max(0, (traveled - 1) / 2);
     const stroke = (width, color) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
@@ -186,6 +190,7 @@ export function drawLines(ctx, lines, project) {
     stroke(7, '#2d231c');
     stroke(kind === 'active' ? 4.5 : 3.4, colors[kind]);
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
     if (before === arrows.length && fallback) arrows.push(fallback);
   }
   // A short shared edge can be hidden by the wider casing of the next return leg.
