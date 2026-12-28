@@ -1,5 +1,6 @@
 import {createSession, historicalLocation} from './session/index.js';
 import {createMap} from './map/index.js';
+import {routeRelief} from './map/sheets.js';
 import {startClient} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
 import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js';
@@ -29,6 +30,7 @@ let revision = 0, scrollTimer, noticeTimer, searchTimer;
 let plane, loadingPlane;
 let keepingGuide = false;
 const map = createMap($('map'), {
+  request,
   onHover(id) {
     page.querySelector('[data-hover]')?.removeAttribute('data-hover');
     if (!id?.startsWith('site:')) return;
@@ -222,28 +224,33 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
   if (walk.markers) pins.push(...walk.markers.filter(m => m.layer === plane));
   walk.steps.forEach((s, i) => {
     if (!s.point || s.layer !== plane) return;
-    const landing = walk.steps[i - 1]?.recall;
+    const prior = walk.steps[i - 1];
+    const landing = prior?.crossing && prior.routeId === s.routeId && s.part === prior.part + 1 && s.pointId === 0;
     if (s.recall) pins.push({id: 'recall:' + i, kind: 'landmark', label: s.recallLabel, point: s.recall});
-    if (s.crossing || landing || i === active) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
+    if (s.crossing || landing || (active != null && Math.abs(i - active) <= 1)) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
       label: (i + 1) + ' · ' + (s.label || s.title), point: s.point, stepNumber: i + 1});
   });
   if (approach) pins.push(...approach.pins.filter(pin => pin.layer === plane));
   map.setPins(pins);
+  map.setRelief({world: session.current.location.world, grace: origin.id, ...routeRelief(walk, active, plane)});
   const here = walk.steps[active]?.layer === plane && walk.steps[active].point;
   map.highlight(here ? 'step:' + active : null);
   const {frequency} = view;
   const run = frequency && guidance(walk.steps, progress.value('journey', site.siteId), frequency);
-  const tail = run ? guidedLines(walk, run) : walk.lines;
+  const tail = run || active != null ? guidedLines(walk, run, active) : walk.lines;
   const lines = (approach ? [...approach.lines, ...tail] : tail).filter(line => line.layer === plane);
   map.setLines(lines);
   if (restore) return;
-  if (here) map.focus(here, 6);
-  else if (pins.length || lines.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
+  if (here) {
+    const next = walk.steps[active + 1];
+    const range = next?.layer === plane && next.point ? [here, next.point] : [here];
+    map.fit(range, {padding: 68, maxZoom: 12});
+  } else if (pins.length || lines.length) map.fit([...pins.map(p => p.point), ...lines.flatMap(line => line.points)], {padding: 58, maxZoom: 4});
 }
 
 function showGuide(section) {
-  if (current.state === 'march') return ui.march(page, current, lastWalk, section);
-  ui.guide(page, current, lastWalk, section, progress, session.current.view);
+  if (current.state === 'march') return ui.march(page, current, lastWalk, section, step);
+  ui.guide(page, current, lastWalk, section, progress, session.current.view, step);
 }
 
 function step(index) {
@@ -520,6 +527,7 @@ async function showEntry(entry, task, retain) {
     page.replaceChildren(ui.node('p', '此目标已撤回，请重新搜索。'), ui.button('回到地图', 'home'));
   } else if (detail.state === 'grace') {
     const g = detail.item;
+    map.setRelief({world: location.world, grace: g.id});
     map.setPins(gracePins());
     if (position && !restore) {
       const start = graceById.get(location.origin)?.position;
@@ -594,6 +602,7 @@ async function render(entry, retain = false) {
   graces.invalidate();
   const task = ++revision;
   const {location, view} = entry;
+  if (!retain) map.setRelief({world: location.world, grace: location.destination ?? location.origin});
   current = lastWalk = nearby = continuation = overview = null;
   delete $('map').dataset.overview;
   clearTimeout(scrollTimer);
@@ -1065,6 +1074,7 @@ async function start() {
       await setPlane(grace.position.layer);
       if (task !== revision) return;
       graces.syncMap();
+      map.setRelief({world: session.current.location.world, grace: grace.id});
       map.focus(grace.position.point, 1.3);
     },
   });

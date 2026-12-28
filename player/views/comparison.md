@@ -4,6 +4,14 @@ The planner supplies both options for the same pickup. `panel.js` passes the sel
 
 规划器会为同一个领取点返回两种走法。`panel.js` 把当前步骤、机关状态和剩余的钥匙需求交给 `comparison.js`。玩家选中走法后，下方的详细步骤就会切换。暂时无法选用的走法会显示规划器给出的原因。
 
+The elevation chart follows the selected walk. Drag to preview a step, then release to center the map on it. Arrow keys move one step at a time. Selecting a map marker moves the chart cursor without confirming arrival.
+
+沿途高差图会跟随选中的走法。玩家可以拖动光标预览步骤，松手后地图就会定位到该步。方向键可以逐步查看。点击地图上的步骤标记也会移动光标，玩家确认到达后才会更新进度。
+
+`geometry.js` uses the same ground points and footholds as the map. Each leg ends at the distance shown in the guide. Across map frames the chart uses the measured rise, as the two frames can use different height origins. `elevation.js` leaves a gap at transfers and missing heights.
+
+`geometry.js` 与地图共用地面轨迹和落脚点，每段终点的里程都与攻略一致。因为相邻地图的高度基准可能不同，跨图时会按连接记录中的实测高差换算。`elevation.js` 会在转场和缺少高度记录的地方断开曲线。
+
 The origin picker runs the same planner in reverse, including the departure and landing restrictions on transfers. Each distance includes the final pickup leg. The list distinguishes measured walks, directions without a continuous trace, and routes through lit graces.
 
 玩家更换起点时，规划器会从当地赐福反向查找可用的出发地，同时核对传送方向和点亮记录。列表会分别标出完整步行、分段走法和经已点亮赐福中转的行程。显示的距离包含领取末段。

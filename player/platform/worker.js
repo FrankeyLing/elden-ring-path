@@ -359,6 +359,10 @@ async function query(action, data, signal) {
       return true;
     case 'open': return open(data, signal);
     case 'catalog': return loadIndex(signal);
+    case 'terrain': {
+      if (data !== 'index' && !/^[a-f0-9]{64}$/.test(data)) throw new Error('Unknown terrain tile');
+      return edition.resource('terrain/' + data, signal);
+    }
     case 'plane': return edition.resource('maps/' + guide.assets[data][0].slice('/assets/maps/'.length), signal);
     case 'search': return catalog.search(data.text, data.filters, data.offset);
     case 'walking-destinations':

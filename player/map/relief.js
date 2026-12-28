@@ -1,0 +1,159 @@
+import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, smooth} from './sheets.js';
+import {reliefCache} from './relief-cache.js';
+
+function controls(root, change) {
+  const bar = document.createElement('div');
+  bar.className = 'erm-relief';
+  bar.hidden = true;
+  bar.innerHTML = '<select aria-label="地形高度"></select>' +
+    '<select aria-label="室内画风"><option value="survey">青灰测绘</option><option value="paper">暖纸蚀刻</option></select>';
+  const [level, style] = bar.children;
+  const ruler = document.createElement('div');
+  ruler.className = 'erm-ruler';
+  ruler.hidden = true;
+  root.append(bar, ruler);
+  let previous;
+  bar.onchange = () => change(level.value);
+  return {
+    update(options, current, indoor, scale, enabled) {
+      bar.hidden = !enabled || (!indoor && options.length <= 1);
+      style.hidden = !indoor;
+      level.hidden = options.length <= 1;
+      const signature = options.map(o => o.id + o.name).join('|');
+      if (signature !== previous) {
+        level.replaceChildren(...options.map(o => new Option(o.name, o.id)));
+        previous = signature;
+      }
+      level.value = current;
+      const unit = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(n => n * scale >= 36);
+      ruler.hidden = !unit || !enabled;
+      if (!ruler.hidden) {
+        ruler.style.width = Math.round(unit * scale) + 'px';
+        if (ruler.textContent !== unit + ' 米') ruler.textContent = unit + ' 米';
+      }
+      return indoor && style.value === 'survey';
+    },
+    hide() { bar.hidden = ruler.hidden = true; },
+  };
+}
+
+function covers(plate, {left, top, right, bottom, scale}) {
+  return plate && plate.left <= left && plate.top <= top && plate.right >= right && plate.bottom >= bottom &&
+    scale / plate.scale > .83 && scale / plate.scale < 1.22;
+}
+
+export function createRelief(root, request, paint) {
+  if (!request || typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') return;
+  const surface = document.createElement('canvas');
+  surface.className = 'erm-etching';
+  surface.setAttribute('aria-hidden', 'true');
+  root.querySelector('.erm-marks').before(surface);
+  const ctx = surface.getContext('bitmaprenderer');
+  if (!ctx) return;
+  const tool = controls(root, id => { choice = id; paint(); });
+  let cache, index, loading, retry = 0, disabled = false, plane, source, rows;
+  let context = {}, choice, plate, scope, debounce, lastPaint = 0;
+
+  function hide() {
+    surface.hidden = true;
+    tool.hide();
+    scope = undefined;
+    cache?.visible([]);
+    delete root.dataset.relief;
+  }
+  function destroy() {
+    disabled = true;
+    clearTimeout(debounce);
+    loading?.abort();
+    cache?.destroy();
+    cache = null;
+    hide();
+  }
+  function display(view, bitmap) {
+    if (view.scope !== scope || disabled) return bitmap.close();
+    surface.width = bitmap.width;
+    surface.height = bitmap.height;
+    ctx.transferFromImageBitmap(bitmap);
+    plate = view;
+    lastPaint = performance.now();
+  }
+  function prepare() {
+    if (loading || performance.now() < retry) return;
+    loading = new AbortController();
+    request('terrain', 'index', loading.signal).then(bytes => {
+      if (disabled) return;
+      const data = JSON.parse(new TextDecoder().decode(bytes));
+      if (data.version !== 1 || !Array.isArray(data.tiles)) throw new Error('Unsupported terrain index');
+      cache = reliefCache(request, paint, display, destroy);
+      index = data;
+      paint();
+    }).catch(() => { retry = performance.now() + 5000; }).finally(() => { loading = null; });
+  }
+
+  // A completed plate follows the live camera while the next one is being drawn.
+  // 手势移动时按实时视野变换旧图，新图绘好后原地接替。
+  function update({id, center, x, y, width, height, density, scale, native}) {
+    if (disabled) return;
+    if (native < .58) return hide();
+    if (!index) return prepare();
+    if (plane !== id || source !== context.world) {
+      plane = id;
+      source = context.world;
+      rows = sheetsFor(index.tiles, id, source);
+    }
+    const [scene, altitude] = index.graces?.[context.grace] ?? [];
+    const here = {...context, scene, height: context.height ?? (context.frame ? undefined : altitude)};
+    const sheet = localSheet(rows, here, center);
+    const indoor = sheet?.kind === 'scene';
+    const w = width / scale, h = height / scale;
+    const left = -x / scale, top = -y / scale, right = left + w, bottom = top + h;
+    const extent = t => distanceTo(center, t.bounds);
+    const nearby = sheet ? [sheet] : rows.filter(t => {
+      const [l, u, r, b] = t.bounds;
+      return t.kind !== 'scene' && l <= right + 140 && r >= left - 140 && u <= bottom + 140 && b >= top - 140;
+    }).sort((a, b) => extent(a) - extent(b)).slice(0, 48);
+    if (!nearby.length) return hide();
+    const tiles = cache.visible(nearby);
+    const opacity = fadeAt(native) * (sheet ? 1 - smooth(extent(sheet) / 90) : 1);
+    const options = heightOptions(here, sheet, nearby.slice(0, 4));
+    const selected = options.find(o => o.id === choice) ?? options[0];
+    const cool = tool.update(options, selected.id, indoor, scale, opacity > .12 && tiles.length > 0);
+    const {low, high} = selected;
+    scope = [id, source, sheet?.id, cool, selected.id, low, high].join(':');
+    const signature = tiles.map(t => t.id).sort().join(',');
+    surface.hidden = !opacity || plate?.scope !== scope;
+    if (!surface.hidden) {
+      surface.style.transform = 'translate(' + (x + plate.left * scale) + 'px,' + (y + plate.top * scale) +
+        'px) scale(' + scale / plate.scale + ')';
+      surface.style.opacity = opacity;
+      root.dataset.relief = cool ? 'survey' : 'paper';
+    } else delete root.dataset.relief;
+    if (!tiles.length || opacity === 0) return;
+
+    // Keep a border for small pans and cap the pixel budget on high-density screens.
+    // 四周预留平移余量，高分屏限制离屏画布的总像素。
+    const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
+    const resolution = scale * ratio;
+    if (plate?.scope === scope && plate.signature === signature &&
+        covers(plate, {left, top, right, bottom, scale: resolution})) return;
+    const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
+      width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
+      scale: resolution, tiles, cool, indoor, low, high, scope, signature};
+    const age = performance.now() - lastPaint;
+    if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
+    else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
+  }
+  return {
+    update, destroy,
+    focus(next) {
+      if (next.grace !== context.grace || next.part !== context.part || next.height !== context.height ||
+          next.anchor !== context.anchor || next.world !== context.world) choice = undefined;
+      context = next;
+      paint();
+    },
+    bookmark() {
+      const saved = context, option = choice;
+      return () => { context = saved; choice = option; };
+    },
+  };
+}

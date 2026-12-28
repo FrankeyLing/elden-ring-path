@@ -6,6 +6,7 @@ import {nextButton, todo} from './continuation.js';
 import {sharePanel, sharedNotice} from './share.js';
 import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
+import {elevation} from './elevation.js';
 import {approaches, coverage, graceTravel, prerequisites} from './comparison.js';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
@@ -199,12 +200,13 @@ export function terrain(page, detail) {
   prerequisites(page, detail);
 }
 
-export function march(page, detail, walk, active) {
+export function march(page, detail, walk, active, choose) {
   const {origin, item, meters, then, continuation} = detail;
   const {steps} = walk;
   page.replaceChildren(...title(item.name, '赐福间步行  /  ' + item.area,
     '从「' + origin.name + '」出发  ·  ' + meters + ' 米  ·  ' + steps.length + ' 步'));
   if (active == null) prerequisites(page, detail);
+  if (walk.elevation) page.append(elevation(walk, active, origin.name, item.name, choose));
   if (steps[active]) navigateStep(page, steps, active);
   else page.append(actions(button('开始引导', 'step', 0, 'primary'), button('查看最后一步', 'step', steps.length - 1)));
   if (active == null || active + 1 === steps.length) {
@@ -319,7 +321,7 @@ function stageLinks(page, detail, progress) {
   }
 }
 
-export function guide(page, detail, walk, active, progress, view) {
+export function guide(page, detail, walk, active, progress, view, choose) {
   const opened = gate => gate && progress.value('mechanism', gate.id) === true;
   const {item, site, origin} = detail;
   const steps = walk.steps.map(s => opened(s.gate) ? {...s, ...confirmedGate(s.gate)} : s);
@@ -357,7 +359,10 @@ export function guide(page, detail, walk, active, progress, view) {
       collection(page, detail, progress);
     }
   }
+  const start = (walk.origin ?? origin).name;
+  const chart = walk.elevation && elevation(walk, active, start, item.name, choose);
   if (active != null && steps[active]) {
+    if (chart) page.append(chart);
     navigateStep(page, steps, active, run);
     if (active === 0) showDeparture(page, departure(grant));
     consequences(page, grant, progress);
@@ -371,9 +376,9 @@ export function guide(page, detail, walk, active, progress, view) {
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) prerequisites(page, walk.plan.access?.local ?? walk.plan.access, site.access.meters);
     if (compare) approaches(page, walk.plan, {steps, opened, planes, keys, pickupMeters: site.access.meters});
-    const start = (walk.origin ?? origin).name;
     page.append(node('p', (localOnly ? '当地路段 · ' : '') + '从「' + start + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
+    if (chart) page.append(chart);
     if (!detail.shared && !compare) page.append(button('先去这个赐福', 'graces', 'approach', 'link'));
     showDeparture(page, departure(grant));
     prepare(page, grant, reward);

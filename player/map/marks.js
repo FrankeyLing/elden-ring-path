@@ -12,7 +12,7 @@ const icons = {
 };
 const titles = {directions: '文字走法', grace: '赐福', start: '起点', fork: '岔口', level: '换层', return: '折返',
   end: '终点', danger: '危险', landmark: '地标', item: '物品'};
-const colors = {walk: '#ffe498', active: '#fff8d4', return: '#99e4dc', both: '#ffdb89', preview: '#ebeee9', directions: '#91e4dc'};
+const colors = {walk: '#ffe498', active: '#89f4da', return: '#99e4dc', both: '#ffdb89', preview: '#ebeee9', directions: '#91e4dc'};
 const shifts = [[0, -48], [48, 0], [0, 48], [-48, 0], [48, -48], [-48, -48], [48, 48], [-48, 48]];
 
 export function point(p) {
@@ -364,14 +364,15 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     el.setAttribute('aria-pressed', String(active));
     el.title = title;
     const face = el.firstElementChild;
-    const icon = instruction ? 'directions:' + pin.count : number && !endpoint ? String(number) : pin.kind;
+    const index = !group && pin.stepNumber;
+    const icon = index ? 'step:' + index : instruction ? 'directions:' + pin.count : number && !endpoint ? String(number) : pin.kind;
     if (face.dataset.icon !== icon) {
       face.dataset.icon = icon;
-      if (instruction) face.textContent = String(pin.count);
+      if (index || instruction) face.textContent = String(index || pin.count);
       else face.innerHTML = number && !endpoint ? String(number) : '<svg viewBox="0 0 32 32">' + icons[pin.kind] + '</svg>';
     }
     const label = el.lastElementChild;
-    const text = group ? title : pin.label;
+    const text = group ? title : index ? pin.label.replace(/^\d+ · /, '') : pin.label;
     const box = placeLabel(ctx, slot, text, bounds, occupied, pin.primary || active ? segments : []);
     const show = (active || (pin.primary && !instruction)) && !box.crowded;
     if (show) occupied.push(box);

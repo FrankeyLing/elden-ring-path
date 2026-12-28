@@ -1,10 +1,11 @@
+import {createRelief} from './relief.js';
 import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js';
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const center = b => [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
 const positive = n => Number.isFinite(n) && n > 0;
 
-export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls = true} = {}) {
+export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, controls = true} = {}) {
   const root = document.createElement('div');
   root.className = 'erm-map';
   root.tabIndex = 0;
@@ -26,7 +27,13 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   let features = [], spans = [], selected = null, opener, refocus, zoomCue;
   let inset = {top: 0, right: 0, bottom: 0, left: 0};
   let location = [0, 0], scale = 1, manual = false, notify = false;
+  let wheel, animation;
+  function stopWheel() {
+    cancelAnimationFrame(animation);
+    wheel = undefined;
+  }
   const pointers = new Map();
+  const relief = createRelief(root, request, paint);
 
   function visible() {
     const right = Math.max(inset.left + 1, root.clientWidth - inset.right);
@@ -67,6 +74,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     }
     ctx.setTransform(density, 0, 0, density, 0, 0);
     ctx.clearRect(0, 0, root.clientWidth, root.clientHeight);
+    relief?.update({id: plane.id, center: location, x, y, scale, density, width: root.clientWidth,
+      height: root.clientHeight, native: scale * plane.width / bitmap.naturalWidth});
     const segments = drawLines(ctx, spans, project);
     const focused = layer.contains(document.activeElement) && document.activeElement;
     drawPins(ctx, layer, features, selected, project, b, scale, segments);
@@ -95,6 +104,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
 
   function move(p, z, byHand) {
     if (!plane) return;
+    stopWheel();
     const [x, y] = point(p);
     scale = limit(z);
     location = [clamp(x, 0, plane.width), clamp(y, 0, plane.height)];
@@ -241,7 +251,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   }
 
   root.onpointerdown = e => {
-    if (e.button || e.target.closest('button,.erm-list')) return;
+    if (e.button || e.target.closest('button,.erm-list,.erm-relief')) return;
+    stopWheel();
     root.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, local(e));
   };
@@ -254,9 +265,25 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
   };
   root.onpointerup = root.onpointercancel = root.onlostpointercapture = e => pointers.delete(e.pointerId);
   root.onwheel = e => {
-    if (list.contains(e.target)) return;
+    if (list.contains(e.target) || e.target.closest('.erm-relief')) return;
+    if (!plane || !e.deltaY) return;
     e.preventDefault();
-    zoom(Math.exp(-clamp(e.deltaY, -130, 130) * 0.0025), local(e));
+    const factor = Math.exp(-clamp(e.deltaY * (e.deltaMode ? 32 : 1), -130, 130) * .0025);
+    const anchor = local(e);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return zoom(factor, anchor);
+    const target = limit((wheel ?? scale) * factor), start = scale, time = performance.now();
+    stopWheel();
+    // Accumulate wheel ticks, but anchor each animation at the latest pointer position.
+    // 累积连续滚动的目标倍率，每次都以最新指针位置为缩放中心。
+    function tick(now) {
+      const progress = Math.min(1, Math.max(0, (now - time) / 145));
+      zoom(start * (target / start) ** (1 - (1 - progress) ** 3) / scale, anchor);
+      if (progress < 1) {
+        wheel = target;
+        animation = requestAnimationFrame(tick);
+      }
+    }
+    tick(time);
   };
   root.onkeydown = e => {
     const key = e.key;
@@ -296,6 +323,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
 
   return Object.freeze({
     setPlane, fit, camera, restore, zoom,
+    setRelief(context) { relief?.focus(context); },
     setPins(input) {
       features = pins(input);
       zoomCue = undefined;
@@ -326,9 +354,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     // Pin and line sets are replaced as a unit. Retain them without copying the route or the bitmap.
     // 标记和线段总是整组替换。临时定位时保留原来的引用即可，无需复制路线或底图。
     bookmark() {
+      const resetRelief = relief?.bookmark();
       const view = camera(), pins = features, paths = spans, active = selected, fitBox = extent;
       function restoreBookmark() {
         restore(view);
+        resetRelief?.();
         features = pins;
         spans = paths;
         selected = active;
@@ -339,7 +369,9 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     destroy() {
       closed = true;
       generation++;
+      stopWheel();
       resize.disconnect();
+      relief?.destroy();
       cancelAnimationFrame(frame);
       if (imageUrl) URL.revokeObjectURL(imageUrl);
       root.remove();
