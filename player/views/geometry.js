@@ -25,8 +25,21 @@ export function projectionAnchor(route, {origin, site}) {
   return route.receipt?.bridgeStop?.grace === origin.id ? route.receipt.start : route.parts[0].points[0];
 }
 
-// Each span has its own point list. The gap between spans has no drawable geometry.
-// 每段都有独立的点列，段与段之间的缺口不画线。
+// Extend the drawing only. Step anchors and the routing graph keep their original indices.
+// 只在绘图时补上落脚点，步骤和路网仍使用原有点号。
+function drawingPoints({parts, receipt}, index) {
+  const {points, frame} = parts[index];
+  const gap = receipt?.gaps?.[index];
+  if (gap?.footholds === undefined) return points;
+  const next = parts[index + 1];
+  const landings = gap.footholds;
+  if (gap.reason !== 'stone_steps' || !next || !Array.isArray(landings) || !landings.length ||
+      frame?.layer !== next.frame?.layer || frame?.point.some((v, i) => v !== next.frame.point[i]) ||
+      !landings.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) ||
+      !landings.at(-1).every((v, i) => v === next.points[0][i])) throw new Error('Invalid footholds');
+  return points.concat(landings);
+}
+
 export function walkView(route, selection) {
   const {origin} = selection;
   if (!route) return {steps: [], lines: []};
@@ -41,7 +54,8 @@ export function walkView(route, selection) {
     ? {layer: frame.layer, project: mapProjection(frame, [0, 0, 0])}
     : project && {layer: source.layer, project});
   const lines = [];
-  for (const [part, {points}] of parts.entries()) {
+  for (const part of parts.keys()) {
+    const points = drawingPoints(route, part);
     const view = views[part];
     if (view && points.length > 1) lines.push({routeId: route.id, part, layer: view.layer,
       world: points, points: points.map(view.project)});
