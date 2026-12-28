@@ -260,7 +260,7 @@ test('nearby battlefields and the two Loretta battles unlock independently', () 
   const flags = ['flag:20000800', 'flag:21010800', 'flag:11000540',
     'flag:31150800', 'flag:32070560', 'flag:1035500800', 'flag:15000850', 'flag:21000850', 'flag:1036510570',
     'flag:1042550800', 'flag:12030800', 'flag:12020800', 'flag:12010800', 'flag:12020850', 'flag:2047448500', 'flag:2047448540', 'flag:20000542',
-    'leyndell:pre-ash', 'flag:11008550', 'flag:34140550', 'flag:2048440800', 'flag:21020560',
+    'flag:34140850', 'flag:1039540800', 'leyndell:pre-ash', 'flag:11008550', 'flag:34140550', 'flag:2048440800', 'flag:21020560',
     'flag:43010800', 'flag:2047350500', 'flag:22000800',
     'flag:124', 'flag:21008542', 'flag:330', 'flag:20018540'];
   for (const key of flags) {

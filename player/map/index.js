@@ -5,7 +5,7 @@ const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const center = b => [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
 const positive = n => Number.isFinite(n) && n > 0;
 
-export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, controls = true} = {}) {
+export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, request, controls = true} = {}) {
   const root = document.createElement('div');
   root.className = 'erm-map';
   root.tabIndex = 0;
@@ -24,7 +24,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
 
   let plane, bitmap, imageUrl;
   let generation = 0, frame = 0, closed = false, extent;
-  let features = [], spans = [], selected = null, opener, refocus, zoomCue;
+  let features = [], doors = [], spans = [], selected = null, opener, refocus, zoomCue;
   let inset = {top: 0, right: 0, bottom: 0, left: 0};
   let location = [0, 0], scale = 1, manual = false, notify = false;
   let wheel, animation;
@@ -74,11 +74,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     }
     ctx.setTransform(density, 0, 0, density, 0, 0);
     ctx.clearRect(0, 0, root.clientWidth, root.clientHeight);
-    relief?.update({id: plane.id, center: location, x, y, scale, density, width: root.clientWidth,
-      height: root.clientHeight, native: scale * plane.width / bitmap.naturalWidth});
+    doors = relief?.update({id: plane.id, center: location, x, y, scale, density, width: root.clientWidth,
+      height: root.clientHeight, native: scale * plane.width / bitmap.naturalWidth}) ?? [];
     const segments = drawLines(ctx, spans, project);
     const focused = layer.contains(document.activeElement) && document.activeElement;
-    drawPins(ctx, layer, features, selected, project, b, scale, segments);
+    drawPins(ctx, layer, doors.length ? features.concat(doors) : features, selected, project, b, scale, segments);
     if (opener) placeList(b);
     if (focused && !focused.isConnected) {
       const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));
@@ -194,7 +194,22 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     opener = null;
   }
 
+  async function viewPassage(target) {
+    const zoom = scale;
+    if (plane.id !== target.layer && !await onPlane?.(target.layer)) return;
+    if (closed || plane.id !== target.layer) return;
+    relief.preview(target);
+    if (!target.narrow) move(target.anchor, zoom, true);
+    root.focus({preventScroll: true});
+  }
+
   function choose(id) {
+    const door = doors.find(pin => pin.id === id);
+    if (door) {
+      refocus = false;
+      zoomCue = undefined;
+      return viewPassage(door.target);
+    }
     selected = id;
     zoomCue = features.find(pin => pin.id === id && pin.kind === 'directions')?.anchor;
     paint();
@@ -202,7 +217,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
   }
 
   function openGroup(el) {
-    if (onGroup) return onGroup([...el.ids]);
+    if (onGroup && !doors.some(pin => el.ids.includes(pin.id))) return onGroup([...el.ids]);
     if (opener === el) return closeList();
     opener?.removeAttribute('aria-expanded');
     opener = el;
@@ -212,7 +227,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     close.textContent = '收起 · ' + el.ids.length + ' 处地点';
     close.onclick = closeList;
     list.replaceChildren(close);
-    const byId = new Map(features.map(pin => [pin.id, pin]));
+    const byId = new Map(features.concat(doors).map(pin => [pin.id, pin]));
     const points = el.ids.map(id => byId.get(id).anchor);
     const middle = [0, 1].map(axis => points.reduce((n, p) => n + p[axis], 0) / points.length);
     close.title = '按相对方位查看';
@@ -264,6 +279,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     bitmap = image;
     plane = {id, width, height};
     features = [];
+    doors = [];
     spans = [];
     selected = null;
     refocus = false;

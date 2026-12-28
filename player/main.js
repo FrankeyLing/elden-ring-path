@@ -31,6 +31,7 @@ let plane, loadingPlane;
 let keepingGuide = false;
 const map = createMap($('map'), {
   request,
+  onPlane: changePlane,
   onHover(id) {
     page.querySelector('[data-hover]')?.removeAttribute('data-hover');
     if (!id?.startsWith('site:')) return;
@@ -1061,14 +1062,17 @@ async function act(action, id, element) {
 for (const layer of $('layers').children) {
   $('layerSelect').add(new Option(layer.textContent, layer.dataset.id));
 }
-$('layerSelect').addEventListener('change', async event => {
+async function changePlane(id) {
   try {
-    await act('plane', event.target.value);
+    await act('plane', id);
+    return plane === id;
   } catch (error) {
-    event.target.value = plane;
+    $('layerSelect').value = plane;
     if (error.name !== 'AbortError') toast('图层读取失败，请重试。');
+    return false;
   }
-});
+}
+$('layerSelect').addEventListener('change', event => changePlane(event.target.value));
 
 // Centering a choice can move another row under a stationary pointer.
 // 预览行居中时，静止的鼠标下可能换成另一行。只在鼠标移动或焦点变化时切换高亮。

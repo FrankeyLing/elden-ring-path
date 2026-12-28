@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {graceDescriptions, walkingChoices} from './graces.js';
+import {graceDescriptions, selectionRows, walkingChoices} from './graces.js';
 
 const entries = [
   {id: 'old', name: '熏火教堂', area: '盖利德', position: null,
@@ -30,6 +30,9 @@ test('overland includes complete directions without treating them as measured wa
   const routes = {...reach, guided: new Set(['island']), transfers: new Map([['island', {meters: 12}]])};
   const options = {fixed: 'gate', tail: 9};
   const rows = walkingChoices(matches, routes, {...options, overland: true});
+  const mixed = {...routes, guided: new Set(['gate', 'town', 'crater', 'island'])};
+  assert.equal(selectionRows(matches, mixed, {...options, only: true}).omitted, 1);
+  assert.equal(selectionRows(matches, mixed, {...options, overland: true}).omitted, 0);
   assert.deepEqual(rows.find(row => row.id === 'island'), {id: 'island', guided: true});
   assert.equal(rows.find(row => row.id === 'town').meters, 129);
   assert(!rows.some(row => row.id === 'gate'));

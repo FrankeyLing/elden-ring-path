@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {passages} from '../../player/map/passages.js';
 import {fadeAt, heightOptions, localSheet, routeRelief, sheetsFor} from '../../player/map/sheets.js';
 
 const grave = {layer: 'M00', kind: 'scene', variant: 'base', id: 'grave',
@@ -41,4 +42,35 @@ test('Ramps follow parts of the selected route and omit unmeasured heights', () 
   assert.deepEqual([options[2].low, options[2].high], [61, 84]);
   assert.equal(heightOptions(routeRelief(walk, null, 'M00'), grave, [grave])[0].id, 'all');
   assert.equal(heightOptions(context, undefined, [outside]).at(-1).name, '高处');
+});
+
+test('Door previews share a narrow marker while preserving each actual landing', () => {
+  const tiles = [outside, grave];
+  assert.equal(passages({tiles}).size, 0);
+  const names = {grave: '地牢'};
+  const links = [['loading', [outside.id, 15, 30, 21], [grave.id, 15.4, 30, 34]]];
+  const doors = passages({tiles, passages: {names, links}});
+  const [enter] = doors.get(outside.id), [exit] = doors.get(grave.id);
+  assert.notEqual(enter.id, exit.id);
+  assert.equal(enter.label, '入口 · 查看地牢');
+  assert.equal(exit.label, '入口 · 查看室外');
+  assert.deepEqual(enter.anchor, exit.anchor);
+  assert.deepEqual(enter.target.anchor, [15.4, 30]);
+  assert.deepEqual(exit.target.anchor, [15, 30]);
+  assert.equal(enter.target.height, 34);
+  assert.equal(enter.target.narrow, true);
+  assert.equal(localSheet(tiles, enter.target, enter.anchor), grave);
+  assert.equal(localSheet(tiles, exit.target, exit.anchor), undefined);
+  assert.equal(heightOptions(enter.target, grave, tiles)[0].name, '入口高度');
+});
+
+test('A lift crossing planes keeps its own landing even when the horizontal coordinates coincide', () => {
+  const below = {...grave, layer: 'M01'};
+  const links = [['paired_lift', [outside.id, 15, 30, 64], [grave.id, 15, 30, 24]]];
+  const doors = passages({tiles: [outside, below], passages: {names: {grave: '井底'}, links}});
+  const [lift] = doors.get(outside.id);
+  assert.equal(lift.target.narrow, false);
+  assert.equal(lift.target.layer, below.layer);
+  assert.equal(lift.label, '升降机 · 查看井底');
+  assert.equal(doors.get(grave.id)[0].target.height, 64);
 });

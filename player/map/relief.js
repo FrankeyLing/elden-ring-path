@@ -1,4 +1,5 @@
 import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, smooth} from './sheets.js';
+import {passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
 
 function controls(root, change) {
@@ -53,6 +54,7 @@ export function createRelief(root, request, paint) {
   const tool = controls(root, id => { choice = id; paint(); });
   let cache, index, loading, retry = 0, disabled = false, plane, source, rows;
   let context = {}, choice, plate, scope, debounce, lastPaint = 0;
+  let doors, preview;
 
   function hide() {
     surface.hidden = true;
@@ -85,6 +87,7 @@ export function createRelief(root, request, paint) {
       const data = JSON.parse(new TextDecoder().decode(bytes));
       if (data.version !== 1 || !Array.isArray(data.tiles)) throw new Error('Unsupported terrain index');
       cache = reliefCache(request, paint, display, destroy);
+      doors = passages(data);
       index = data;
       paint();
     }).catch(() => { retry = performance.now() + 5000; }).finally(() => { loading = null; });
@@ -94,6 +97,10 @@ export function createRelief(root, request, paint) {
   // 手势移动时按实时视野变换旧图，新图绘好后原地接替。
   function update({id, center, x, y, width, height, density, scale, native}) {
     if (disabled) return;
+    if (preview && (preview.layer !== id || native < .58 || distanceTo(center, preview.bounds) > 90)) {
+      preview = undefined;
+      choice = undefined;
+    }
     if (native < .58) return hide();
     if (!index) return prepare();
     if (plane !== id || source !== context.world) {
@@ -102,7 +109,10 @@ export function createRelief(root, request, paint) {
       rows = sheetsFor(index.tiles, id, source);
     }
     const [scene, altitude] = index.graces?.[context.grace] ?? [];
-    const here = {...context, scene, height: context.height ?? (context.frame ? undefined : altitude)};
+    // A manual preview keeps the route intact until the player chooses another step.
+    // 查看入口另一侧时保留行程，选择新步骤后恢复跟随。
+    const here = preview ??
+      {...context, scene, height: context.height ?? (context.frame ? undefined : altitude)};
     const sheet = localSheet(rows, here, center);
     const indoor = sheet?.kind === 'scene';
     const w = width / scale, h = height / scale;
@@ -118,6 +128,7 @@ export function createRelief(root, request, paint) {
     const options = heightOptions(here, sheet, nearby.slice(0, 4));
     const selected = options.find(o => o.id === choice) ?? options[0];
     const cool = tool.update(options, selected.id, indoor, scale, opacity > .12 && tiles.length > 0);
+    const markers = opacity > .35 ? nearby.flatMap(t => doors.get(t.id) ?? []) : [];
     const {low, high} = selected;
     scope = [id, source, sheet?.id, cool, selected.id, low, high].join(':');
     const signature = tiles.map(t => t.id).sort().join(',');
@@ -128,32 +139,39 @@ export function createRelief(root, request, paint) {
       surface.style.opacity = opacity;
       root.dataset.relief = cool ? 'survey' : 'paper';
     } else delete root.dataset.relief;
-    if (!tiles.length || opacity === 0) return;
+    if (!tiles.length || opacity === 0) return markers;
 
     // Keep a border for small pans and cap the pixel budget on high-density screens.
     // 四周预留平移余量，高分屏限制离屏画布的总像素。
     const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
     const resolution = scale * ratio;
     if (plate?.scope === scope && plate.signature === signature &&
-        covers(plate, {left, top, right, bottom, scale: resolution})) return;
+        covers(plate, {left, top, right, bottom, scale: resolution})) return markers;
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
       scale: resolution, tiles, cool, indoor, low, high, scope, signature};
     const age = performance.now() - lastPaint;
     if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
     else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
+    return markers;
   }
   return {
     update, destroy,
+    preview(target) {
+      preview = target;
+      choice = 'all';
+      paint();
+    },
     focus(next) {
+      if (preview) { preview = undefined; choice = undefined; }
       if (next.grace !== context.grace || next.part !== context.part || next.height !== context.height ||
           next.anchor !== context.anchor || next.world !== context.world) choice = undefined;
       context = next;
       paint();
     },
     bookmark() {
-      const saved = context, option = choice;
-      return () => { context = saved; choice = option; };
+      const saved = context, option = choice, manual = preview;
+      return () => { context = saved; choice = option; preview = manual; };
     },
   };
 }
