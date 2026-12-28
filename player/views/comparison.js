@@ -153,22 +153,29 @@ function option(mode, label, plan, notices) {
   return card;
 }
 
+// A mixed route can require a terrain choice without a measured total.
+// 混合行程有时只能确认适用地形，无法计算完整里程。
+export function terrainChoices(costs, tail = 0) {
+  const choices = [];
+  for (const [key, label] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
+    const meters = costs[key];
+    if (meters !== undefined) choices.push([key, meters === null ? label : label + ' · ' + (meters + tail) + ' 米']);
+  }
+  return choices;
+}
+
 export function prerequisites(page, access, tail = 0) {
   if (access?.state === 'locked' && access.waypoints)
     page.append(node('strong', '另一条路线 · 通行条件'));
   if (access?.state === 'terrain') {
-    const options = actions();
-    for (const [key, label] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
-      const meters = access.costs[key];
-      if (meters != null) options.append(button(label + ' · ' + (meters + tail) + ' 米', 'world', key));
-    }
+    const options = actions(...terrainChoices(access.costs, tail).map(([key, label]) => button(label, 'world', key)));
     const both = options.childElementCount === 2;
     page.append(node('p', both ? '雾林南侧的地形会改变路线，请按当前周目选择。' :
       '这段路只核实了下方地形。请确认游戏中的陨石坑状态。', 'callout'), options);
   }
   for (const gate of access?.gates ?? []) {
     const {text, action} = passagePrompt(gate);
-    page.append(node('p', text, 'secondary'),
+    page.append(node('p', gate.leg ? gate.leg + ' · ' + text : text, 'secondary'),
       button(action, 'seal', gate.id, gate.open ? 'link' : 'primary'));
   }
 }

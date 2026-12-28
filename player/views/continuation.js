@@ -26,8 +26,10 @@ export function checklist(page, progress) {
 }
 
 export function nextButton(page, detail) {
-  if (detail.site.access.routeId && detail.state === 'resolved')
-    page.append(actions(button('接着找', 'nearby', detail.site.siteId)));
+  if (detail.state !== 'resolved' || detail.site.access.level === 'recorded') return;
+  const options = actions(button('从这里出发', 'from-site', detail.site.siteId));
+  if (detail.site.access.routeId) options.append(button('接着找', 'nearby', detail.site.siteId));
+  page.append(options);
 }
 
 function description(entry, fromGrace) {

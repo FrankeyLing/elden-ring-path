@@ -1,4 +1,14 @@
 export function passagePrompt({id, label, open}) {
+  if (id === 'flag:13000800') {
+    const reminder = '请先击败“黑剑”玛利喀斯，完成灰城转场后再回到法姆·亚兹拉。';
+    return {text: open ? '本周目已完成灰城转场。' : reminder, reminder,
+      action: open ? '已完成转场 · 撤销' : '确认已击败并完成转场'};
+  }
+  if (id === 'manor:drawing-room-access') {
+    const reminder = '请先取得客房钥匙。如果已经从走廊打开通往暗道的客房门，也可以直接进入。';
+    return {text: open ? '本周目已确认可以从走廊进入客房。' : reminder, reminder,
+      action: open ? '已确认 · 撤销' : '确认有钥匙或门已开'};
+  }
   if (id === 'rold_medallion') {
     const reminder = '乘坐洛德大升降机前，请确认' + label + '。';
     return {text: open ? '本周目' + label + '。' : reminder, reminder,

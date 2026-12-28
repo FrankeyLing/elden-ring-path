@@ -44,7 +44,7 @@ function groundView(route, selection) {
   const {parts} = route;
   const {origin} = selection;
   const source = origin.position;
-  const start = projectionAnchor(route, selection);
+  const start = route.projectionAnchor ?? projectionAnchor(route, selection);
   const project = start && mapProjection(source, start);
   // Cross-map parts carry independent anchors. A reward may be in a different frame from the last step.
   // 跨图路线逐段使用自己的底图原点，奖励坐标系可能与末段站位不同。
@@ -81,6 +81,10 @@ export function walkView(route, selection) {
       if (i === 0) {
         title = title.replace(/^返程/, '');
         lost = lost?.replace('返程箭头', '路线箭头');
+        if (selection.fromPickup) {
+          hint = hint.replace(/^从终点出发/, '从取物点出发');
+          lost = lost?.replace(/^请退回目标位置/, '请退回取物点');
+        }
       }
       if (i === guide.steps.length - 1) {
         title = '抵达「' + selection.site.name + '」';
@@ -118,12 +122,12 @@ export function walkView(route, selection) {
 // 开始引导后箭头跟随已确认的进度，预览高亮只用于读图。
 export function guidedLines(walk, run, preview) {
   const last = run ? run.last : preview, next = run ? run.next : preview + 1;
-  const before = walk.steps[last], after = walk.steps[next];
+  const before = walk.steps[last], after = walk.steps[next]?.incoming ?? walk.steps[next];
   if ((run && !run.frequency) || !before || !after || last >= next) return walk.lines;
   return walk.lines.flatMap(line => {
     const {routeId, part, first, points} = line;
-    if (line.kind === 'return' || routeId !== after.routeId || part !== after.part) return line;
-    const start = before.routeId === routeId && before.part === part ? Math.max(before.pointId - first, 0) : 0;
+    if (line.kind === 'return' || line.span !== after.span || routeId !== after.routeId || part !== after.part) return line;
+    const start = before.span === line.span && before.routeId === routeId && before.part === part ? Math.max(before.pointId - first, 0) : 0;
     const end = Math.min(after.pointId - first, points.length - 1);
     if (end <= start) return line;
     const result = [];
@@ -244,19 +248,48 @@ export function elevationData(parts) {
   return {runs, stops, meters, low, high};
 }
 
+// A fork is one instruction with two references. Follow the incoming line up to
+// the fork, then follow the new line away from it, even when the same trail recurs.
+// 岔口只报一次。抵达时沿来路高亮，出发时沿新路高亮，同一条路出现多次也按本次经过的位置区分。
+function joinSteps(part, steps, span, stops) {
+  for (const line of part.lines) line.span = span;
+  const previous = steps.at(-1), first = part.steps[0];
+  if (previous?.junction && first?.point && previous.layer === first.layer &&
+      previous.height === first.height && previous.point?.every((v, i) => v === first.point[i])) {
+    first.incoming = steps.pop();
+    stops?.splice(steps.length, 1);
+  }
+  const offset = steps.length;
+  const renumber = text => text?.replace(/第 (\d+) 个标记/g, (_, n) => '第 ' + (offset + Number(n)) + ' 个标记');
+  for (const step of part.steps) {
+    step.span = span;
+    if (offset) {
+      step.hint = renumber(step.hint);
+      step.next = renumber(step.next);
+      step.lost = renumber(step.lost);
+    }
+  }
+}
+
 export function pathView(plan, detail) {
   const lines = [], steps = [], markers = [];
-  for (const {trace, origin, arrival, section} of plan.parts) {
+  const elevation = elevationData(plan.parts);
+  for (const [span, {trace, origin, arrival, section}] of plan.parts.entries()) {
     if (section.kind === 'travel') {
       steps.push({title: '在地图上快速旅行', hint: section.action, label: arrival.name, crossing: true,
         routeId: section.ref.routeId, part: 0, pointId: 0, level: arrival.area, layer: arrival.position?.layer, point: arrival.position?.point});
       continue;
     }
     const part = walkView(trace, {origin, site: arrival ?? detail.site,
+      fromPickup: detail.fromSite && !steps.length,
       featured: trace && trace.id === detail.featured?.routeId ? detail.featured : undefined});
+    if (detail.fromSite) {
+      joinSteps(part, steps, span, elevation?.stops);
+      if (section.junction) part.steps.at(-1).junction = true;
+    }
     lines.push(...part.lines);
     if (part.markers) markers.push(...part.markers);
     steps.push(...part.steps);
   }
-  return {steps, lines, markers, plan, origin: plan.parts[0]?.origin, elevation: elevationData(plan.parts)};
+  return {steps, lines, markers, plan, origin: plan.parts[0]?.origin, elevation};
 }

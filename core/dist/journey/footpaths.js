@@ -96,34 +96,47 @@ export async function openFootpaths(edition, layer, world, signal) {
     checkCatalog(catalog, edition.version.snapshotId, edition.audience);
     const book = await edition.registry('grace-walks', signal);
     const network = graceNetwork(book, edition.version, catalog.graces.map(g => g.id), null);
-    const endpoints = new Set(catalog.graces.filter(g => g.position?.layer === layer).map(g => g.id));
+    function* sites() {
+        for (const source of catalog.sources)
+            yield* source.sites;
+    }
+    return buildPaths(edition, network, { layer, graces: catalog.graces, sites: sites(), world, signal });
+}
+export async function selectedFootpaths(edition, network, scope) {
+    const tracks = new Map();
+    const { walk } = await buildPaths(edition, network, scope, tracks);
+    return { walk, tracks };
+}
+async function buildPaths(edition, network, { layer, graces, sites, world, signal }, tracks) {
+    const endpoints = new Set(graces.filter(g => g.position?.layer === layer).map(g => g.id));
     check(endpoints.size, 'unknown walking layer');
     const edges = [...network.walkingEdges(world)].filter(e => endpoints.has(e.from) && endpoints.has(e.to));
     const walks = new Map();
-    for (const source of catalog.sources)
-        for (const { access: a, siteId, position } of source.sites) {
-            if (position.layer !== layer || a.level === 'recorded')
-                continue;
-            check(endpoints.has(a.origin) && !endpoints.has(siteId), 'invalid walking endpoint');
-            if (a.level === 'here') {
-                edges.push(...access(siteId, a.origin, true, []));
-            }
-            else {
-                check(a.routeId, 'missing pickup walk');
-                const terrain = network.requirements(a.routeId).terrain;
-                if (terrain && terrain !== world)
-                    continue;
-                const walk = walks.get(a.routeId) ?? { origin: a.origin, sites: [] };
-                check(walk.origin === a.origin, 'mixed walking origins');
-                walk.sites.push(siteId);
-                walks.set(a.routeId, walk);
-            }
-            endpoints.add(siteId);
+    for (const { access: a, siteId, position } of sites) {
+        if (position.layer !== layer || a.level === 'recorded')
+            continue;
+        check(endpoints.has(a.origin) && !endpoints.has(siteId), 'invalid walking endpoint');
+        if (a.level === 'here') {
+            edges.push(...access(siteId, a.origin, true, []));
         }
+        else {
+            check(a.routeId, 'missing pickup walk');
+            const terrain = network.requirements(a.routeId).terrain;
+            if (terrain && terrain !== world)
+                continue;
+            const walk = walks.get(a.routeId) ?? { origin: a.origin, sites: [] };
+            check(walk.origin === a.origin, 'mixed walking origins');
+            walk.sites.push(siteId);
+            walks.set(a.routeId, walk);
+        }
+        endpoints.add(siteId);
+    }
     const paths = junctions();
     for await (const id of edition.routeOrder(walks.keys(), signal)) {
         const walk = walks.get(id);
-        paths.add(await readTrack(edition, id, walk.origin, signal), walk);
+        const track = await readTrack(edition, id, walk.origin, signal);
+        paths.add(track, walk);
+        tracks?.set(id, track);
     }
     signal?.throwIfAborted();
     for (const road of paths.roads(network))

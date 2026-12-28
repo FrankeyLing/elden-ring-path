@@ -26,6 +26,9 @@ export function graceNetwork(book, version, ids, policy) {
     const outgoing = new Map();
     const variants = new Set();
     const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
+    const oneWay = book.restrictions?.oneWay;
+    check(!oneWay || (Array.isArray(oneWay) && oneWay.every(label) && new Set(oneWay).size === oneWay.length), 'one-way pickup walks');
+    const diversions = new Set(oneWay ?? locks.keys());
     const thresholds = new Map(Object.entries(book.restrictions?.thresholds ?? {}));
     const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
     const known = new Map(gateLabels());
@@ -294,6 +297,7 @@ export function graceNetwork(book, version, ids, policy) {
         return { state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id) };
     }
     return { rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
+        mayDivert: (id) => thresholds.has(id) || diversions.has(id),
         walkingEdges: (world) => planners(world).entries.values(),
         byId: (id) => walks.get(id),
         returning: (id) => returns.get(id),
