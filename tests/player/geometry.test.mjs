@@ -109,6 +109,15 @@ test('a lift changes coordinate frames without connecting the lever to the walki
   assert.deepEqual(walk.steps[0].recall, [4947, 3519]);
   assert.deepEqual(walk.steps[1].point, [4933, 3525]);
   assert.equal(walk.steps[0].rise, 14.1059);
+  assert.equal(walk.steps[0].recallLabel, '下层召回拉杆');
+  const descent = structuredClone(trace);
+  descent.parts.reverse();
+  descent.links[0].rise = -112;
+  descent.receipt.gaps[0].mechanism = {kind: 'towerLift', ascend: false, recall: [436, 30, -198]};
+  const [boarding] = walkView(descent, {origin, site}).steps;
+  assert.deepEqual(boarding.recall, [4933, 3519]);
+  assert.equal(boarding.recallLabel, '上层召回拉杆');
+  assert.equal(boarding.label, '上层登梯处');
   trace.parts[1].frame.layer = 'M01';
   const tunnel = walkView(trace, {origin, site});
   assert.deepEqual(tunnel.lines.map(l => l.layer), ['M00', 'M01']);

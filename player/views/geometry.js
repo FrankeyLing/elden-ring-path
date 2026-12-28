@@ -71,13 +71,17 @@ export function walkView(route, selection) {
     const crossing = marker === '衔接';
     const rise = crossing && route.links ? route.links[part]?.rise : undefined;
     if (crossing && receipt?.crossMap && !Number.isFinite(rise)) throw new Error('Missing crossing height');
-    const lift = crossing && receipt?.gaps?.[part]?.mechanism?.recall;
-    const recall = lift && views[part + 1]?.project(lift);
+    // Both controls belong to the tower. Existing ascent records omit the direction.
+    // 两根拉杆都在塔内。旧版上行记录省略了方向。
+    const lift = crossing && receipt?.gaps?.[part]?.mechanism;
+    const down = lift?.ascend === false;
+    const recall = lift?.recall && views[down ? part : part + 1]?.project(lift.recall);
+    const recallLabel = recall && (down ? '上层召回拉杆' : '下层召回拉杆');
     const entered = point === 0 && receipt?.gaps?.[part - 1]?.mechanism?.recall;
     const arrival = entered && guide.steps[i - 1]?.[3];
-    const label = recall ? '井口登梯处' : arrival || labels[i];
+    const label = recall ? (down ? '上层登梯处' : '井口登梯处') : arrival || labels[i];
     return {gate, anchor: anchor(route.id, part, point, here), height: here[1], rise,
-      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label, recall,
+      routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label, recall, recallLabel,
       point: views[part]?.project(here) ?? null, layer: views[part]?.layer, crossing};
   });
   const routeView = returnPlan(lines);

@@ -223,7 +223,7 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
   walk.steps.forEach((s, i) => {
     if (!s.point || s.layer !== plane) return;
     const landing = walk.steps[i - 1]?.recall;
-    if (s.recall) pins.push({id: 'recall:' + i, kind: 'landmark', label: '下层召回拉杆', point: s.recall});
+    if (s.recall) pins.push({id: 'recall:' + i, kind: 'landmark', label: s.recallLabel, point: s.recall});
     if (s.crossing || landing || i === active) pins.push({id: 'step:' + i, kind: s.crossing || landing ? 'level' : 'landmark',
       label: (i + 1) + ' · ' + (s.label || s.title), point: s.point, stepNumber: i + 1});
   });
