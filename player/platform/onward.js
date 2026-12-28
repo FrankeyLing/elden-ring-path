@@ -8,11 +8,14 @@ export function gateStatus(ids, opened) {
   return [...new Set(ids)].map(id => ({id, label: labels.get(id), open: opened.has(id)}));
 }
 
-export function departureSite(catalog, id) {
-  const item = catalog.itemsAt(id)[0];
+// Earlier links identify the site alone. Keep a selected drop only if it belongs to this site.
+// 旧链接只登记地点。交换起终点时，仅保留该地点确实提供的物品。
+export function departureSite(catalog, id, selected) {
+  const choices = catalog.itemsAt(id);
+  const item = choices.includes(selected) ? selected : choices[0];
   const site = item && catalog.getBySite(item, id)?.site;
   if (!site || site.access.level === 'recorded') return;
-  return {id, name: site.name, position: site.position, site};
+  return {id, itemId: item, name: site.name, position: site.position, site};
 }
 
 // Keep the original map anchor when reversing a path or leaving it at a fork.
@@ -48,7 +51,7 @@ function approaches(start, end, directory, network) {
 }
 
 export async function onward({edition, network, catalog, graces, directory, assets, graceWalk}, detail, selection, signal) {
-  const origin = departureSite(catalog, selection.fromSite);
+  const origin = departureSite(catalog, selection.fromSite, selection.fromItem);
   if (!origin) return {state: 'missing'};
   const {site, item, target} = detail;
   const end = site ?? item;

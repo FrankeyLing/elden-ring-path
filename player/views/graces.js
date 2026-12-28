@@ -239,7 +239,13 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       pin.setAttribute('aria-label', '定位' + label);
       pin.disabled = !g.position;
       el.append(mark, primary, pin);
-      if (connected && !location.itemId && !location.destination && action === 'origin') {
+      const unbound = !location.itemId && !location.destination && action === 'origin';
+      if (unbound && g.position) {
+        const end = button('设为终点', 'set-end', id);
+        end.setAttribute('aria-label', '将' + label + '设为终点');
+        el.append(end);
+      }
+      if (unbound && connected) {
         const walk = button('查看直达', 'depart', id);
         walk.setAttribute('aria-label', '从' + label + '步行到其他赐福');
         el.append(walk);
