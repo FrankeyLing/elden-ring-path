@@ -324,3 +324,36 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   #page > h1 { animation: reveal .18s ease-out; }
   @keyframes reveal { from { transform: translateY(4px); opacity: .85; } }
 }
+
+.elevation {
+  margin: 14px 0;
+  padding: 8px 11px;
+  border: 1px solid #d7d4ab35;
+  border-radius: 8px;
+  background: #06151579;
+  color: var(--gold);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.elevation > div { display: flex; justify-content: space-between; gap: 8px; }
+.elevation > div:first-child { flex-wrap: wrap; row-gap: 0; }
+.elevation strong + span { color: var(--jade); }
+.elevation > div:last-child span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.elevation svg { display: block; width: 100%; height: 68px; touch-action: pan-y; cursor: crosshair; }
+.elevation svg:focus-visible { outline: 2px solid var(--gold); outline-offset: -1px; }
+.elevation path { fill: none; vector-effect: non-scaling-stroke; }
+.elevation .grid { stroke: #c4ddc83d; stroke-dasharray: 3 4; }
+.elevation .fill { fill: #83dbc51a; }
+.elevation .ridge { stroke: #89d6c1; stroke-width: 2; stroke-linejoin: round; }
+.elevation circle { fill: #ffe3a4; stroke: #15211f; }
+.elevation .cursor path { stroke: #a3f9da99; }
+.elevation .cursor circle { fill: #9ffde1; stroke-width: 1.6; }
+@media (max-width: 540px), (max-height: 680px) {
+  .elevation { padding: 4px 8px; margin: 8px 0; font-size: .75rem; }
+  .elevation svg { height: 48px; }
+}

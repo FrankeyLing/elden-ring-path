@@ -1,0 +1,77 @@
+// Match the route's calibrated origin, not the nearest roof in the overhead image.
+// 按路线坐标原点匹配场景，避免在经过地牢上方时切进地牢。
+export function routeRelief(walk, active, plane) {
+  const steps = walk.steps;
+  const selected = steps[active];
+  const here = selected?.layer === plane ? selected : steps.find(s => s.layer === plane && s.point);
+  if (!here) return {};
+  const {frame} = here;
+  const parts = new Map();
+  for (const s of steps) {
+    if (s.layer !== plane || s.routeId !== here.routeId || !Number.isFinite(s.height)) continue;
+    if (frame && s.frame && Math.hypot(s.frame[0] - frame[0], s.frame[1] - frame[1]) > 1) continue;
+    if (!parts.has(s.part)) parts.set(s.part, {heights: [], part: s.part});
+    parts.get(s.part).heights.push(s.height);
+  }
+  const ranges = [...parts.values()].map(({part, heights}, index) => ({
+    name: '第 ' + (index + 1) + ' 段', low: Math.min(...heights), high: Math.max(...heights), part,
+  }));
+  return {frame, ranges, part: selected?.part, height: selected?.height, anchor: here.point};
+}
+
+export function distanceTo([x, y], [l, t, r, b]) {
+  return Math.hypot(Math.max(0, l - x, x - r), Math.max(0, t - y, y - b));
+}
+
+export function smooth(t) {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+}
+
+export const fadeAt = scale => smooth(Math.log(scale / .85) / Math.log(2.2 / .85));
+
+export function sheetsFor(tiles, plane, world) {
+  // Only the Limgrave crater is a player-selected terrain change.
+  // 只有宁姆格福陨石坑随玩家指定的地形状态切换。
+  return tiles.filter(t => {
+    if (t.layer !== plane) return false;
+    if (t.id.startsWith('m60_45_36_')) return (world === 'crater') === (t.variant === 'alternate');
+    return t.variant === 'base';
+  });
+}
+
+export function localSheet(tiles, {frame, anchor, scene}, center) {
+  if (!frame && !scene) return;
+  let best, score = Infinity;
+  for (const t of tiles) {
+    if (t.kind === 'outside' || distanceTo(center, t.bounds) > 90) continue;
+    const offset = frame ? Math.hypot(t.frame[0] - frame[0], t.frame[1] - frame[1]) : Infinity;
+    if (frame ? offset > 2 : t.id !== scene) continue;
+    const delta = offset === Infinity ? 0 : offset + distanceTo(anchor ?? center, t.bounds);
+    if (delta < score) { best = t; score = delta; }
+  }
+  return best;
+}
+
+export function heightOptions(context, sheet, tiles) {
+  const options = [{id: 'all', name: '全览'}];
+  const {height, ranges = [], part} = context;
+  if (Number.isFinite(height) && (part != null || sheet)) {
+    const range = ranges.find(r => r.part === part);
+    options.unshift({id: 'follow', name: part == null ? '赐福高度' : '跟随', low: Math.min(height - 6, range?.low ?? height),
+      high: Math.max(height + 6, range?.high ?? height)});
+  }
+  if (sheet && ranges.length > 1) {
+    for (const r of ranges) options.push({...r, id: 'leg-' + r.part});
+  } else {
+    const ground = sheet ? [sheet] : tiles;
+    const low = ranges.length ? Math.min(...ranges.map(r => r.low)) : Math.min(...ground.map(t => t.height[0]));
+    const high = ranges.length ? Math.max(...ranges.map(r => r.high)) : Math.max(...ground.map(t => t.height[1]));
+    if (high - low >= 12) {
+      const span = (high - low) / 3;
+      for (const [i, name] of ['低处', '中段', '高处'].entries())
+        options.push({id: 'band-' + i, name, low: low + span * i, high: low + span * (i + 1)});
+    }
+  }
+  return options;
+}

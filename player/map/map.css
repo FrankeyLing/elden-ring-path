@@ -187,3 +187,71 @@
 @media (prefers-reduced-motion: reduce) {
   .erm-face { transition: none; }
 }
+
+.erm-map > img { z-index: -2; }
+.erm-map > .erm-etching {
+  z-index: -1;
+  width: auto;
+  height: auto;
+  transition: opacity 105ms linear;
+}
+.erm-relief {
+  position: absolute;
+  top: calc(var(--erm-top) + 10px);
+  left: calc(var(--erm-left) + 14px);
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  background: #12211ef5;
+  border: 1px solid #d8c18f99;
+  border-radius: 9px;
+  box-shadow: 0 3px 14px #18150d55;
+}
+.erm-relief select {
+  background: #273832;
+  color: #fbe6b6;
+  font: 550 14px/1.3 system-ui, sans-serif;
+  border: 0;
+  border-radius: 6px;
+  min-height: 42px;
+  max-width: min(145px, 33vw);
+  padding: 0 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.erm-relief select:focus-visible { outline: 2px solid #fff1ce; }
+.erm-ruler {
+  position: absolute;
+  right: calc(var(--erm-right) + 78px);
+  bottom: calc(var(--erm-bottom) + 28px);
+  border: solid #fff1cf;
+  border-width: 0 2px 2px;
+  height: 8px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 0;
+  color: #fff5db;
+  filter: drop-shadow(0 1px 2px #130c04) drop-shadow(0 0 2px #130c04);
+  pointer-events: none;
+}
+.erm-pin[data-id^="step:"] .erm-face { border-width: 2px; color: #ffedc0; }
+.erm-pin[data-id^="step:"][aria-pressed="true"] .erm-face {
+  color: #14322c;
+  background: #91f5dc;
+  border-color: #cafff1;
+  outline-color: #9cfbe0;
+  box-shadow: 0 0 0 6px #70d6b569, 0 1px 9px #0e201a;
+}
+.erm-pin[data-id^="step:"][data-step]::after { display: none; }
+@media (min-width: 1024px) and (min-height: 540px) {
+  .erm-relief { top: 15px; }
+}
+@media (max-width: 540px) and (min-height: 471px) {
+  .erm-map:not([data-compact]) .erm-relief { left: auto; right: 10px; top: 6px; }
+  .erm-relief select { font-size: 13px; max-width: 29vw; padding-inline: 3px; }
+}
+.erm-map[data-short] .erm-ruler { display: none; }
+.erm-map[data-compact] .erm-relief { top: 55px; }
+@media (prefers-reduced-motion: reduce) {
+  .erm-map > .erm-etching { transition: none; }
+}

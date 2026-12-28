@@ -101,7 +101,8 @@ export function walkView(route, selection) {
     const entered = point === 0 && receipt?.gaps?.[part - 1]?.mechanism?.recall;
     const arrival = entered && guide.steps[i - 1]?.[3];
     const label = recall ? (down ? '上层登梯处' : '井口登梯处') : arrival || labels[i];
-    return {gate, anchor: anchor(route.id, part, point, here), height: here[1], rise,
+    const frame = views[part]?.project([0, 0, 0]);
+    return {gate, frame, anchor: anchor(route.id, part, point, here), height: here[1], rise,
       routeId: route.id, pointId: point, part, title, hint, next, lost, level: guide.levels[level], label, recall, recallLabel,
       point: views[part]?.project(here) ?? null, layer: views[part]?.layer, crossing};
   });
@@ -113,11 +114,12 @@ export function walkView(route, selection) {
   return {steps, lines: routeView.lines, markers};
 }
 
-// Only confirmed progress moves the arrow. Browsing ahead must not change its direction.
-// 箭头跟随已经确认的进度，翻看后面的步骤不会改变行进方向。
-export function guidedLines(walk, run) {
-  const before = walk.steps[run.last], after = walk.steps[run.next];
-  if (!run.frequency || !before || !after || run.last >= run.next) return walk.lines;
+// A running guide owns the arrow. A preview may highlight a step without recording any progress.
+// 开始引导后箭头跟随已确认的进度，预览高亮只用于读图。
+export function guidedLines(walk, run, preview) {
+  const last = run ? run.last : preview, next = run ? run.next : preview + 1;
+  const before = walk.steps[last], after = walk.steps[next];
+  if ((run && !run.frequency) || !before || !after || last >= next) return walk.lines;
   return walk.lines.flatMap(line => {
     const {routeId, part, first, points} = line;
     if (line.kind === 'return' || routeId !== after.routeId || part !== after.part) return line;
@@ -183,6 +185,65 @@ export function itineraryOverlay(points, loaded = new Map()) {
   return {lines, pins};
 }
 
+// The profile shares the map's surveyed footholds. A link carries the change in height
+// between frames, while its travel cost is independent of that height.
+// 高差图与地图共用实测落脚点。跨图时按连接记录换算高度，行程里程单独计算。
+export function elevationData(parts) {
+  const runs = [], stops = [];
+  let meters = 0, height = 0, low = Infinity, high = -Infinity;
+  for (const {section, trace} of parts) {
+    if (section.kind === 'travel') {
+      stops.push(null);
+      height = 0;
+      continue;
+    }
+    if (!trace) continue;
+    const start = runs.length;
+    const origin = trace.parts[0].points[0][1];
+    let distance = 0, offset = Number.isFinite(origin) ? height - origin : NaN;
+    const rows = trace.parts.map((part, i) => {
+      const link = trace.links?.[i - 1];
+      if (link) {
+        const before = trace.parts[i - 1].points.at(-1)[1], after = part.points[0][1];
+        offset += [before, after, link.rise].every(Number.isFinite) ? before + link.rise - after : NaN;
+        distance += link.meters ?? 0;
+      } else if (i && trace.receipt?.crossMap) {
+        offset = NaN;
+      }
+      let run;
+      return drawingPoints(trace, i).map(([x, y, z], j, points) => {
+        if (j) {
+          const [u, v, w] = points[j - 1];
+          distance += Math.hypot(x - u, Number.isFinite(y) && Number.isFinite(v) ? y - v : 0, z - w);
+        }
+        if (!Number.isFinite(y) || !Number.isFinite(offset)) {
+          run = null;
+          return null;
+        }
+        if (!run) {
+          run = [];
+          runs.push(run);
+        }
+        height = y + offset;
+        low = Math.min(low, height);
+        high = Math.max(high, height);
+        const point = {distance, height, run: runs.length - 1};
+        run.push(point);
+        return point;
+      });
+    });
+    // Use each guide's published length so the scale agrees at every intervening grace.
+    // 逐段对齐攻略的公布里程，避免在途经赐福处累积舍入误差。
+    const length = trace.guide.length ?? distance;
+    for (const run of runs.slice(start)) for (const p of run)
+      p.distance = meters + (distance ? length * p.distance / distance : 0);
+    meters += length;
+    for (const [part, point] of trace.guide.steps) stops.push(rows[part][point]);
+  }
+  if (!(meters > 0) || stops.filter(Boolean).length < 2) return;
+  return {runs, stops, meters, low, high};
+}
+
 export function pathView(plan, detail) {
   const lines = [], steps = [], markers = [];
   for (const {trace, origin, arrival, section} of plan.parts) {
@@ -197,5 +258,5 @@ export function pathView(plan, detail) {
     if (part.markers) markers.push(...part.markers);
     steps.push(...part.steps);
   }
-  return {steps, lines, markers, plan, origin: plan.parts[0]?.origin};
+  return {steps, lines, markers, plan, origin: plan.parts[0]?.origin, elevation: elevationData(plan.parts)};
 }
