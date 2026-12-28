@@ -1,5 +1,5 @@
 import {gateLabels, pickupSpan, selectedFootpaths} from '../../core/dist/journey/index.js';
-import {displayPart, projectionAnchor} from '../views/geometry.js';
+import {displayPart, mapProjection, projectionAnchor} from '../views/geometry.js';
 
 const labels = new Map(gateLabels());
 const allGates = new Set(labels.keys());
@@ -24,7 +24,7 @@ function pickupPart(segment, tracks, catalog, sites, assets, junction) {
   const {routeId, origin, first, last} = segment;
   const track = tracks.get(routeId);
   const grace = catalog.grace(origin);
-  const site = sites.find(s => s.access.routeId === routeId);
+  const site = sites.find(s => s.access.routeId === routeId) ?? grace;
   const trace = pickupSpan(track, first, last);
   const anchor = projectionAnchor(track.trace, {origin: grace, site});
   const parts = trace.parts.map(part => displayPart(part, assets));
@@ -70,7 +70,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
   const required = new Set([origin.site, site].map(s => network.requirements(s?.access.routeId).terrain).filter(Boolean));
   if (required.size > 1) return stop('这两处地点分属陨石坑出现前后的地形。');
   const [terrain] = required;
-  const {walk, tracks} = await selectedFootpaths(edition, network, {layer, graces, sites, world: terrain ?? world, signal});
+  const {walk, tracks, meetTrail} = await selectedFootpaths(edition, network, {layer, graces, sites, world: terrain ?? world, signal});
   const permissions = new Set(opened);
 
   // Zero-length site bindings carry permissions but no geometry.
@@ -159,10 +159,39 @@ export async function onward({edition, network, catalog, graces, directory, asse
   if (locked || !middle.waypoints?.length) return {...base, state: 'locked', gates};
   add(middle.gates, '另一条路线');
   const points = middle.waypoints.slice();
-  if (head.roads.some(r => r.segment))
-    points.unshift({id: origin.id, name: origin.name, position: origin.position, walk: from, preview: legs(head)});
+
+  // A reviewed landmark can end a pickup leg instead of walking back to the grace.
+  // Use the same retained spans in the overview, the step reader and the elevation profile.
+  // 在已核准的地标交接，省去折返赐福的路程。总览、逐步引导和高差图共用截取后的路段。
+  async function approach(path, leaving) {
+    const index = leaving ? 0 : points.length - 2;
+    const key = leaving ? 'before' : 'after';
+    const row = points[index];
+    const ref = row.trails?.[key];
+    const place = leaving ? 0 : points.length - 1;
+    const grace = points[place];
+    const join = ref?.join && grace.position?.layer === layer
+      ? await meetTrail(path.roads, grace.id, ref, key) : null;
+    if (!join) return {preview: legs(path)};
+    const preview = join.segments.map((part, i, all) => ({
+      part: pickupPart(part, tracks, catalog, sites, assets, i + 1 < all.length),
+    }));
+    const trails = {...row.trails};
+    delete trails[key];
+    points[index] = {...row, trails: Object.keys(trails).length ? trails : undefined};
+    const point = mapProjection(grace.position, join.start)(join.position);
+    points[place] = {...points[place], id: 'landmark-' + ref.anchor, kind: 'landmark',
+      name: ref.landmark, position: {layer, point}};
+    return {preview, branch: true};
+  }
+
+  if (head.roads.some(r => r.segment)) {
+    const first = await approach(head, true);
+    points.unshift({id: origin.id, name: origin.name, position: origin.position, walk: points[0].id, ...first});
+  }
   if (tail?.roads.some(r => r.segment)) {
-    points[points.length - 1] = {...points.at(-1), walk: destination, preview: legs(tail)};
+    const last = await approach(tail, false);
+    points[points.length - 1] = {...points.at(-1), walk: destination, ...last};
     points.push({id: destination, name: site.name, position: site.position});
   }
   return {...base, state: 'guided', waypoints: points, gates};

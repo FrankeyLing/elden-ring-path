@@ -7,6 +7,7 @@ function validateTrails(trails, bothLocated) {
     for (const trail of Object.values(trails)) {
         check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
             && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText))
+            && (!Object.hasOwn(trail, 'join') || (trail.join === true && !trail.throughText && trail.part === 0))
             && Number.isSafeInteger(trail.part) && trail.part >= 0
             && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
     }

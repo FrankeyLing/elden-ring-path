@@ -79,6 +79,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     const segments = drawLines(ctx, spans, project);
     const focused = layer.contains(document.activeElement) && document.activeElement;
     drawPins(ctx, layer, features, selected, project, b, scale, segments);
+    if (opener) placeList(b);
     if (focused && !focused.isConnected) {
       const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));
       (pin ?? root).focus({preventScroll: true});
@@ -156,10 +157,40 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     transform(factor, pivot, pivot);
   }
 
+  // Measure the displayed button, which may have moved away from its map coordinate.
+  // 标记避让后可能偏离地图坐标，因此用按钮在屏幕上的实际位置摆放列表。
+  function placeList(bounds) {
+    if (!opener.isConnected || opener.ids.length !== list.childElementCount - 1 ||
+        opener.ids.some((id, i) => id !== list.children[i + 1].dataset.place)) return closeList();
+    const rootBox = root.getBoundingClientRect(), pin = opener.getBoundingClientRect();
+    const x = pin.left - rootBox.left + pin.width / 2, y = pin.top - rootBox.top + pin.height / 2;
+    const left = bounds.left + 6, top = bounds.top + 6;
+    const bottom = bounds.bottom - 6;
+    const reserve = bounds.controls.length && bounds.width >= 270 ? 64 : 6;
+    const right = bounds.right - reserve;
+    const gap = pin.width / 2 + 5;
+    const width = Math.max(1, Math.min(252, right - left));
+    const height = Math.max(1, Math.min(300, bottom - top, list.scrollHeight + 2));
+    const beside = Math.max(x - left, right - x) - gap;
+    const above = Math.max(y - top, bottom - y) - gap;
+    const side = beside >= width || (above < Math.min(height, 135) && beside >= 144);
+    const w = side ? Math.min(width, beside) : width;
+    const h = side ? height : Math.min(height, Math.max(92, above));
+    const px = side ? (right - x >= x - left ? x + gap : x - gap - w) : x - w / 2;
+    const py = side ? y - h / 2 : (bottom - y >= y - top ? y + gap : y - gap - h);
+    list.style.width = w + 'px';
+    list.style.maxHeight = h + 'px';
+    list.style.left = clamp(px, left, right - w) + 'px';
+    list.style.top = clamp(py, top, bottom - h) + 'px';
+  }
+
   function closeList() {
     list.hidden = true;
     list.replaceChildren();
-    if (opener) (opener.isConnected ? opener : root).focus({preventScroll: true});
+    if (opener) {
+      opener.removeAttribute('aria-expanded');
+      (opener.isConnected ? opener : root).focus({preventScroll: true});
+    }
     opener = null;
   }
 
@@ -172,7 +203,10 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
 
   function openGroup(el) {
     if (onGroup) return onGroup([...el.ids]);
+    if (opener === el) return closeList();
+    opener?.removeAttribute('aria-expanded');
     opener = el;
+    opener.setAttribute('aria-expanded', 'true');
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '收起 · ' + el.ids.length + ' 处地点';
@@ -181,16 +215,19 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
     const byId = new Map(features.map(pin => [pin.id, pin]));
     const points = el.ids.map(id => byId.get(id).anchor);
     const middle = [0, 1].map(axis => points.reduce((n, p) => n + p[axis], 0) / points.length);
-    close.textContent += ' · 按相对方位查看';
+    close.title = '按相对方位查看';
     for (const id of el.ids) {
       const row = document.createElement('button');
       row.type = 'button';
+      row.dataset.place = id;
       const {anchor, label} = byId.get(id);
       row.textContent = bearing(middle, anchor) + ' · ' + label;
       row.onclick = () => { closeList(); refocus = true; choose(id); };
       list.append(row);
     }
     list.hidden = false;
+    list.scrollTop = 0;
+    placeList(visible());
     close.focus({preventScroll: true});
   }
 
@@ -310,8 +347,14 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, request, 
   layer.onclick = e => {
     const el = e.target.closest('button');
     if (el?.ids.length > 1) openGroup(el);
-    else if (el) choose(el.dataset.id);
+    else if (el) {
+      if (opener) closeList();
+      choose(el.dataset.id);
+    }
   };
+  root.addEventListener('click', event => {
+    if (opener && !event.target.closest('button,.erm-list,.erm-relief')) closeList();
+  });
   const hover = e => onHover?.(e.target.closest('button')?.dataset.id ?? null);
   const leave = () => onHover?.(null);
   layer.addEventListener('focusin', hover);

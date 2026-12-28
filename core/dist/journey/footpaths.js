@@ -1,5 +1,6 @@
 import { checkCatalog } from '../catalog/schema.js';
-import { readTrack, reverseStep } from './connect.js';
+import { ResourceError } from '../release/index.js';
+import { readTrack, reverseStep, trailStop } from './connect.js';
 import { check } from './contract.js';
 import { graceNetwork } from './graces.js';
 import { createPlanner } from './solve.js';
@@ -105,7 +106,69 @@ export async function openFootpaths(edition, layer, world, signal) {
 export async function selectedFootpaths(edition, network, scope) {
     const tracks = new Map();
     const { walk } = await buildPaths(edition, network, scope, tracks);
-    return { walk, tracks };
+    // Read a landmark track only for an approved junction on this exact approach.
+    // 只有已核准接续的地标才需要读取相应轨迹。
+    async function meetTrail(roads, grace, ref, side) {
+        if (!ref.join || ref.part !== 0 || roads.some(road => road.conditions?.length))
+            return;
+        const spans = roads.filter(road => road.segment || network.byId(road.id));
+        const segment = spans[0]?.segment;
+        if (spans.length !== 1 || !segment || segment.origin !== grace)
+            return;
+        const { routeId, origin, first, last } = segment;
+        const pickup = tracks.get(routeId);
+        const end = pickup.stops.length - 1;
+        const leaving = side === 'before';
+        if (first !== (leaving ? end : 0) || last !== (leaving ? 0 : end))
+            return;
+        for (const id of [routeId, ref.routeId]) {
+            const { terrain, gates } = network.requirements(id);
+            if (terrain || gates.length || network.mayDivert(id))
+                return;
+        }
+        let trail = tracks.get(ref.routeId);
+        if (!trail) {
+            try {
+                trail = await readTrack(edition, ref.routeId, origin, scope.signal);
+            }
+            catch (error) {
+                if (error instanceof ResourceError && error.code === 'missing' && !scope.signal?.aborted)
+                    return;
+                throw error;
+            }
+            tracks.set(ref.routeId, trail);
+        }
+        const stop = trailStop(trail, ref, !leaving);
+        const fork = sharedFork(pickup, trail, stop.point);
+        if (fork === undefined)
+            return;
+        const segments = [{ origin, routeId, first: end, last: fork }];
+        if (fork !== stop.point)
+            segments.push({ origin, routeId: ref.routeId, first: fork, last: stop.point });
+        const ordered = leaving ? segments : segments.reverse().map(s => ({ ...s, first: s.last, last: s.first }));
+        return { segments: ordered, start: trail.stops[0].position, position: stop.position };
+    }
+    return { walk, tracks, meetTrail };
+}
+// A later crossing is not a shared approach. Stop at the first unmatched ground anchor.
+// 途中再次相交不能算作共用的起步段。遇到首个不一致的地面锚点就停止。
+function sharedFork(pickup, trail, limit) {
+    for (const { trace, evidence } of [pickup, trail]) {
+        if (!evidence.canDepart || evidence.parts.length !== 1 || !evidence.parts[0].reverse ||
+            trace.parts[0].frame || trace.receipt?.crossMap || trace.receipt?.bridgeStop ||
+            trace.receipt?.approachOnly || !trace.guide?.steps.length || trace.guide.steps.some(step => step[7]))
+            return;
+    }
+    let fork = -1;
+    for (let i = 0; i <= limit && i < pickup.stops.length; i++) {
+        const a = pickup.stops[i], b = trail.stops[i];
+        if (!a.key || a.key !== b.key || !a.position.every((v, j) => v === b.position[j]))
+            break;
+        fork = i;
+    }
+    if (fork > 0 && fork < pickup.stops.length - 1 && pickup.stops[fork].distance > 0)
+        return fork;
+    return;
 }
 async function buildPaths(edition, network, { layer, graces, sites, world, signal }, tracks) {
     const endpoints = new Set(graces.filter(g => g.position?.layer === layer).map(g => g.id));
