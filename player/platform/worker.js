@@ -165,20 +165,20 @@ function travelToGrace(graph, from, to, selection) {
   return {state: 'blocked', reason, confirm: travelConfirmation(graph, from, to, options)};
 }
 
-function inspectWalk(graph, from, to, world, opened, {pickup, segment = false}) {
-  const walk = graph.inspect(from, to, searchBudget, world, opened, pickup);
+function inspectWalk(graph, from, to, world, opened, {pickup, ends, segment = false}) {
+  const walk = graph.inspect(from, to, searchBudget, world, opened, pickup, ends);
   // A detour can replace a whole trip, but each numbered segment previews its own gate.
   // 整趟行程可优先绕行。展开指定路段时须保留该段的门槛和轨迹。
   if (walk.state === 'locked' && (segment || !walk.waypoints)) {
-    const preview = graph.inspect(from, to, searchBudget, world, new Set([...opened, ...walk.gates]), pickup);
+    const preview = graph.inspect(from, to, searchBudget, world, new Set([...opened, ...walk.gates]), pickup, ends);
     if (preview.state === 'available') walk.preview = preview.legs;
   }
   return walk;
 }
 
-function graceWalk(graph, from, to, {world, opened}, pickup) {
+function graceWalk(graph, from, to, {world, opened, ends}, pickup) {
   const facts = new Set(opened);
-  const walk = inspectWalk(graph, from, to, world, facts, {pickup});
+  const walk = inspectWalk(graph, from, to, world, facts, {pickup, ends});
   if (walk.gates) walk.gates = gateStatus(walk.gates, facts);
   if (walk.waypoints) walk.waypoints = walk.waypoints.map((point, index, points) => {
     const place = point.name ? point : {...catalog.grace(point.id), ...point};

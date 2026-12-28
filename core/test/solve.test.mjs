@@ -277,6 +277,40 @@ test('nearby battlefields and the two Loretta battles unlock independently', () 
   }
 });
 
+test('a spur belongs to the full trip endpoint, never an intermediate grace or pickup', () => {
+  const version = {snapshotId: 'test', rulesVersion: facts.version};
+  const low = {routeId: 'walk-low', part: 0, point: 1, anchor: 'fork', landmark: 'Junction'};
+  const high = {...low, routeId: 'walk-high', landmark: 'Cliff'};
+  const spur = {...low, throughText: 'Stay on the main road.'};
+  const rows = [
+    ['ruins', 'church', 'Walk to the fork.', [], {before: spur, after: high}],
+    ['church', 'ruins', 'Leave the fork.', [], {before: high, after: spur}],
+  ];
+  const make = () => graceNetwork({schema: 1, ...version, crater: {},
+    pairs: {gate: {ruins: 'out'}, ruins: {gate: 'back'}},
+    routes: {out: ['gate', 'ruins', 30, 1], back: ['ruins', 'gate', 30, 1]},
+    waypoints: {nodes: {}, edges: [], directions: rows}}, version, known, null);
+  const api = make();
+  const route = (from, to, pickup, ends) => api.inspect(from, to, 100, undefined, new Set(), pickup, ends)
+    .waypoints.find(point => point.directions);
+  for (const step of [route('gate', 'church'), route('ruins', 'church', undefined, {from: 'site', to: 'church'})]) {
+    assert.equal(step.directions, spur.throughText);
+    assert.deepEqual(step.trails, {after: high});
+  }
+  for (const step of [route('church', 'gate'), route('church', 'ruins', 'walk-pickup')]) {
+    assert.equal(step.directions, spur.throughText);
+    assert.deepEqual(step.trails, {before: high});
+  }
+  assert.deepEqual(route('ruins', 'church').trails, {before: low, after: high});
+  assert.deepEqual(route('church', 'ruins').trails, {before: high, after: low});
+  assert.equal(route('church', 'ruins').directions, 'Leave the fork.');
+  assert.equal(route('gate', 'church').directions, spur.throughText);
+  rows[0][4] = {before: spur, after: spur};
+  assert.throws(make, /ambiguous through directions/);
+  rows[0][4] = {before: {...spur, throughText: ' '}};
+  assert.throws(make, /trail endpoint/);
+});
+
 test('guided previews expose both locks without recording them or changing the reachable set', () => {
   const version = {snapshotId: 'test', rulesVersion: 'guide'};
   const flags = ['flag:1034500737', 'flag:1045520800'];

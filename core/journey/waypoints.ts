@@ -2,18 +2,36 @@ import {check, label} from './contract.js';
 import type {Passage} from './passage.js';
 import {createPlanner, type Search} from './solve.js';
 
-type Trail = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string}>;
+type Trail = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string; throughText?: string}>;
 type Margins = Readonly<{before?: Trail; after?: Trail}>;
 type Instruction = {directions: string; requires: string[]; trails?: Margins};
 
 function validateTrails(trails: Margins, bothLocated: boolean) {
   check(bothLocated && trails && typeof trails === 'object' && (trails.before || trails.after)
     && Object.keys(trails).every(side => side === 'before' || side === 'after'), 'direction trails');
+  check(!(trails.before?.throughText && trails.after?.throughText), 'ambiguous through directions');
   for (const trail of Object.values(trails)) {
     check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
+      && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText))
       && Number.isSafeInteger(trail.part) && trail.part >= 0
       && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
   }
+}
+
+// A pickup beyond a grace can already use its approach. Only draw the spur when
+// the grace itself starts or ends the complete trip, including pickup legs.
+// 取物支路可能已走过同一个岔口。只有整趟行程从这处赐福出发或在此结束时才补画这段路。
+function instructionAt(step: Instruction | undefined, edge: Passage, ends: Pick<Search, 'from' | 'to'>) {
+  if (!step?.trails) return step;
+  const {before, after} = step.trails;
+  const side = before?.throughText ? 'before' : after?.throughText ? 'after' : undefined;
+  if (!side) return step;
+  const {throughText, ...trail} = step.trails[side]!;
+  const terminal = side === 'before' ? edge.from === ends.from : edge.to === ends.to;
+  if (terminal) return {...step, trails: {...step.trails, [side]: trail}};
+  const trails = {...step.trails};
+  delete trails[side];
+  return {directions: throughText!, requires: step.requires, ...(trails.before || trails.after ? {trails} : {})};
 }
 
 export type WaypointBook = Readonly<{
@@ -73,7 +91,7 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
         if (graces.has(id) && penalty > 0 && penalty <= graces.size + names.size) guided.add(id);
       return guided;
     }
-    function path(query: Search, seals?: ReadonlySet<string>) {
+    function path(query: Search, seals?: ReadonlySet<string>, ends: Pick<Search, 'from' | 'to'> = query) {
       let walk = (seals ? planner : detours).walkTo(query);
       const opened = query.facts.fulfilled;
       // Retain an open, drawable itinerary unless the preview fills every gap.
@@ -98,7 +116,7 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
           const requires = edge.conditions?.filter(id => !opened.has(id)).map(id => '请先确认通行条件「' + labels.get(id) + '」。');
           return {...point, walk: edge.to, ...(requires?.length ? {requires} : {})};
         }
-        return {...point, ...instructions.get(edge.id)};
+        return {...point, ...instructionAt(instructions.get(edge.id), edge, ends)};
       });
     }
     return {path, range};

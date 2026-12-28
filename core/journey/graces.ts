@@ -257,7 +257,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   // Look for a specific missing condition only after the ordinary search failed.
   // 常规搜索未找到路线时，才核实这趟行程能否通过确认地形或封印接通。
   function inspect(from: string, to: string, budget: number, world?: Terrain,
-                   opened: ReadonlySet<string> = new Set(), pickup?: string) {
+                   opened: ReadonlySet<string> = new Set(), pickup?: string, ends = {from, to: pickup ?? to}) {
     check(graces.has(from) && graces.has(to), 'grace endpoints');
     const tail = requirements(pickup);
     function find(state: Terrain | undefined, fulfilled: ReadonlySet<string>) {
@@ -291,7 +291,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     const result = missing ? {state: 'locked' as const, gates: missing} : current;
     if (pending(pickup, world, opened)) return result;
     const waypoints = planners(world).hint?.path({from, to, budget, preference: 'balanced',
-      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, missing ? undefined : seals);
+      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, missing ? undefined : seals, ends);
     return waypoints ? {...result, waypoints} : result;
   }
 

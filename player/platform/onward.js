@@ -127,7 +127,9 @@ export async function onward({edition, network, catalog, graces, directory, asse
   if (from === to) return blocked;
   const tail = site && inspect(to, destination);
   if (site && !tail) return blocked;
-  const middle = graceWalk(network, from, to, {...selection, world: terrain ?? world});
+  const middle = graceWalk(network, from, to, {
+    ...selection, world: terrain ?? world, ends: {from: origin.id, to: destination}
+  });
   const locked = head.locked || tail?.locked;
   if (middle.state === 'terrain') {
     const costs = {};
