@@ -382,7 +382,7 @@ async function readOverview(access, detail) {
   const edges = access.legs ?? access.preview ?? points.flatMap(point => point.preview ?? []);
   const loaded = new Map();
   async function readTrail(origin, trail, reverse) {
-    const key = ['trail', origin, trail.routeId, trail.part, trail.point, reverse].join('/');
+    const key = ['trail', origin, trail.routeId, trail.part, trail.point, trail.anchor, reverse].join('/');
     const trace = await session.load(key, signal => request('trail', {origin, trail, reverse}, signal));
     loaded.set(trail, trace);
   }
