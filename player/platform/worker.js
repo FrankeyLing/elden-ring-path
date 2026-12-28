@@ -1,7 +1,7 @@
 import {anchorValue} from '../views/landmarks.js';
 import {displayPart} from '../views/geometry.js';
 import {openEdition, webSource} from '../../core/dist/release/index.js';
-import {gateLabels, graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, travelBlock} from '../../core/dist/journey/index.js';
+import {gateLabels, graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, readTrack, trailStop, travelBlock} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
 import {directoryFor} from './directory.js';
@@ -386,6 +386,17 @@ async function query(action, data, signal) {
     case 'connections': return connections(data, signal);
     case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);
+    case 'trail': {
+      const {origin, trail, reverse} = data;
+      const track = await readTrack(edition, trail.routeId, origin, signal);
+      const stop = trailStop(track, trail, reverse);
+      const route = await displayTrace(track.trace, origin, signal);
+      // Trim before drawing so a transfer beyond the fork cannot leak into this trip.
+      // 绘图前先截断，避免多画岔口之后的换段动作。
+      const parts = route.parts.slice(0, stop.part + 1);
+      parts[stop.part].points = parts[stop.part].points.slice(0, stop.point + 1);
+      return {id: route.id, parts, receipt: {...route.receipt, gaps: route.receipt.gaps.slice(0, stop.part)}};
+    }
     case 'link': {
       const graph = await networkForEdition(signal);
       const edge = graph.byId(data.id);

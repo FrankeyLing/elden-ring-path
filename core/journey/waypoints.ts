@@ -2,10 +2,24 @@ import {check, label} from './contract.js';
 import type {Passage} from './passage.js';
 import {createPlanner, type Search} from './solve.js';
 
+type Trail = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string}>;
+type Margins = Readonly<{before?: Trail; after?: Trail}>;
+type Instruction = {directions: string; requires: string[]; trails?: Margins};
+
+function validateTrails(trails: Margins, bothLocated: boolean) {
+  check(bothLocated && trails && typeof trails === 'object' && (trails.before || trails.after)
+    && Object.keys(trails).every(side => side === 'before' || side === 'after'), 'direction trails');
+  for (const trail of Object.values(trails)) {
+    check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
+      && Number.isSafeInteger(trail.part) && trail.part >= 0
+      && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
+  }
+}
+
 export type WaypointBook = Readonly<{
   nodes: Record<string, string>;
   edges: [string, string][];
-  directions?: [string, string, string, string[]][];
+  directions?: [string, string, string, string[], Margins?][];
 }>;
 
 // A reference can join verified walks but never replace a walk or enter its distance index.
@@ -19,12 +33,15 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
   for (const [id, name] of names)
     check(label(id) && label(name) && !graces.has(id), 'waypoint name');
   const known = (id: string) => graces.has(id) || names.has(id);
-  const instructions = new Map<string, {directions: string; requires: string[]}>();
+  const instructions = new Map<string, Instruction>();
   const key = (a: string, b: string) => 'waypoint:' + JSON.stringify([a, b]);
-  for (const [a, b, directions, requires] of book.directions ?? []) {
+  for (const [a, b, directions, requires, trails] of book.directions ?? []) {
     check(known(a) && known(b) && a !== b && label(directions) && Array.isArray(requires)
       && requires.every(label) && !instructions.has(key(a, b)), 'passage directions');
-    instructions.set(key(a, b), {directions, requires});
+    // A measured approach decorates one instruction. It cannot unlock the unmeasured crossing.
+    // 实测部分只补充这一段走法，不能解锁中间尚未测出的通路。
+    if (trails !== undefined) validateTrails(trails, graces.has(a) && graces.has(b));
+    instructions.set(key(a, b), {directions, requires, ...(trails && {trails})});
   }
   const pairs = [...book.edges, ...(book.directions ?? []).map(([a, b]) => [a, b] as const)];
   const edges = new Map<string, Passage>();

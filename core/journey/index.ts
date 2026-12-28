@@ -2,7 +2,7 @@ export {
   createJourneyQuery, JourneyError, type Assessment, type Destination, type JourneyCatalog, type JourneyQuery,
   type Mode, type Path, type Section, type SectionRef, type Target,
 } from './contract.js';
-export {connectFrom, rankConnections, readTrack} from './connect.js';
+export {connectFrom, rankConnections, readTrack, trailStop} from './connect.js';
 export {loadPath, readLeg, gateFor, gateIds, gateLabels} from './sections.js';
 export {planPickup, journeyCatalog} from './plan.js';
 export {graceNetwork} from './graces.js';

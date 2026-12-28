@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {gateIds, openFootpaths} from '../dist/journey/index.js';
+import {gateIds, openFootpaths, readTrack, trailStop} from '../dist/journey/index.js';
 
 const version = {snapshotId: 'b'.repeat(64), rulesVersion: 'test'};
 const named = (id, kind) => ({id, kind, name: id, aliases: [], en: ''});
@@ -126,4 +126,24 @@ test('a one-sided door protects just its crossing, including inside a compressed
   await assert.rejects(openFootpaths(edition, 'M00'), /threshold outside track/);
   book.restrictions.thresholds['route-fern'] = [[door, 1, 3]];
   await assert.rejects(openFootpaths(edition, 'M00'), /threshold direction/);
+});
+
+test('a surveyed turn cannot cross a one-way descent in reverse or borrow a different anchor', async () => {
+  const {place, edition, routes} = sample();
+  place('fern', 'tower', [[0, 0, 0], [3, 0, 0]]);
+  const id = 'route-fern';
+  const {trace, evidence} = routes.get(id);
+  trace.parts.push({points: [[3, -5, 0], [6, -5, 0]]});
+  evidence.parts.push({floor: 'lower', anchors: ['land', 'bend'], reverse: true});
+  evidence.links.push({kind: 'drop', forward: true, reverse: false, rise: -5, meters: 0});
+  const track = await readTrack(edition, id, 'tower');
+  const bend = {part: 1, point: 1, anchor: 'bend'};
+  assert.equal(trailStop(track, bend, false).distance, 6);
+  assert.equal(trailStop(track, {part: 0, point: 1, anchor: 'mark-3'}, true).distance, 3);
+  assert.throws(() => trailStop(track, bend, true), /trail return/);
+  assert.throws(() => trailStop(track, {...bend, anchor: 'land'}, false), /trail anchor/);
+  evidence.links[0].forward = false;
+  assert.throws(() => trailStop(track, bend, false), /trail crossing/);
+  evidence.canDepart = false;
+  assert.throws(() => trailStop(track, {part: 0, point: 1, anchor: 'mark-3'}, true), /trail departure/);
 });
