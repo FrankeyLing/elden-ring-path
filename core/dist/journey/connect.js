@@ -44,7 +44,7 @@ export function reverseStep({ evidence, stops }, index) {
     const link = p.point === 0 ? evidence.links[p.part - 1] : undefined;
     return { link, allowed: link ? link.reverse : evidence.parts[p.part].reverse };
 }
-export function connectFrom(start, fromGrace = false) {
+export function connectFrom(start, fromGrace = false, canCross) {
     const junctions = new Map();
     const { evidence, stops } = start;
     let rim = -1;
@@ -54,7 +54,7 @@ export function connectFrom(start, fromGrace = false) {
             const p = stops[i];
             if (p.key && !junctions.has(p.key))
                 junctions.set(p.key, p);
-            if (!i)
+            if (!i || (canCross && !canCross(start.trace.id, i, i - 1)))
                 break;
             const { link, allowed } = reverseStep(start, i);
             // Keep the reachable side of the first blocked crossing for the map.
@@ -71,6 +71,8 @@ export function connectFrom(start, fromGrace = false) {
         let best;
         let distanceViaStart;
         for (let i = last; i >= 0; i--) {
+            if (i < last && canCross && !canCross(next.trace.id, i, i + 1))
+                break;
             const q = next.stops[i];
             const p = q.key ? junctions.get(q.key) : undefined;
             if (p && distance(p.position, q.position) < .001 && (!accept || accept(q))) {

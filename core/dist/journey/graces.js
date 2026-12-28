@@ -26,6 +26,7 @@ export function graceNetwork(book, version, ids, policy) {
     const outgoing = new Map();
     const variants = new Set();
     const locks = new Map(Object.entries(book.restrictions?.gates ?? {}));
+    const thresholds = new Map(Object.entries(book.restrictions?.thresholds ?? {}));
     const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
     const known = new Map(gateLabels());
     const seals = new Set();
@@ -33,6 +34,17 @@ export function graceNetwork(book, version, ids, policy) {
         check(label(id) && Array.isArray(flags) && flags.length > 0 && flags.every(key => known.has(key)), 'walk gates');
         for (const flag of flags)
             seals.add(flag);
+    }
+    for (const [id, rows] of thresholds) {
+        check(label(id) && !Object.hasOwn(book.routes, id) && Array.isArray(rows) && rows.length, 'pickup thresholds');
+        for (const row of rows) {
+            check(Array.isArray(row) && row.length === 3, 'threshold');
+            const [flag, from, to] = row;
+            check(known.has(flag) && Number.isSafeInteger(from) && Number.isSafeInteger(to) &&
+                Math.min(from, to) >= 0 && Math.abs(from - to) === 1 &&
+                (from > to || locks.get(id)?.includes(flag)), 'threshold direction');
+            seals.add(flag);
+        }
     }
     for (const [id, state] of terrain)
         check(label(id) && (state === 'intact' || state === 'crater'), 'pickup terrain');
@@ -109,8 +121,28 @@ export function graceNetwork(book, version, ids, policy) {
             facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled },
         });
     }
-    function requirements(id) {
-        return { terrain: id ? terrain.get(id) : undefined, gates: id ? locks.get(id) ?? [] : [] };
+    // A door applies only where the selected span crosses its locked side. Keep every
+    // other condition, including seals shared by the entire walk.
+    // 只有选中路段从锁门一侧穿过门槛才检查这扇门。整条路共用的封印等条件照常检查。
+    function requirements(id, span) {
+        const ground = id ? terrain.get(id) : undefined;
+        const gates = id ? locks.get(id) ?? [] : [];
+        const doors = id && thresholds.get(id);
+        if (!doors || !span)
+            return { terrain: ground, gates };
+        const [first, last] = span;
+        const required = new Set(gates);
+        for (const [flag] of doors)
+            required.delete(flag);
+        for (const [flag, a, b] of doors) {
+            if (a < b ? first <= a && b <= last : first >= a && b >= last)
+                required.add(flag);
+        }
+        return { terrain: ground, gates: [...required].sort() };
+    }
+    function checkThresholds(id, length) {
+        for (const [, a, b] of thresholds.get(id) ?? [])
+            check(Math.max(a, b) < length, 'threshold outside track');
     }
     // Try the player's actual unlocks first. A preview must never mark a grace or open a gate.
     // 先用玩家已点亮的赐福试算。预览不会写入赐福或解除封印。
@@ -163,8 +195,8 @@ export function graceNetwork(book, version, ids, policy) {
         }
         return { ...walk, allowed, transfers, guided };
     }
-    function pending(id, world, opened) {
-        const required = requirements(id);
+    function pending(id, world, opened, span) {
+        const required = requirements(id, span);
         if (required.gates.some(flag => !opened.has(flag)))
             return 'seal';
         if (required.terrain && required.terrain !== world)
@@ -261,7 +293,7 @@ export function graceNetwork(book, version, ids, policy) {
         check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
         return { state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id) };
     }
-    return { rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, pending, direct,
+    return { rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
         walkingEdges: (world) => planners(world).entries.values(),
         byId: (id) => walks.get(id),
         returning: (id) => returns.get(id),
