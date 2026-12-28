@@ -23,7 +23,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
 
   let plane, bitmap, imageUrl;
   let generation = 0, frame = 0, closed = false, extent;
-  let features = [], spans = [], selected = null, opener, refocus;
+  let features = [], spans = [], selected = null, opener, refocus, zoomCue;
   let inset = {top: 0, right: 0, bottom: 0, left: 0};
   let location = [0, 0], scale = 1, manual = false, notify = false;
   const pointers = new Map();
@@ -99,6 +99,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     scale = limit(z);
     location = [clamp(x, 0, plane.width), clamp(y, 0, plane.height)];
     manual = byHand;
+    zoomCue = undefined;
     extent = undefined;
     notify = true;
     paint();
@@ -137,8 +138,12 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     move(location.map((n, i) => n + (from[i] - anchor[i]) / scale - (to[i] - anchor[i]) / z), z, true);
   }
 
-  function zoom(factor, anchor = center(visible())) {
-    transform(factor, anchor, anchor);
+  function zoom(factor, anchor) {
+    // Reading a cue keeps the full itinerary in view. The first button zoom follows the turn.
+    // 阅读文字时保留全程视野，首次按键放大时再对准转角。拖动或滚轮操作会取消这次定位。
+    if (!anchor && factor > 1 && zoomCue) return move(zoomCue, scale * factor, true);
+    const pivot = anchor ?? center(visible());
+    transform(factor, pivot, pivot);
   }
 
   function closeList() {
@@ -150,11 +155,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
 
   function choose(id) {
     selected = id;
-    // Keep the turn above the reading sheet when the player zooms in with the buttons.
-    // 以文字路标的实际转角为中心，避免按键放大时让转角落到阅读面板下方。
-    const pin = features.find(item => item.id === id);
-    if (pin?.kind === 'directions') move(pin.anchor, scale, true);
-    else paint();
+    zoomCue = features.find(pin => pin.id === id && pin.kind === 'directions')?.anchor;
+    paint();
     onSelect?.(id);
   }
 
@@ -296,6 +298,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
     setPlane, fit, camera, restore, zoom,
     setPins(input) {
       features = pins(input);
+      zoomCue = undefined;
       if (!list.hidden) closeList();
       if (!features.some(pin => pin.id === selected)) selected = null;
       paint();
@@ -308,11 +311,12 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, controls 
       for (const [edge, size] of Object.entries(inset)) root.style.setProperty('--erm-' + edge, size + 'px');
       paint();
     },
-    highlight(id) { selected = id; paint(); },
+    highlight(id) { selected = id; zoomCue = undefined; paint(); },
     focusPin(id) {
       const feature = features.find(pin => pin.id === id);
       if (!feature) return false;
       selected = id;
+      zoomCue = undefined;
       refocus = true;
       if ([...layer.children].some(pin => pin.ids.includes(id))) paint();
       else move(feature.anchor, scale, true);
