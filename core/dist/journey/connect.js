@@ -44,6 +44,24 @@ export function reverseStep({ evidence, stops }, index) {
     const link = p.point === 0 ? evidence.links[p.part - 1] : undefined;
     return { link, allowed: link ? link.reverse : evidence.parts[p.part].reverse };
 }
+// Stop on the reviewed ground anchor. A return needs permission on every intervening step.
+// 在复核过的地面锚点截断。返程必须逐步核对沿途的反向许可。
+export function trailStop(track, end, reverse) {
+    const { parts, links, canDepart } = track.evidence;
+    const index = track.stops.findIndex(s => s.part === end.part && s.point === end.point);
+    check(index > 0 && end.point > 0 && label(end.anchor)
+        && parts[end.part]?.anchors[end.point] === end.anchor && track.stops[index].distance > 0, 'trail anchor');
+    if (reverse) {
+        check(canDepart, 'trail departure');
+        for (let i = index; i > 0; i--)
+            check(reverseStep(track, i).allowed, 'trail return');
+    }
+    else {
+        for (let i = 0; i < end.part; i++)
+            check(links[i].forward, 'trail crossing');
+    }
+    return track.stops[index];
+}
 export function connectFrom(start, fromGrace = false, canCross) {
     const junctions = new Map();
     const { evidence, stops } = start;

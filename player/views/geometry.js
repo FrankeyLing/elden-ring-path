@@ -40,11 +40,9 @@ function drawingPoints({parts, receipt}, index) {
   return points.concat(landings);
 }
 
-export function walkView(route, selection) {
+function groundView(route, selection) {
+  const {parts} = route;
   const {origin} = selection;
-  if (!route) return {steps: [], lines: []};
-  const {parts, receipt, guide} = route;
-  if (!guide || !Array.isArray(guide.steps)) throw new Error('Missing steps');
   const source = origin.position;
   const start = projectionAnchor(route, selection);
   const project = start && mapProjection(source, start);
@@ -60,6 +58,15 @@ export function walkView(route, selection) {
     if (view && points.length > 1) lines.push({routeId: route.id, part, layer: view.layer,
       world: points, points: points.map(view.project)});
   }
+  return {source, project, views, lines};
+}
+
+export function walkView(route, selection) {
+  const {origin} = selection;
+  if (!route) return {steps: [], lines: []};
+  const {parts, receipt, guide} = route;
+  if (!guide || !Array.isArray(guide.steps)) throw new Error('Missing steps');
+  const {source, project, views, lines} = groundView(route, selection);
   const card = selection.featured;
   const labels = card?.guide.landmarkLabels ?? guide.labels;
   if (project && card?.return) {
@@ -136,10 +143,28 @@ export function itineraryLayer(points, preferred) {
   return layers.has(preferred) ? preferred : layers.values().next().value ?? preferred;
 }
 
-// Each instruction is anchored at its departure. A dotted bearing has no distance or walking steps.
-// 编号标记放在文字段的出发处。方向虚线只供识别走向，不计入里程或步数。
-export function itineraryOverlay(points) {
+// Keep the gap between two measured approaches visible, even if one download fails.
+// 文字段两端可以分别接入实线。任一端下载失败时，另一端仍按实测位置显示。
+export function itineraryOverlay(points, loaded = new Map()) {
   const lines = [], pins = [];
+  function endpoint(place, trail, reverse) {
+    const route = loaded.get(trail);
+    if (!route) return place;
+    const {lines: ground} = groundView(route, {origin: place, site: place});
+    const last = ground.at(-1);
+    if (!last || last.part !== trail.part || last.layer !== place.position.layer)
+      throw new Error('Missing trail endpoint');
+    const position = {layer: last.layer, point: last.points.at(-1)};
+    if (reverse) {
+      ground.reverse();
+      for (const line of ground) {
+        line.points.reverse();
+        line.world = [...line.world].reverse();
+      }
+    }
+    lines.push(...ground);
+    return {name: trail.landmark, position};
+  }
   let position, number = 0;
   for (const [index, point] of points.entries()) {
     position = point.position ?? position;
@@ -147,12 +172,13 @@ export function itineraryOverlay(points) {
     const next = points[index + 1];
     number++;
     if (!position || !next) continue;
-    const destination = next.position;
-    const label = number + ' · ' + point.name + ' → ' + next.name;
+    const start = endpoint(point, point.trails?.before, false);
+    const end = endpoint(next, point.trails?.after, true);
+    const label = number + ' · ' + start.name + ' → ' + end.name;
     pins.push({id: 'directions:' + index, kind: 'directions', count: number,
-      label: point.position ? label : label + '（从上一处标记接续）', ...position});
-    if (point.position && destination?.layer === position.layer)
-      lines.push({kind: 'directions', layer: position.layer, points: [position.point, destination.point]});
+      label: start.position ? label : label + '（从上一处标记接续）', ...(start.position ?? position)});
+    if (start.position && end.position?.layer === start.position.layer)
+      lines.push({kind: 'directions', layer: start.position.layer, points: [start.position.point, end.position.point]});
   }
   return {lines, pins};
 }

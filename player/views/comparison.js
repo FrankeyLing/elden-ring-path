@@ -243,12 +243,14 @@ function waypoints(page, points, crossing) {
   block.append(node('strong', complete ? '沿途走法 · 不用传送' : '途经地点参考'));
   if (guided) {
     const walks = points.filter(point => point.walk).length;
-    const instructions = points.filter(point => point.directions).length;
-    const summary = [walks && walks + ' 段可跟线走', instructions && instructions + ' 段按文字走'].filter(Boolean);
+    const mixed = points.filter(point => point.trails).length;
+    const instructions = points.filter(point => point.directions && !point.trails).length;
+    const summary = [walks && walks + ' 段可跟线走', mixed && mixed + ' 段有实线和文字路标',
+      instructions && instructions + ' 段按文字走'].filter(Boolean);
     block.append(node('small', summary.join(' · '), 'passage-summary'));
     const key = node('div', '', 'passage-key');
-    if (walks) key.append(node('span', '沿金色实线走', 'passage-walk'));
-    if (instructions) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
+    if (walks || mixed) key.append(node('span', '沿金色实线走', 'passage-walk'));
+    if (instructions || mixed) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
     block.append(key);
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '部分路段只有地名，可用来辨认方向。') +
@@ -264,10 +266,13 @@ function waypoints(page, points, crossing) {
     const control = locator(point);
     if (control) row.append(control);
     if (point.directions) {
+      const {before, after} = point.trails ?? {};
+      if (before) row.append(node('small', '实线到' + before.landmark + '。', 'trail-note'));
       const text = node('p', point.directions, 'directions');
       text.dataset.number = String(++number);
       row.tabIndex = -1;
       row.append(text);
+      if (after) row.append(node('small', '从' + after.landmark + '沿实线走到' + points[index + 1].name + '。', 'trail-note'));
     }
     if (point.walk) {
       const walk = button('查看这段步行', 'travel-walk');

@@ -380,12 +380,24 @@ async function gracePath(legs, detail) {
 async function readOverview(access, detail) {
   const points = access.waypoints ?? [];
   const edges = access.legs ?? access.preview ?? points.flatMap(point => point.preview ?? []);
-  const overlay = itineraryOverlay(points);
-  const results = await Promise.allSettled(edges.map(gracePart));
+  const loaded = new Map();
+  async function readTrail(origin, trail, reverse) {
+    const key = ['trail', origin, trail.routeId, trail.part, trail.point, reverse].join('/');
+    const trace = await session.load(key, signal => request('trail', {origin, trail, reverse}, signal));
+    loaded.set(trail, trace);
+  }
+  const trails = [];
+  for (const [index, point] of points.entries()) {
+    const {before, after} = point.trails ?? {};
+    if (before) trails.push(readTrail(point.id, before, false));
+    if (after) trails.push(readTrail(points[index + 1].id, after, true));
+  }
+  const [results] = await Promise.all([Promise.allSettled(edges.map(gracePart)), Promise.allSettled(trails)]);
+  const overlay = itineraryOverlay(points, loaded);
   const parts = results.filter(result => result.status === 'fulfilled').map(result => result.value);
   const walk = pathView({parts}, detail);
   overlay.lines.push(...walk.lines);
-  overlay.incomplete = parts.length !== edges.length || points.some(p => p.walk && !p.preview?.length);
+  overlay.incomplete = loaded.size !== trails.length || parts.length !== edges.length || points.some(p => p.walk && !p.preview?.length);
   return overlay;
 }
 
