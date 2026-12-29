@@ -200,10 +200,12 @@
   z-index: -1;
   width: auto;
   height: auto;
+  opacity: calc(var(--erm-fade, 1) * var(--erm-ink, 1));
   transition: opacity 105ms linear;
 }
 .erm-relief {
   position: absolute;
+  z-index: 2;
   top: calc(var(--erm-top) + 10px);
   left: calc(var(--erm-left) + 14px);
   display: flex;
@@ -226,7 +228,34 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.erm-relief select:focus-visible { outline: 2px solid #fff1ce; }
+.erm-relief label {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 142px;
+  height: 42px;
+  padding: 3px 9px 0;
+  color: #fbe6b6;
+  font: 550 13px/17px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: #273832;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.erm-relief input {
+  position: absolute;
+  inset: 17px 6px 0;
+  margin: 0;
+  padding: 0;
+  width: calc(100% - 12px);
+  height: 25px;
+  min-height: 0;
+  accent-color: #f0ce89;
+  cursor: pointer;
+  touch-action: none;
+}
+.erm-relief label:focus-within, .erm-relief select:focus-visible { outline: 2px solid #fff1ce; }
 .erm-ruler {
   position: absolute;
   bottom: calc(var(--erm-bottom) + 28px);
@@ -252,9 +281,18 @@
 @media (min-width: 1024px) and (min-height: 540px) {
   .erm-relief { top: 15px; }
 }
+@media (max-height: 470px) {
+  .erm-relief { max-width: calc(100% - var(--erm-left) - 76px); flex-wrap: wrap; }
+  .erm-map[data-short] .erm-relief { max-width: calc(100% - var(--erm-left) - 22px); }
+  .erm-relief label { width: 114px; font-size: 12px; padding-inline: 5px; }
+  .erm-relief select { font-size: 13px; max-width: 82px; padding-inline: 2px; }
+}
 @media (max-width: 540px) and (min-height: 471px) {
   .erm-map:not([data-compact]) .erm-relief { left: auto; right: 10px; top: 6px; }
-  .erm-relief select { font-size: 13px; max-width: 29vw; padding-inline: 3px; }
+  .erm-relief { max-width: calc(100% - 100px); }
+  .erm-relief select { font-size: 13px; min-width: 0; max-width: 25vw; padding-inline: 2px; }
+  .erm-relief select:first-child { max-width: 18vw; }
+  .erm-relief label { width: 114px; min-width: 103px; font-size: 12px; padding-inline: 5px; }
 }
 .erm-map[data-short] .erm-ruler { display: none; }
 .erm-map[data-compact] .erm-relief { top: 55px; }

@@ -146,27 +146,28 @@ export function createPlanner(edges: Iterable<Passage>, rules: TravelRules | nul
     return run(query, query.to);
   }
 
-  // Keep the actual and preview searches together. Switching origins releases both trees.
-  // 同一起点交替查询实际走法和开门后的预览时，各自复用搜索结果。换起点就释放两份记录。
-  type Row = {from: string; key: string; paths: Map<string, Candidate>};
-  let recent: Row | undefined;
-  let previous: Row | undefined;
+  // A switch adds the old crossing to the current and gate-preview searches.
+  // 带机关的路网还会试算旧路，需与当前走法、开门预览一起保留。
+  const capacity = [...links.values()].some(group => group.some(edge => edge.disabledBy)) ? 3 : 2;
+  const recent: {from: string; key: string; paths: Map<string, Candidate>}[] = [];
   function walkTo(query: Search) {
     const {from, to, facts, budget, preference} = query;
     check(label(to), 'destination');
     if (facts.keys !== 0 || facts.lit.size || budget < simpleBudget) return solve(query).walk;
     const key = JSON.stringify([preference, budget, facts.version, [...facts.fulfilled].sort()]);
-    if (recent?.from === from && previous?.key === key) [recent, previous] = [previous, recent];
-    if (recent?.from !== from || recent.key !== key) {
+    if (recent[0]?.from !== from) recent.length = 0;
+    const index = recent.findIndex(row => row.key === key);
+    if (index > 0) recent.unshift(recent.splice(index, 1)[0]!);
+    if (index < 0) {
       const paths = new Map<string, Candidate>();
       const result = run(query, undefined, candidate => {
         if (!paths.has(candidate.node)) paths.set(candidate.node, candidate);
       });
       if (result.walk.state === 'budget') return {state: 'budget'} as const;
-      previous = recent?.from === from ? recent : undefined;
-      recent = {from, key, paths};
+      recent.unshift({from, key, paths});
+      if (recent.length > capacity) recent.pop();
     }
-    const path = recent.paths.get(to);
+    const path = recent[0]!.paths.get(to);
     return path ? {state: 'available' as const, route: path.route.slice(), score: path.score} :
       {state: 'blocked' as const};
   }
