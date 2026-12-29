@@ -12,7 +12,7 @@ const entrances = new Map([
   }],
   ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', {
     title: '使用神授桥的传送门',
-    text: '王城化为灰城前，先接通神授桥的升降机。王城化灰后，可以通过啜泣半岛归还塔的传送宝箱前往神授桥。传送到塔外后，带着玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。',
+    text: '先接通王城神授桥的升降机。如果王城已化为灰城，就从啜泣半岛归还塔的宝箱传送到神授桥。使用桥上的传送门到达塔外，带着玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。',
   }],
   ['grace_ainsel_river_main_astel_naturalborn_of_the_void', {
     title: '从大回廊乘石棺',
@@ -39,6 +39,16 @@ export function entranceFor(id) {
 }
 
 export function passagePrompt({id, label, open}) {
+  if (id === 'flag:16008540') {
+    const reminder = '请先确认本周目已打开火山官邸的正门。';
+    return {text: open ? '火山官邸的正门已打开。' : reminder, reminder,
+      action: open ? '正门已打开 · 撤销' : '确认已打开正门'};
+  }
+  if (id === 'flag:16000850') {
+    const reminder = '击败神皮贵族后，艾格雷教堂入口的雾墙才会消失。';
+    return {text: open ? '艾格雷教堂的雾门已解除。' : reminder, reminder,
+      action: open ? '已击败神皮贵族 · 撤销' : '确认已击败神皮贵族'};
+  }
   if (id === 'flag:13000800') {
     const reminder = '请先击败“黑剑”玛利喀斯，完成灰城转场。';
     return {text: open ? '本周目已完成灰城转场。' : reminder, reminder,

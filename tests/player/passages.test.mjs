@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {gateFor} from '../../core/dist/journey/index.js';
-import {passagePrompt, routeGrant} from '../../player/platform/passages.js';
+import {entranceFor, passagePrompt, routeGrant} from '../../player/platform/passages.js';
 import {previewReasons} from '../../player/platform/sharing.js';
 
 test('lift confirmations distinguish a first descent from a lower landing switch', () => {
@@ -12,6 +12,23 @@ test('lift confirmations distinguish a first descent from a lower landing switch
     assert.match(passagePrompt({id, label: '升降机', open: true}).action, /撤销/);
   }
   assert.match(passagePrompt({id: 'leyndell:pre-ash'}).action, /尚未化灰/);
+});
+
+test('the manor door and the church fog require distinct confirmations', () => {
+  for (const [id, label] of [['flag:16008540', '正门'], ['flag:16000850', '神皮贵族']]) {
+    const closed = passagePrompt({id});
+    assert(closed.action.includes(label));
+    assert.equal(closed.text, closed.reminder);
+    const open = passagePrompt({id, open: true});
+    assert.match(open.action, /撤销/);
+    assert.equal(open.reminder, closed.reminder);
+  }
+});
+
+test('special entrances retain their cost and access after the capital changes', () => {
+  assert.match(entranceFor('grace_deep_siofra_well').text, /两把石剑钥匙/);
+  const tower = entranceFor('grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower');
+  assert.match(tower.text, /灰城.*归还塔.*神授桥/);
 });
 
 test('opening Wyndham Ruins does not clear the Catacombs seal on a shared route', () => {

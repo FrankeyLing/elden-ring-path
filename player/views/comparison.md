@@ -32,6 +32,10 @@ The overview draws every measured leg using the same route reader as the step vi
 
 选定终点后，地图会用逐步指引的路线读取器画出各段轨迹。玩家点地图上的编号就能跳到对应的走法。文字段的两端都能在同一层地图上定位时，地图会用虚线标出方向。虚线不计入步行距离。
 
+The trip and its shared preview use the same entrance instructions. Players confirm the Volcano Manor door and the Godskin Noble encounter separately. At a transfer, the player can locate a known departure grace and return to the same view without clearing the trip.
+
+行程与分享预览共用一份通行提示。玩家可以分别确认火山官邸正门和神皮贵族的战斗进度。遇到须传送的地点时，玩家可以定位已知的出发赐福，随后点「返回」就能回到原来的行程视野。
+
 The itinerary lists actions and conditions for passages such as a ride across a ravine or a lift between floors. Players can open a measured walking leg or locate an intermediate stop and return to the original trip. A pair of landmarks without directions stays a reference.
 
 手册会在“沿途走法”中列出骑马、乘升降机和穿过城门等动作及通行条件。玩家可以点“查看这段步行”单独打开带轨迹的路段，或点“定位”在地图上预览途经地点。返回后会保留原起点和终点。只有地名的连接会显示为“途经地点参考”。
