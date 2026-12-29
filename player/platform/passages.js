@@ -12,7 +12,7 @@ const entrances = new Map([
   }],
   ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', {
     title: '使用神授桥的传送门',
-    text: '王城化为灰城前，先接通神授桥的升降机。传送到塔外后，带着玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。',
+    text: '王城化为灰城前，先接通神授桥的升降机。王城化灰后，可以通过啜泣半岛归还塔的传送宝箱前往神授桥。传送到塔外后，带着玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。',
   }],
   ['grace_ainsel_river_main_astel_naturalborn_of_the_void', {
     title: '从大回廊乘石棺',
@@ -30,7 +30,7 @@ const entrances = new Map([
   }],
   ['grace_deep_siofra_well', {
     title: '从希芙拉河乘升降机',
-    text: '先到地下的希芙拉河，沿河往北找到出口井。乘升降机回到地表，就能到达桂奥尔龙墓的井口。',
+    text: '从地下的希芙拉河沿河往北，在出口井下方用两把石剑钥匙解除石像封印，再乘升降机回到桂奥尔龙墓。',
   }],
 ]);
 

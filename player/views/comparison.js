@@ -299,7 +299,6 @@ export function entranceNote(note, graces) {
   const place = graces?.get(note.start);
   if (place?.position) {
     const control = locator(place, '定位「' + place.name + '」');
-    control.classList.add('link');
     box.append(control);
   }
   return box;
