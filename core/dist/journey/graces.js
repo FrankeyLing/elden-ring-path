@@ -187,7 +187,20 @@ export function graceNetwork(book, version, ids, policy) {
         const transfers = new Map();
         const paths = planners(world);
         const ready = !pending(pickup, world, facts.fulfilled);
-        const guided = ready ? paths.hint?.range({ ...query, from: id }, reverse) : undefined;
+        // Mirror the itinerary preview without changing progress or counting it as a measured walk.
+        // 与详情页按相同的条件预览分段走法。预览不写入进度，也不增加步行里程。
+        const current = ready ? paths.hint?.range({ ...query, from: id }, reverse) : undefined;
+        const guided = current?.guided;
+        const guidedPreview = new Set();
+        if (current)
+            walk.complete &&= current.complete;
+        if (walk.complete && guided && paths.hint && [...seals].some(key => !facts.fulfilled.has(key))) {
+            const preview = paths.hint.range({ ...query, from: id, facts: { ...facts, fulfilled: seals } }, reverse);
+            walk.complete = preview.complete;
+            for (const key of preview.guided)
+                if (!guided.has(key) && !walk.costs.has(key) && !walk.conditional.has(key))
+                    guidedPreview.add(key);
+        }
         if (ready && rules && facts.lit.size > 1) {
             const planner = paths[reverse ? 'incoming' : 'forward'];
             const fulfilled = new Set(facts.fulfilled).add(rules.rule);
@@ -196,7 +209,7 @@ export function graceNetwork(book, version, ids, policy) {
                 if (cost.transfers)
                     transfers.set(key, cost);
         }
-        return { ...walk, allowed, transfers, guided };
+        return { ...walk, allowed, transfers, guided, guidedPreview };
     }
     function pending(id, world, opened, span) {
         const required = requirements(id, span);

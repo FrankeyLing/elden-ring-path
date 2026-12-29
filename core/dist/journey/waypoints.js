@@ -75,12 +75,12 @@ export function itineraryHints(book, graces, outgoing, labels) {
         const detours = createPlanner(entries.filter(edge => !edges.has(edge.id) || instructions.get(edge.id)?.requires.length === 0), null);
         const incoming = createPlanner(entries.map(edge => ({ ...edge, from: edge.to, to: edge.from })), null);
         function range(query, reverse) {
-            const { costs } = (reverse ? incoming : planner).approaches(query);
+            const { costs, complete } = (reverse ? incoming : planner).approaches(query);
             const guided = new Set();
             for (const [id, { meters: penalty }] of costs)
                 if (graces.has(id) && penalty > 0 && penalty <= graces.size + names.size)
                     guided.add(id);
-            return guided;
+            return { guided, complete };
         }
         function path(query, seals, ends = query) {
             let walk = (seals ? planner : detours).walkTo(query);

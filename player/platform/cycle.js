@@ -107,15 +107,19 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
   // Keep a confirmation when opening the steps for the same trip, including the back button.
   // 同一行程打开步骤再返回时保留确认，切换起终点或周目时清除。
   let trip;
-  function selectTrip({origin, fromSite, destination, itemId, siteId, world}) {
+  function selectTrip({origin, depart, fromSite, destination, itemId, siteId, routeId, world}) {
     const {characterId, cycleId} = shelf.store.state.view;
-    const key = JSON.stringify([characterId, cycleId, origin, fromSite, destination ?? itemId, siteId, world]);
+    const key = JSON.stringify([
+      characterId, cycleId, origin, depart, fromSite, destination ?? itemId, siteId, routeId, world,
+    ]);
     if (key !== trip) confirmed.clear();
     trip = key;
   }
 
   function arrive(ids) {
-    for (const [key, grace] of tripChecks) if (ids.includes(grace)) confirmed.delete(key);
+    for (const [key, destinations] of tripChecks) {
+      if (destinations.some(grace => ids.includes(grace))) confirmed.delete(key);
+    }
   }
 
   const read = (kind, id) => kind === 'mechanism' && tripChecks.has(id)
