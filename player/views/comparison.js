@@ -221,6 +221,8 @@ export function prerequisites(page, access, tail = 0) {
     page.append(node('strong', '另一条路线 · 通行条件'));
   if (access?.state === 'terrain') {
     const options = actions(...terrainChoices(access.costs, tail).map(([key, label]) => button(label, 'world', key)));
+    if (access.guided)
+      page.append(node('p', '请选择地形查看分段走法。部分路段有文字指引，全程距离未知。', 'secondary'));
     const both = options.childElementCount === 2;
     page.append(node('p', both ? craterHint : '这条路线适用于下方标出的地形。' + craterHint, 'callout'), options);
   }

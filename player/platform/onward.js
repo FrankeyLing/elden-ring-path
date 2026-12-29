@@ -166,9 +166,10 @@ export async function onward({edition, network, catalog, graces, directory, asse
   if (middle.state === 'terrain') {
     const costs = {};
     for (const [key, meters] of Object.entries(middle.costs)) {
-      if (!terrain || terrain === key) costs[key] = locked ? null : Math.round(head.meters + meters + (tail?.meters ?? 0));
+      if (terrain && terrain !== key) continue;
+      costs[key] = locked || meters === null ? null : Math.round(head.meters + meters + (tail?.meters ?? 0));
     }
-    return Object.keys(costs).length ? {...base, state: 'terrain', costs} : blocked;
+    return Object.keys(costs).length ? {...base, ...middle, costs} : blocked;
   }
   if (!middle.waypoints?.length && (path || middle.state !== 'locked'))
     return middle.blockedBy && !path ? {...blocked, blockedBy: middle.blockedBy} : blocked;
