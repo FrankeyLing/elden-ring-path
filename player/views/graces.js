@@ -237,8 +237,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
         if (reach) {
           if (same) primary.append(node('small', action === 'end' ? '当前起点' : '当前终点'));
           else if (meters != null) primary.append(node('small', '步行 ' + meters + ' 米', 'distance'));
-          else if (conditional) primary.append(node('small', '步行前需确认通行条件'));
-          else if (guided) primary.append(node('small', '分段走法 · 不用快速旅行', 'distance'));
+          else if (conditional) {
+            const gate = reach.gateHints?.get(id);
+            primary.append(node('small', gate ? '直达需确认 · ' + gate : '步行前需确认通行条件'));
+          } else if (guided) primary.append(node('small', '分段走法 · 不用快速旅行', 'distance'));
           else if (!transfer) primary.append(node('small', reach.complete ? '暂无完整步行路线' : '步行待核实'));
           if (transfer) primary.append(node('small', (reach.allowed ? '' : '允许后可') +
             '传送 ' + transfer.transfers + ' 次 · 步行 ' + transfer.meters + ' 米', 'via-travel'));

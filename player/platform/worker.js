@@ -5,7 +5,7 @@ import {graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, readTrack, 
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
 import {directoryFor} from './directory.js';
-import {departureSite, gateStatus, onward} from './onward.js';
+import {departureSite, directGateHints, gateStatus, onward} from './onward.js';
 import {createConnections} from './connections.js';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {legacyEntry, prepareLegacy, validSequence} from './legacy.js';
@@ -371,7 +371,10 @@ async function query(action, data, signal) {
       const graph = await networkForEdition(signal);
       const reverse = action === 'walking-origins';
       const options = localAccess(edition.version, data, graph, searchBudget);
-      return graph.range(reverse ? data.to : data.from, reverse, options, data.world, data.pickup);
+      const anchor = reverse ? data.to : data.from;
+      const reach = graph.range(anchor, reverse, options, data.world, data.pickup);
+      if (!data.pickup) reach.gateHints = directGateHints(graph, anchor, reverse, reach, options);
+      return reach;
     }
     case 'graces': {
       const {term, area, walkable, from, layer} = data;
