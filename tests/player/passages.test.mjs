@@ -33,6 +33,52 @@ test('a broken landing cannot be unlocked permanently / 井底的石板不能永
   assert.deepEqual(first.opened(), []);
 });
 
+test('a shared solo check expires at either landing / 到达任一通道的终点后都要重新确认联机状态', async () => {
+  const id = 'session:solo-play';
+  const graces = [
+    {id: 'grace_farum_dragon_temple_lift', name: '龙教堂（升降机前）'},
+    {id: 'grace_volcano_manor_main_subterranean_inquisition_chamber', name: '地底拷问所'},
+  ];
+  const view = await cycle({items: [], names: [], graces, claims: [], sites: [], mausoleums: []},
+    'test', undefined, undefined, true);
+  view.store.save = async () => ({status: 'saved'});
+  assert.doesNotMatch(passagePrompt({id}).reminder, /跳下|拷问所/);
+  for (const landing of graces) {
+    await view.change('mechanism', id);
+    assert.deepEqual(view.opened(), [id]);
+    await view.markGraces([landing.id], 'select');
+    assert.deepEqual(view.opened(), []);
+  }
+});
+
+test('direct links isolate temporary checks / 直达链接切换行程后要重新确认临时条件', async () => {
+  const id = 'session:solo-play';
+  const view = await cycle({items: [], names: [], graces: [], claims: [], sites: [], mausoleums: []},
+    'test', undefined, undefined, true);
+  for (const [from, to] of [
+    [{routeId: 'descent'}, {routeId: 'lift'}],
+    [{routeId: 'lift'}, {}],
+    [{depart: 'altar', destination: 'lift'}, {depart: 'roof', destination: 'lift'}],
+  ]) {
+    view.selectTrip(from);
+    await view.change('mechanism', id);
+    view.selectTrip({...from, section: 2});
+    assert.deepEqual(view.opened(), [id]);
+    view.selectTrip(to);
+    assert.deepEqual(view.opened(), []);
+  }
+});
+
+test('entrance confirmations describe the actual obstacle / 逐处提示开门或解封', () => {
+  for (const [id, hint] of [['flag:1042368540', /升降机上方的石门/], ['flag:13000570', /两把石剑钥匙/]]) {
+    const closed = passagePrompt({id, open: false});
+    const open = passagePrompt({id, open: true});
+    assert.match(closed.text, hint);
+    assert.match(open.action, /撤销/);
+    assert.equal(closed.text, open.reminder);
+  }
+});
+
 test('a descent warning follows its leg through confirmation / 跳落风险在确认前后都跟随对应路段', () => {
   const id = 'session:solo-play';
   const path = [{id: 'before'}, {id: 'down', conditions: [id]}];

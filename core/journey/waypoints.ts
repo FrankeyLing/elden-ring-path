@@ -87,11 +87,11 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
       !edges.has(edge.id) || instructions.get(edge.id)?.requires.length === 0), null);
     const incoming = createPlanner(entries.map(edge => ({...edge, from: edge.to, to: edge.from})), null);
     function range(query: Omit<Search, 'to'>, reverse: boolean) {
-      const {costs} = (reverse ? incoming : planner).approaches(query);
+      const {costs, complete} = (reverse ? incoming : planner).approaches(query);
       const guided = new Set<string>();
       for (const [id, {meters: penalty}] of costs)
         if (graces.has(id) && penalty > 0 && penalty <= graces.size + names.size) guided.add(id);
-      return guided;
+      return {guided, complete};
     }
     function path(query: Search, seals?: ReadonlySet<string>, ends: Pick<Search, 'from' | 'to'> = query) {
       let walk = (seals ? planner : detours).walkTo(query);

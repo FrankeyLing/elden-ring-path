@@ -1,8 +1,13 @@
 // A landing can break and a multiplayer barrier can return during the same cycle.
 // 石板可能塌陷，联机雾墙也可能重现。这些状态只在当前行程内有效。
 export const tripChecks = new Map([
-  ['frenzied-flame:floor-intact', 'grace_leyndell_royal_capital_subterranean_shunning_grounds_frenzied_flame_proscription'],
-  ['session:solo-play', 'grace_volcano_manor_main_subterranean_inquisition_chamber'],
+  ['frenzied-flame:floor-intact', [
+    'grace_leyndell_royal_capital_subterranean_shunning_grounds_frenzied_flame_proscription',
+  ]],
+  ['session:solo-play', [
+    'grace_volcano_manor_main_subterranean_inquisition_chamber',
+    'grace_farum_dragon_temple_lift',
+  ]],
 ]);
 
 // Explain a verified way in without creating a walking edge or changing progress.
@@ -57,9 +62,19 @@ export function entranceFor(id) {
 
 export function passagePrompt({id, label, open}) {
   if (id === 'session:solo-play') {
-    const reminder = '请先结束多人联机。下层通道的雾墙消失后才可以跳下去。';
+    const reminder = '请先结束多人联机，等雾墙消失后再通过。';
     return {text: open ? '本次行程已确认单人通行。' : reminder, reminder,
       action: open ? '本次已结束联机 · 撤销确认' : '确认当前没有多人联机'};
+  }
+  if (id === 'flag:1042368540') {
+    const reminder = '请先确认漂流墓地升降机上方的石门已经打开。';
+    return {text: open ? '漂流墓地的石门已打开。' : reminder, reminder,
+      action: open ? '石门已打开 · 撤销' : '确认石门已打开'};
+  }
+  if (id === 'flag:13000570') {
+    const reminder = '首次前往龙教堂升降机时，请用两把石剑钥匙解除入口封印。';
+    return {text: open ? '龙教堂升降机的入口已解封。' : reminder, reminder,
+      action: open ? '入口已解封 · 撤销' : '确认已解除入口封印'};
   }
   if (id === 'flag:16008546') {
     const reminder = '返回前请确认已从迎宾厅内侧推开露台门。长梯上方无法从外侧开门。';

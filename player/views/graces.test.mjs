@@ -37,6 +37,10 @@ test('overland includes complete directions without treating them as measured wa
   assert.equal(rows.find(row => row.id === 'town').meters, 129);
   assert(!rows.some(row => row.id === 'gate'));
   assert(!walkingChoices(matches, routes, {...options, only: true}).some(row => row.id === 'island'));
+  const preview = {...reach, guidedPreview: new Set(['town', 'island', 'crater'])};
+  assert.deepEqual(walkingChoices(matches, preview, {...options, overland: true}),
+    rows.map(row => row.id === 'island' ? {...row, guidedPreview: true} : row));
+  assert.equal(selectionRows(matches, preview, {...options, only: true}).omitted, 1);
 });
 
 test('a pickup keeps its local grace and adds the last leg exactly once even when it is zero', () => {
@@ -93,6 +97,7 @@ test('an entrance explanation requires a complete search with no other start', (
   assert.equal(originEntrance(id, empty).start, 'grace_grand_cloister');
   assert.equal(originEntrance(id, {...empty, complete: false}), undefined);
   assert.equal(originEntrance(id, {...empty, guided: new Set(['via'])}), undefined);
+  assert.equal(originEntrance(id, {...empty, guidedPreview: new Set(['via'])}), undefined);
   assert.equal(originEntrance(id, {...empty, conditional: new Set(['gate'])}), undefined);
   assert.equal(originEntrance(id, {...empty, costs: new Map([['elsewhere', {meters: 0}]])}), undefined);
 });
@@ -100,5 +105,7 @@ test('an entrance explanation requires a complete search with no other start', (
 test('only the ashen bridge uses the return tower instruction', () => {
   const empty = {complete: true, costs: new Map(), conditional: new Set()};
   assert.equal(originEntrance('grace_leyndell_royal_capital_main_divine_bridge', empty), undefined);
-  assert.match(originEntrance('grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge', empty).title, /归还塔/);
+  const bridge = 'grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge';
+  assert.match(originEntrance(bridge, empty).title, /归还塔/);
+  assert.equal(originEntrance(bridge, {...empty, guidedPreview: new Set(['via'])}), undefined);
 });

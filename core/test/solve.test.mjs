@@ -331,6 +331,20 @@ test('guided previews expose both locks without recording them or changing the r
   assert.match(first.waypoints[2].requires[0], /龙装大树守卫/);
   assert.equal(opened.size, 0);
   assert.equal(api.walkingRange('tower', false, 100).costs.size, 1);
+  // Both pickers must keep each conditional guide separate from measured and open journeys.
+  // 选择起点或终点时，都要把待确认的分段预览与实线路线和已开放的行程区分开。
+  const options = {...query, facts: {...facts, keys: 0, fulfilled: opened, lit: new Set()}};
+  for (const reverse of [false, true]) {
+    const [start, end, stop] = reverse ? ['wall', 'tower', 'bridge'] : ['tower', 'wall', 'slope'];
+    const result = api.range(start, reverse, options);
+    assert(result.complete && result.guidedPreview.has(end));
+    assert(!result.guided.has(end) && !result.costs.has(end) && !result.conditional.has(end));
+    assert(result.conditional.has(stop) && !result.guidedPreview.has(stop));
+    assert.equal(api.range(end, reverse, options).guidedPreview.size, 0);
+    assert.equal(api.range(start, reverse, {...options, budget: 1}).complete, false);
+    assert.equal(api.range(start, reverse, options, undefined, 'exit').guidedPreview.size, 0);
+  }
+  assert.equal(opened.size, 0);
   assert.equal(api.inspect('wall', 'tower', 100).waypoints, undefined);
   assert.equal(api.inspect('tower', 'slope', 100).state, 'locked');
   opened.add(flags[0]);
@@ -338,6 +352,8 @@ test('guided previews expose both locks without recording them or changing the r
   assert.deepEqual(inspect().waypoints[2], first.waypoints[2]);
   opened.add(flags[1]);
   assert.equal(inspect().waypoints[2].requires, undefined);
+  assert(api.range('tower', false, options).guided.has('wall'));
+  assert(!api.range('wall', true, options).guidedPreview.has('tower'));
   assert.equal(inspect().state, 'blocked');
   opened.clear();
   assert.deepEqual(inspect(), first);
@@ -358,6 +374,9 @@ test('a place-only gap keeps both sides of a locked crossing visible without dis
   assert.match(result.waypoints[0].requires[0], /龙装大树守卫/);
   assert.deepEqual(result.waypoints[1], {id: 'wall'});
   assert.equal(result.waypoints[2].directions, 'Follow the cliff.');
+  const api = graceNetwork(book, version, ids, null);
+  assert(!api.range('gate', false, query).guidedPreview.has('end'));
+  assert(!api.range('end', true, query).guidedPreview.has('gate'));
   book.waypoints.edges = [['wall', 'slope'], ['gate', 'slope']];
   assert.deepEqual(inspect().waypoints.map(p => p.id), ['gate', 'slope', 'end']);
 });

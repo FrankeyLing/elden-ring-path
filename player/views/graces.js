@@ -78,7 +78,8 @@ export function selectionRows(matches, reach, {fixed, tail = 0, only, overland, 
       continue;
     }
     const conditional = !cost && reach.conditional.has(row.id);
-    const guided = !cost && !conditional && reach.guided?.has(row.id);
+    const guidedPreview = !cost && !conditional && reach.guidedPreview?.has(row.id);
+    const guided = guidedPreview || (!cost && !conditional && reach.guided?.has(row.id));
     if (filter && !cost && !conditional && !(overland && guided)) {
       if (guided) omitted++;
       continue;
@@ -88,6 +89,7 @@ export function selectionRows(matches, reach, {fixed, tail = 0, only, overland, 
     if (cost) choice.meters = cost.meters + tail;
     if (conditional) choice.conditional = true;
     if (guided) choice.guided = true;
+    if (guidedPreview) choice.guidedPreview = true;
     if (transfer) choice.transfer = {...transfer, meters: transfer.meters + tail};
     rows.push(choice);
   }
@@ -101,7 +103,7 @@ export function selectionRows(matches, reach, {fixed, tail = 0, only, overland, 
 // A narrowed search can hide valid starts. Consult the unfiltered range before explaining an entrance.
 // 搜索与分区可能会隐藏有效起点，解释入口前先核对完整范围。
 export function originEntrance(id, reach) {
-  if (!reach?.complete || reach.conditional.size || reach.guided?.size) return;
+  if (!reach?.complete || reach.conditional.size || reach.guided?.size || reach.guidedPreview?.size) return;
   for (const key of reach.costs.keys()) if (key !== id) return;
   return entranceFor(id);
 }
@@ -156,15 +158,22 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       '，', node('span', '已点亮 ' + lit + ' 处'));
     if (reach) {
       const known = rows.filter(row => row.meters != null).length;
-      const pending = rows.filter(row => row.conditional).length;
+      const conditional = rows.filter(row => row.conditional).length;
       const transfers = rows.filter(row => row.transfer).length;
       const guided = rows.filter(row => row.guided).length;
-      if (known || !reach.complete) {
-        summary.append(' · ', node('span', (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处'));
+      const pending = conditional + rows.filter(row => row.guidedPreview).length;
+      if (guided && reach.complete) {
+        const solid = known + conditional;
+        if (solid) summary.append(' · ', node('span', '全程步行 ' + solid + ' 处'));
+        summary.append(' · ', node('span', '分段走法 ' + guided + ' 处'));
+        if (pending) summary.append('，', node('span', '其中 ' + pending + ' 处需确认条件'));
+      } else {
+        if (known || !reach.complete)
+          summary.append(' · ', node('span', (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处'));
+        if (guided) summary.append(' · ', node('span', '已查到分段走法 ' + guided + ' 处'));
+        if (pending) summary.append(' · ', node('span', '需确认条件 ' + pending + ' 处'));
       }
-      if (guided) summary.append(' · ', node('span', '有分段走法 ' + guided + ' 处'));
       if (transfers) summary.append(' · ', node('span', '可接传送 ' + transfers + ' 处'));
-      if (pending) summary.append(' · ', node('span', '需确认条件 ' + pending + ' 处'));
     }
     for (const el of list.querySelectorAll('[data-action="lit"]')) {
       const current = progress.value('grace', el.dataset.id);
@@ -184,7 +193,9 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     const endpoint = pickingEnd ? {from: id} : {to: id};
     const pickup = anchor.site?.access.routeId;
     const allowed = available?.() ?? false;
-    const opened = progress.opened();
+    // A new trip inherits saved gates, never the current trip's temporary checks.
+    // 换起点或终点时只沿用周目记录。返回原行程后仍可使用当次确认。
+    const opened = progress.marked('mechanism');
     const key = JSON.stringify([action, id, location.world, pickup, progress.store.state.view.revision, allowed, opened]);
     return session.load(key, signal => request(action, {...endpoint, world: location.world, pickup,
       lit: progress.marked('grace'), opened, available: allowed}, signal));
@@ -234,7 +245,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       tail: anchor.site?.access.meters, only: view.walkable, overland: view.overland, term: query.term}) : {rows: matches, omitted: 0};
     rows = resultRows.rows;
     const fragment = document.createDocumentFragment();
-    for (const {id, connected, same, conditional, meters, transfer, guided} of rows) {
+    for (const {id, connected, same, conditional, meters, transfer, guided, guidedPreview} of rows) {
       const g = byId.get(id);
       const el = node('div', '', 'grace-row');
       const label = g.name + '，' + hint(g);
@@ -259,7 +270,8 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
                 for (const gate of gates) primary.append(node('small', gate, 'gate-condition'));
               }
             } else primary.append(node('small', '步行前需确认通行条件'));
-          } else if (guided) primary.append(node('small', '分段走法 · 不用快速旅行', 'distance'));
+          } else if (guided) primary.append(node('small',
+            guidedPreview ? '分段走法 · 需确认通行条件' : '分段走法 · 不用快速旅行', 'distance'));
           else if (!transfer) primary.append(node('small', reach.complete ? '暂无完整步行路线' : '步行待核实'));
           if (transfer) primary.append(node('small', (reach.allowed ? '' : '允许后可') +
             '传送 ' + transfer.transfers + ' 次 · 步行 ' + transfer.meters + ' 米', 'via-travel'));
