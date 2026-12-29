@@ -491,7 +491,7 @@ function overviewReady(data) {
   const list = page.querySelector('.waypoints');
   if (list) {
     list.dataset.overview = status;
-    waypoint.showGaps(data);
+    waypoint.showGaps(list, data);
   }
   if (data.incomplete) toast('部分轨迹未能载入，可单独打开路段重试。');
 }
