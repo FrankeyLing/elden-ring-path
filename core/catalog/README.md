@@ -54,4 +54,4 @@
 
 `startingKit()` 依次返回职业装备栏、开局遗物和肢体动作。装备栏使用各自的名称和数量，所以武士的普通箭和火箭即使共用物品编号也能分开比较。
 
-[目录测试](../test/catalog.test.mjs)覆盖了同名赐福、等级括号、翻页、同一宝箱多件奖励和旧地点撤回。[取法测试](../test/methods.test.mjs)会核对领取组、可再生材料、灵庙、职业装备、转换警告和制作数量。运行 `npm test` 可以复验这些场景。
+[目录测试](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/程序测试/core/catalog.cases.mjs)覆盖了同名赐福、等级括号、翻页、同一宝箱多件奖励和旧地点撤回。[取法测试](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/程序测试/core/methods.cases.mjs)会核对领取组、可再生材料、灵庙、职业装备、转换警告和制作数量。复验步骤见[检查仓](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试)。

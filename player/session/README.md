@@ -63,4 +63,4 @@ render(session.current, 'initial');
 
 ## 复验
 
-从程序仓根目录运行 `node tests/session/browser.mjs`。测试默认使用 Microsoft Edge，可以通过 `PLAYWRIGHT_MODULE` 和 `BROWSER_EXE` 指定已安装的浏览器驱动和浏览器。独立测试页会在浏览器内拦截请求，核对历史记录、刷新、非法链接、过时结果和失败重试。
+从[检查仓](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试)运行 `npm run test:program -- ../elden-ring-path`。测试默认使用 Microsoft Edge，可以通过 `PLAYWRIGHT_MODULE` 和 `BROWSER_EXE` 指定已安装的浏览器驱动和浏览器。独立测试页会在浏览器内拦截请求，核对历史记录、刷新、非法链接、过时结果和失败重试。

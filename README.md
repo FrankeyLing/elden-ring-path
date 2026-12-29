@@ -20,12 +20,12 @@
 
 本仓库包含网页、路线规划器和 Windows 本机版启动器。在线版与本机版共用同一套规划逻辑。游戏底图和路线数据单独分发，直接打开源码里的 `index.html` 无法加载完整地图。
 
-在仓库根目录使用 Node.js 22.18 或更高版本运行以下命令，即可编译并测试核心模块。测试使用仓库内的样例，无需安装游戏。
+在仓库根目录使用 Node.js 22.18 或更高版本运行以下命令，即可编译核心模块。[独立检查仓](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试)提供测试用例和运行说明。
 
 ```sh
 cd core
 npm ci --ignore-scripts
-npm test
+npm run build
 ```
 
 | 开发任务 | 代码与文档 |

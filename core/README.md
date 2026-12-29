@@ -4,7 +4,7 @@
 
 ```sh
 npm ci --ignore-scripts
-npm test
+npm run build
 npm pack --ignore-scripts
 ```
 
@@ -26,7 +26,7 @@ npm pack --ignore-scripts
 
 ## 行程与分享
 
-`@elden-ring-path/program/journey` 会核对本次查询的目标、起点、版本和进度修订号。页面可以按[行程契约](journey/README.md)读取任意一段，也可以用原有顺序还原分享的路线。地窖封印、单向落点和黄金种子的样例见 `test/journey.test.mjs`。
+`@elden-ring-path/program/journey` 会核对本次查询的目标、起点、版本和进度修订号。页面可以按[行程契约](journey/README.md)读取任意一段，也可以用原有顺序还原分享的路线。地窖封印、单向落点和黄金种子的样例见 [行程测试](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/程序测试/core/journey.cases.mjs)。
 
 ## 历史路网复验
 
@@ -38,7 +38,7 @@ npm pack --ignore-scripts
 
 ## 周目进度
 
-`@elden-ring-path/program/progress` 提供批量登记、导入、合并、撤销及旧档迁移。调用方应按[进度模块说明](progress/README.md)核对角色、周目和预期修订号，再提交到设备存储。测试用例在 `test/progress.test.mjs`。
+`@elden-ring-path/program/progress` 提供批量登记、导入、合并、撤销及旧档迁移。调用方应按[进度模块说明](progress/README.md)核对角色、周目和预期修订号，再提交到设备存储。测试用例在 [周目测试](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/程序测试/core/progress.cases.mjs)。
 
 ## 资源读取
 
@@ -62,7 +62,7 @@ export async function openWalk(directory, edition, routeId, origin, signal) {
 | `incompatible` | 程序版本和最低读取器版本 |
 | `restricted` | 本次运行环境与清单是否具有相同分发范围 |
 
-`test/release.test.mjs` 保留了缺件、串版、截断和中止操作的复现输入。
+[发行包测试](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/程序测试/core/release.cases.mjs) 保留了缺件、串版、截断和中止操作的复现输入。
 
 ## 代码许可
 

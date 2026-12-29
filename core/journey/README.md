@@ -182,4 +182,4 @@
 
 ## 复验
 
-在 `core` 目录运行 `npm run build` 和 `node --test test/journey.test.mjs`。三个最小样例分别覆盖托莉娜剑地窖封印、单向落点和黄金种子的两种走法。测试使用人工构造的有向段验证调用行为，实物路线的方向、距离与动作要另用发布包核验。
+请从[检查仓](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试)运行 `npm run test:program -- ../elden-ring-path`。三个最小样例分别覆盖托莉娜剑地窖封印、单向落点和黄金种子的两种走法。测试使用人工构造的有向段验证调用行为，实物路线的方向、距离与动作要另用发布包核验。

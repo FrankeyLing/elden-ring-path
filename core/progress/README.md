@@ -47,4 +47,4 @@
 
 适配器应保留原文件，把 `review` 中的原始键、内容和原因一并保存供玩家导出。新快照和迁移标记须一起提交，读回核对通过后才能切换到新记录。再次读取已有迁移标记的周目时，程序会返回 `alreadyMigrated`。
 
-在 `core` 目录执行 `npm run build` 和 `node --test test/progress.test.mjs` 即可单独复验。测试覆盖双端冲突、反复导入、610 个赐福、灵庙并发、旧档迁移和存储中断。中断用例用内存适配器模拟故障。设备验收须另外在浏览器中验证实际事务、导出和重启恢复。
+请从[检查仓](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试)运行 `npm run test:program -- ../elden-ring-path`。测试覆盖双端冲突、反复导入、610 个赐福、灵庙并发、旧档迁移和存储中断。中断用例用内存适配器模拟故障。设备验收须另外在浏览器中验证实际事务、导出和重启恢复。

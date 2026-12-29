@@ -22,10 +22,10 @@ The original backup bytes identify both the separate profile and its initial ope
 
 ## Verification / 复验
 
-After building the shared program, run the following command from the program repository. The fixtures cover aliases, shared claims, moved steps, withdrawn locations and collisions.
+Run the following command in the [checks repository](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试) with the path to the program checkout. The fixtures cover aliases, shared claims, moved steps, withdrawn locations and collisions.
 
-构建公共程序后，在程序仓根目录运行下列命令，可复验旧编号、共同领取、步骤重排、地点撤回和重复记录。
+在[检查仓](https://github.com/FrankeyLing/elden-ring-path-checks/tree/main/程序测试)中运行下列命令并指定程序仓路径，可复验旧编号、共同领取、步骤重排、地点撤回和重复记录。
 
 ```sh
-node --test tests/player/legacy.test.mjs
+npm run test:program -- ../elden-ring-path
 ```
