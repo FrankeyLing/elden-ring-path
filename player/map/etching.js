@@ -21,8 +21,15 @@ function path(rows, close) {
   return p;
 }
 
+// Each sheet is read back into several masks. Prefer a local raster buffer for this worker;
+// the page compositor only needs the finished bitmap.
+// 多层遮罩会反复读取同一幅地形。绘图线程优先使用本地像素缓冲区，页面只合成最终的图像。
+function inkFor(canvas) {
+  return canvas.getContext('2d', {willReadFrequently: true});
+}
+
 function grain() {
-  const canvas = new OffscreenCanvas(256, 256), ctx = canvas.getContext('2d');
+  const canvas = new OffscreenCanvas(256, 256), ctx = inkFor(canvas);
   const pixels = ctx.createImageData(256, 256);
   let seed = 75821;
   for (let i = 0; i < pixels.data.length; i += 4) {
@@ -51,7 +58,7 @@ function backdrop(ctx, style, w, h, phase) {
 // Draw edges around the joined silhouette so a tile boundary never becomes a cliff.
 // 地块合并后再勾勒外缘，避免把拼接缝画成断崖。
 function silhouette(ctx, ground, palette, width) {
-  const mask = new OffscreenCanvas(ground.width, ground.height), m = mask.getContext('2d');
+  const mask = new OffscreenCanvas(ground.width, ground.height), m = inkFor(mask);
   m.drawImage(ground, 0, 0);
   m.globalCompositeOperation = 'source-in';
   for (const [color, shift] of [[palette.ink, 1.65], [palette.rim, -.78]]) {
@@ -79,7 +86,7 @@ function flatCell(rings, lines) {
 
 function drawGround(ctx, {left, top, scale, width, height}, tiles, style, indoor, low, high, activeOnly = false) {
   if (!tiles.length) return;
-  const ground = new OffscreenCanvas(width, height), ink = ground.getContext('2d');
+  const ground = new OffscreenCanvas(width, height), ink = inkFor(ground);
   const pen = Math.min(1.6, Math.max(.68, scale / 4));
   const bands = [];
   for (const tile of tiles) {
@@ -133,7 +140,7 @@ function cutaway(ctx, view, win) {
   const width = Math.min(view.width, Math.ceil(x + radius)) - l;
   const height = Math.min(view.height, Math.ceil(y + radius)) - t;
   if (width <= 0 || height <= 0) return;
-  const patch = new OffscreenCanvas(width, height), ink = patch.getContext('2d');
+  const patch = new OffscreenCanvas(width, height), ink = inkFor(patch);
   const crop = {width, height, scale, left: view.left + l / scale, top: view.top + t / scale};
   const adjacent = tiles.filter(tile => tile.id === win.scene);
   drawGround(ink, crop, adjacent, cool ? survey : paper, true, win.height - 6, win.height + 6, true);
@@ -145,8 +152,8 @@ function cutaway(ctx, view, win) {
 // The backing fills gaps between contours. Only the backing can fade into the atlas.
 // 纸纹填充轮廓间的空隙，只有纸纹外沿可以淡入世界底图。
 function backing(ctx, style, {left, top, scale, width, height, tiles}) {
-  const base = new OffscreenCanvas(width, height), brush = base.getContext('2d');
-  const mask = new OffscreenCanvas(width, height), m = mask.getContext('2d');
+  const base = new OffscreenCanvas(width, height), brush = inkFor(base);
+  const mask = new OffscreenCanvas(width, height), m = inkFor(mask);
   for (const tile of tiles) {
     const [l, t, r, b] = tile.bounds;
     const pad = tile.kind === 'scene' ? 24 : 2;
@@ -178,7 +185,7 @@ function paint(view) {
   const fields = tiles.filter(t => t.kind !== 'scene');
   const rooms = tiles.filter(t => t.kind === 'scene' && t.id !== foreground);
   const style = cool ? survey : paper;
-  const canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d');
+  const canvas = new OffscreenCanvas(width, height), ctx = inkFor(canvas);
   drawGround(ctx, view, fields, paper, false, indoor ? undefined : low, indoor ? undefined : high);
 
   // Source-atop limits each doorway to existing outdoor pixels. Behind that composite,
@@ -188,7 +195,7 @@ function paint(view) {
   for (const win of windows) if (!win.outside) cutaway(ctx, view, win);
   if (rooms.length) {
     const layer = new OffscreenCanvas(width, height);
-    drawGround(layer.getContext('2d'), view, rooms, style, true);
+    drawGround(inkFor(layer), view, rooms, style, true);
     ctx.globalCompositeOperation = 'destination-over';
     ctx.drawImage(layer, 0, 0);
   }

@@ -37,15 +37,19 @@ export function reliefCache(request, paint, display, disable) {
     });
   }
 
-  function visible(tiles) {
+  function visible(tiles, prefetch = false) {
+    // Warm only the nearest sheets before the fade starts. Keep previously drawn sheets for a zoom back in.
+    // 渐显前只预读最靠近视野中心的地块。玩家缩回后再次放大时，可以复用已绘制的地块。
     const wanted = new Set(tiles.map(t => t.sha256));
+    const candidates = prefetch ? tiles.slice(0, 12) : tiles;
+    const fetching = prefetch ? new Set(candidates.map(t => t.sha256)) : wanted;
     for (const [key, task] of pending) {
-      if (wanted.has(key) || task.sent) continue;
+      if (fetching.has(key) || task.sent) continue;
       task.controller.abort();
       pending.delete(key);
     }
     const available = [];
-    for (const tile of tiles) {
+    for (const tile of candidates) {
       const key = tile.sha256;
       if (loaded.has(key)) {
         available.push(tile);

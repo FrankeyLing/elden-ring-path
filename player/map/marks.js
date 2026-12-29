@@ -354,16 +354,11 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
   const slots = arrange(items, selected, project, bounds, zoom >= 0.65, segments);
   const occupied = slots.concat(bounds.controls ?? []);
   const existing = new Map(Array.from(layer.children, el => [el.dataset.id, el]));
+  // Measure all labels before the first button write. Reading a canvas font can flush pending styles.
+  // 先测完所有地名再写按钮，避免测量文字时逐个触发样式重算。
   ctx.font = '600 13px system-ui';
   for (const slot of slots) {
-    const {x, y, pin, ids} = slot;
-    connector(ctx, slot);
-    const el = existing.get(pin.id) ?? button();
-    existing.delete(pin.id);
-    el.dataset.id = pin.id;
-    el.dataset.kind = pin.kind;
-    el.ids = ids;
-    el.style.transform = 'translate(' + (x - 22) + 'px,' + (y - 22) + 'px)';
+    const {pin, ids} = slot;
     const active = ids.includes(selected);
     const group = ids.length > 1;
     const number = group ? ids.length : zoom >= 0.65 && pin.count > 1 ? pin.count : 0;
@@ -371,11 +366,27 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     const instruction = pin.kind === 'directions';
     const title = group ? (endpoint ? pin.label + '等 ' : '') + ids.length + ' 处地点' :
       titles[pin.kind] + ' · ' + pin.label;
-    el.setAttribute('aria-label', title + (!group && number && !instruction ? '，' + number + ' 组来源' : ''));
-    el.setAttribute('aria-pressed', String(active));
-    el.title = title;
-    const face = el.firstElementChild;
     const index = !group && pin.stepNumber;
+    const text = group ? title : index ? pin.label.replace(/^\d+ · /, '') : pin.label;
+    const box = placeLabel(ctx, slot, text, bounds, occupied, pin.primary || active ? segments : []);
+    const show = (active || (pin.primary && !instruction)) && !box.crowded;
+    if (show) occupied.push(box);
+    slot.display = {active, number, endpoint, instruction, title, index, text, box, show};
+    connector(ctx, slot);
+  }
+  for (const {pin, x, y, ids, display} of slots) {
+    const {active, number, endpoint, instruction, title, index, text, box, show} = display;
+    const el = existing.get(pin.id) ?? button();
+    existing.delete(pin.id);
+    if (el.dataset.id !== pin.id) el.dataset.id = pin.id;
+    if (el.dataset.kind !== pin.kind) el.dataset.kind = pin.kind;
+    el.ids = ids;
+    el.style.transform = 'translate(' + (x - 22) + 'px,' + (y - 22) + 'px)';
+    const name = title + (ids.length === 1 && number && !instruction ? '，' + number + ' 组来源' : '');
+    if (el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name);
+    if (el.getAttribute('aria-pressed') !== String(active)) el.setAttribute('aria-pressed', String(active));
+    if (el.title !== title) el.title = title;
+    const face = el.firstElementChild;
     const icon = index ? 'step:' + index : instruction ? 'directions:' + pin.count : number && !endpoint ? String(number) : pin.kind;
     if (face.dataset.icon !== icon) {
       face.dataset.icon = icon;
@@ -383,16 +394,15 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
       else face.innerHTML = number && !endpoint ? String(number) : '<svg viewBox="0 0 32 32">' + icons[pin.kind] + '</svg>';
     }
     const label = el.lastElementChild;
-    const text = group ? title : index ? pin.label.replace(/^\d+ · /, '') : pin.label;
-    const box = placeLabel(ctx, slot, text, bounds, occupied, pin.primary || active ? segments : []);
-    const show = (active || (pin.primary && !instruction)) && !box.crowded;
-    if (show) occupied.push(box);
-    label.textContent = text;
-    label.style.cssText = 'left:' + (22 + box.x - x) + 'px;top:' + (22 + box.y - y) + 'px;max-width:' + (2 * box.w) + 'px';
+    if (label.textContent !== text) label.textContent = text;
+    label.style.left = (22 + box.x - x) + 'px';
+    label.style.top = (22 + box.y - y) + 'px';
+    label.style.maxWidth = (2 * box.w) + 'px';
     // Keep the current step readable even when every label position covers another landing.
     // 周围挤满落脚点时，当前步骤的编号就贴在图标上。
-    if (active && !show && !group && pin.stepNumber) el.dataset.step = String(pin.stepNumber);
-    else delete el.dataset.step;
+    if (active && !show && index) {
+      if (el.dataset.step !== String(index)) el.dataset.step = String(index);
+    } else if (el.dataset.step) delete el.dataset.step;
     el.classList.toggle('erm-named', show);
     if (!el.isConnected) layer.append(el);
   }
