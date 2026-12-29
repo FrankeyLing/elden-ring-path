@@ -38,6 +38,6 @@ npm test
 
 ## 许可
 
-[代码许可证](LICENSE)适用于本仓库的程序和启动器。游戏素材、地图底图和在线路线数据不在该许可范围内。
+[代码许可证](LICENSE)适用于本仓库的程序和启动器。
 
 [walk]: https://frankeyling.github.io/elden-ring-path/?page=explore&from=grace_shadow_keep_church_district_entrance&destination=grace_shadow_keep_storehouse_loft
