@@ -28,9 +28,9 @@ If a measured route needs a gate confirmation, an available detour appears befor
 
 如果有可直接走的绕行路线，手册会把它列在原路线的开门条件之前。玩家查看单段走法或撤销开门确认时，手册会保留原起终点。行程以升降梯结束且终点层没有路线标记时，地图会先展开出发层。
 
-The overview draws every measured leg using the same route reader as the step view. Numbered markers link to the corresponding directions. A dotted bearing requires two known positions on the same layer and contributes no walking distance.
+The overview draws every measured leg using the same route reader as the step view. Numbered markers link to the corresponding directions. A dotted bearing requires two known positions on the same layer and contributes no walking distance. The zoom control fits both ends of that same bearing and saves the previous map view until the player returns.
 
-选定终点后，地图会用逐步指引的路线读取器画出各段轨迹。玩家点地图上的编号就能跳到对应的走法。文字段的两端都能在同一层地图上定位时，地图会用虚线标出方向。虚线不计入步行距离。
+选定终点后，地图会用逐步指引的路线读取器画出各段轨迹。玩家点地图上的编号就能跳到对应的走法。文字段的两端都能在同一层地图上定位时，地图会用虚线标出方向。虚线不计入步行距离。点「放大这段虚线」就能在同一视野里看清虚线两端，点「返回」可以恢复原先的视野。
 
 The trip and its shared preview use the same entrance instructions. Players confirm the Volcano Manor door and the Godskin Noble encounter separately. At a transfer, the player can locate a known departure grace and return to the same view without clearing the trip.
 

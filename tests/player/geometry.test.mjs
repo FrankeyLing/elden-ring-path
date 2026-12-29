@@ -33,6 +33,12 @@ test('instruction numbering spans a whole itinerary without drawing gaps or proj
     ['directions:1', 1, 'surface'], ['directions:2', 2, 'surface'],
     ['directions:3', 3, 'surface'], ['directions:4', 4, 'depths'],
   ]);
+  assert.equal(pins[0].gap.line, lines[0]);
+  assert.equal(pins[0].gap.index, 1);
+  assert.equal(pins[0].gap.end, '桥头');
+  assert(pins.slice(1).every(pin => !pin.gap));
+  const missing = {...points[1], trails: {before: {part: 0}}};
+  assert.equal(itineraryOverlay([missing, points[2]]).pins[0].gap, undefined);
   assert.deepEqual(pins[2].point, origin.position.point);
   assert.deepEqual(itineraryOverlay([origin, site]), {lines: [], pins: []});
 });

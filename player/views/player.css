@@ -203,6 +203,13 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   padding: 8px 10px; margin-inline: -10px; border-radius: 4px;
 }
 .waypoints .directions, .waypoints [data-action="travel-walk"] { grid-column: 1 / -1; margin: 0; }
+.waypoints .gap-preview {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: center;
+  gap: .6rem; min-height: 44px; border: 1px solid #91e4dc54; background: #91e4dc0a;
+}
+.gap-preview[aria-pressed="false"]::before {
+  content: ""; width: 1.6rem; border-top: 2px dashed currentColor;
+}
 .waypoints .trail-note {
   grid-column: 1 / -1; color: var(--gold); margin: 0; line-height: 1.6;
 }
