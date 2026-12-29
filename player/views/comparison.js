@@ -1,4 +1,5 @@
 import {entranceFor, passagePrompt} from '../platform/passages.js';
+import {trailView} from './geometry.js';
 import {actions, button, node} from './elements.js';
 
 const locations = new WeakMap();
@@ -10,17 +11,18 @@ function indicate(control, selected) {
   control.setAttribute('aria-pressed', String(selected));
 }
 
-function locator(place, caption = '定位') {
+function locator(place, caption = '定位', trail) {
   if (!place.position) return;
   const control = button('', 'waypoint', place.id);
-  locations.set(control, {place, caption, label: '在地图上定位「' + place.name + '」'});
+  const label = trail ? caption : '在地图上定位「' + place.name + '」';
+  locations.set(control, {place, caption, label, trail});
   indicate(control, false);
   return control;
 }
 
 // Previewing a landmark changes only the map. History keeps the original route and camera.
 // 查看途经地点时只切换地图，浏览记录保留原行程和原视野。
-export function waypointPreview({page, map, setPlane}) {
+export function waypointPreview({page, map, setPlane, readTrail}) {
   let active, saved, sequence = 0;
   function clear(restore = true) {
     sequence++;
@@ -54,6 +56,12 @@ export function waypointPreview({page, map, setPlane}) {
     const task = ++sequence;
     const original = saved ?? map.bookmark();
     const returning = control === active;
+    let approach;
+    if (target.trail && !returning) {
+      const route = await readTrail(target.place.id, target.trail);
+      if (task !== sequence || !page.contains(control)) return;
+      approach = trailView(target.place, target.trail, route);
+    }
     await setPlane(returning ? original.view.plane : layer);
     if (task !== sequence || !page.contains(control)) return;
     clear(false);
@@ -74,6 +82,16 @@ export function waypointPreview({page, map, setPlane}) {
     }
     const {id, name, position} = target.place;
     const pin = 'waypoint:' + id;
+    if (approach) {
+      const lines = approach.lines.filter(line => line.layer === layer);
+      map.setLines(lines);
+      map.setPins([
+        {id: pin, kind: 'start', label: name, point: position.point},
+        {id: pin + ':end', kind: 'end', label: target.trail.landmark, point: approach.position.point},
+      ]);
+      map.fit([position.point, ...lines.flatMap(line => line.points)], {padding: 58, maxZoom: 8});
+      return;
+    }
     const kind = target.place.kind === 'grace' ? 'grace' : 'landmark';
     map.setLines([]);
     map.setPins([{id: pin, label: name, kind, point: position.point}]);
@@ -363,8 +381,8 @@ export function entranceNote(note, graces) {
   box.append(node('strong', note.title), note.text);
   const place = graces?.get(note.start);
   if (place?.position) {
-    const control = locator(place, '定位「' + place.name + '」');
-    box.append(control);
+    if (note.trail) box.append(locator(place, '查看路线 · ' + note.trail.landmark, note.trail));
+    box.append(locator(place, '定位「' + place.name + '」'));
   }
   return box;
 }
@@ -373,7 +391,7 @@ export function coverage(page, access, from, to, {crossing = '', transfer = fals
   if (access?.blockedBy) mechanism(page, access.blockedBy, progress, true);
   else if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing, progress);
   else {
-    const note = access?.isolated && graces && entranceFor(to.id);
+    const note = graces && entranceFor(to.id, {from: from.id, isolated: Boolean(access?.isolated)});
     if (note) {
       page.append(entranceNote(note, graces));
       return;

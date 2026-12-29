@@ -76,7 +76,7 @@ const map = createMap($('map'), {
   },
 });
 
-const waypoint = waypointPreview({page, map, setPlane});
+const waypoint = waypointPreview({page, map, setPlane, readTrail});
 
 // Carry the same departure through a new destination, form or page of search results.
 // 换终点、切换款式或翻页时，保留同一处赐福或取物点及其地形状态。
@@ -455,20 +455,23 @@ async function gracePath(legs, detail) {
 
 // Reuse the segment reader and calibrated projection, even if only part of the trip has geometry.
 // 混合行程与单段导航共用同一个读取器和投影。某段载入失败时，保留其他路段。
+function readTrail(origin, trail, reverse = false) {
+  const key = ['trail', origin, trail.routeId, trail.part, trail.point, trail.anchor, reverse].join('/');
+  return session.load(key, signal => request('trail', {origin, trail, reverse}, signal));
+}
+
 async function readOverview(access, detail) {
   const points = access.waypoints ?? [];
   const edges = access.legs ?? access.preview ?? points.flatMap(point => point.preview ?? []);
   const loaded = new Map();
-  async function readTrail(origin, trail, reverse) {
-    const key = ['trail', origin, trail.routeId, trail.part, trail.point, trail.anchor, reverse].join('/');
-    const trace = await session.load(key, signal => request('trail', {origin, trail, reverse}, signal));
-    loaded.set(trail, trace);
-  }
   const trails = [];
+  function include(origin, trail, reverse) {
+    trails.push(readTrail(origin, trail, reverse).then(trace => loaded.set(trail, trace)));
+  }
   for (const [index, point] of points.entries()) {
     const {before, after} = point.trails ?? {};
-    if (before) trails.push(readTrail(point.id, before, false));
-    if (after) trails.push(readTrail(points[index + 1].id, after, true));
+    if (before) include(point.id, before, false);
+    if (after) include(points[index + 1].id, after, true);
   }
   const [results] = await Promise.all([Promise.allSettled(edges.map(edge => edge.part ?? gracePart(edge))), Promise.allSettled(trails)]);
   const overlay = itineraryOverlay(points, loaded);
@@ -1209,7 +1212,7 @@ export async function start({config, metadata}) {
   });
   cycles = records({page, progress, request, render, report: reportSave, session});
   sheet = bindPanel(map, session);
-  graces = graceDirectory({page, progress, search: input, graces: directory.graces, counts: directory.counts, map, request, session, report: reportSave,
+  graces = graceDirectory({page, progress, waypoint, search: input, graces: directory.graces, counts: directory.counts, map, request, session, report: reportSave,
     available: () => travelAvailable,
     async locate(grace) {
       const task = revision;

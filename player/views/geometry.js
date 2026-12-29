@@ -149,6 +149,16 @@ export function itineraryLayer(points, preferred) {
   return layers.has(preferred) ? preferred : layers.values().next().value ?? preferred;
 }
 
+// An entrance preview ends on the same surveyed point as an itinerary approach.
+// 入口预览与行程中的衔接路段使用同一处实测落脚点。
+export function trailView(place, trail, route) {
+  const {lines} = groundView(route, {origin: place, site: place});
+  const last = lines.at(-1);
+  if (!last || last.part !== trail.part || last.layer !== place.position.layer)
+    throw new Error('Missing trail endpoint');
+  return {lines, position: {layer: last.layer, point: last.points.at(-1)}};
+}
+
 // Keep the gap between two measured approaches visible, even if one download fails.
 // 文字段两端可以分别接入实线。任一端下载失败时，另一端仍按实测位置显示。
 export function itineraryOverlay(points, loaded = new Map()) {
@@ -156,11 +166,7 @@ export function itineraryOverlay(points, loaded = new Map()) {
   function endpoint(place, trail, reverse) {
     const route = loaded.get(trail);
     if (!route) return place;
-    const {lines: ground} = groundView(route, {origin: place, site: place});
-    const last = ground.at(-1);
-    if (!last || last.part !== trail.part || last.layer !== place.position.layer)
-      throw new Error('Missing trail endpoint');
-    const position = {layer: last.layer, point: last.points.at(-1)};
+    const {lines: ground, position} = trailView(place, trail, route);
     if (reverse) {
       ground.reverse();
       for (const line of ground) {

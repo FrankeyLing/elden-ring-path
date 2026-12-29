@@ -108,7 +108,7 @@ export function originEntrance(id, reach) {
   return entranceFor(id);
 }
 
-export function graceDirectory({page, progress, graces, counts, map, request, session, locate, report, search, available}) {
+export function graceDirectory({page, progress, waypoint, graces, counts, map, request, session, locate, report, search, available}) {
   const byId = new Map(graces.map(g => [g.id, g]));
   const hint = graceDescriptions(graces, counts);
   const layers = node('div', '', 'grace-layers');
@@ -297,6 +297,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       }
       fragment.append(el);
     }
+    waypoint.clear();
     list.replaceChildren(fragment);
     if (resultRows.omitted && !rows.some(row => row.meters != null)) {
       const more = button('查看分段走法 · ' + resultRows.omitted + ' 处 ›', 'overland');
@@ -306,7 +307,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       const filtered = reach?.complete && (view.walkable || view.overland);
       const note = filtered && action === 'origin' && !anchor.site && !query.term && !query.area &&
         (!query.layer || query.layer === anchor.grace.position.layer) && originEntrance(anchor.grace.id, reach);
-      if (note) list.append(entranceNote(note));
+      if (note) list.append(entranceNote(note, byId));
       else list.append(node('p', filtered ? '当前范围内暂未收录符合条件的走法。' : '没有匹配的赐福。'));
     }
     if (!rows.length) list.append(button('清除筛选', 'reset-area'));
