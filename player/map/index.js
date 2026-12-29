@@ -68,7 +68,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     const density = Math.min(devicePixelRatio, 2);
     bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
     doors = relief?.update({id: plane.id, center: location, x, y, scale, density, width, height,
-      native: scale * plane.width / bitmap.naturalWidth}) ?? [];
+      moving: manual && notify, native: scale * plane.width / bitmap.naturalWidth}) ?? [];
 
     // Tile arrivals alone leave the path, labels and hit targets in place. Door markers can change.
     // 地形分块到达时，沿用原来的路线和标记。入口标记发生变化时才重新排布。

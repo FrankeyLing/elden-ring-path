@@ -29,6 +29,9 @@ export function reliefCache(request, paint, display, disable) {
       if (closed || controller.signal.aborted) return;
       entry.sent = true;
       worker.postMessage({key: sha256, bytes}, [bytes.buffer]);
+      // Sending frees a download slot even while the drawing worker is busy with an earlier plate.
+      // 分块一经转交就让出下载名额，绘图线程处理上一幅图时也能继续读取。
+      paint();
     }).catch(() => {
       if (closed || controller.signal.aborted) return;
       pending.delete(sha256);
@@ -43,8 +46,13 @@ export function reliefCache(request, paint, display, disable) {
     const wanted = new Set(tiles.map(t => t.sha256));
     const candidates = prefetch ? tiles.slice(0, 12) : tiles;
     const fetching = prefetch ? new Set(candidates.map(t => t.sha256)) : wanted;
+    let slots = 5;
     for (const [key, task] of pending) {
-      if (fetching.has(key) || task.sent) continue;
+      if (task.sent) continue;
+      if (fetching.has(key)) {
+        slots--;
+        continue;
+      }
       task.controller.abort();
       pending.delete(key);
     }
@@ -55,7 +63,8 @@ export function reliefCache(request, paint, display, disable) {
         available.push(tile);
         loaded.delete(key);
         loaded.set(key, tile.size);
-      } else if (!pending.has(key) && pending.size < 5 && !(retry.get(key) > performance.now())) {
+      } else if (slots && pending.size < 25 && !pending.has(key) && !(retry.get(key) > performance.now())) {
+        slots--;
         retry.delete(key);
         fetchTile(tile);
       }

@@ -106,7 +106,7 @@ export function createRelief(root, request, paint) {
 
   // A completed plate follows the live camera while the next one is being drawn.
   // 手势移动时按实时视野变换旧图，新图绘好后原地接替。
-  function update({id, center, x, y, width, height, density, scale, native}) {
+  function update({id, center, x, y, width, height, density, scale, native, moving}) {
     if (disabled) return;
     if (preview && (preview.layer !== id || native < .58 || distanceTo(center, preview.bounds) > 90)) {
       preview = undefined;
@@ -173,7 +173,8 @@ export function createRelief(root, request, paint) {
     if (covered && plate.scope === scope && plate.signature === signature) return markers;
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
-      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, signature, source, automatic};
+      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, signature, source, automatic,
+      localRaster: moving || nearby.length > 60};
     const age = performance.now() - lastPaint;
     if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
     else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
