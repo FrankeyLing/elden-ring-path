@@ -142,18 +142,19 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
 
   function paintMarks() {
     const lit = rows.filter(row => progress.value('grace', row.id) === true).length;
-    summary.textContent = (area.value || '全部地区') + ' · 共 ' + rows.length + ' 处，已点亮 ' + lit + ' 处';
+    summary.replaceChildren(area.value || '全部地区', ' · ', node('span', '共 ' + rows.length + ' 处'),
+      '，', node('span', '已点亮 ' + lit + ' 处'));
     if (reach) {
       const known = rows.filter(row => row.meters != null).length;
       const pending = rows.filter(row => row.conditional).length;
       const transfers = rows.filter(row => row.transfer).length;
       const guided = rows.filter(row => row.guided).length;
       if (known || !reach.complete) {
-        summary.append(' · ' + (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处');
+        summary.append(' · ', node('span', (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处'));
       }
-      if (guided) summary.append(' · 有分段走法 ' + guided + ' 处');
-      if (transfers) summary.append(' · 可接传送 ' + transfers + ' 处');
-      if (pending) summary.append(' · 需确认条件 ' + pending + ' 处');
+      if (guided) summary.append(' · ', node('span', '有分段走法 ' + guided + ' 处'));
+      if (transfers) summary.append(' · ', node('span', '可接传送 ' + transfers + ' 处'));
+      if (pending) summary.append(' · ', node('span', '需确认条件 ' + pending + ' 处'));
     }
     for (const el of list.querySelectorAll('[data-action="lit"]')) {
       const current = progress.value('grace', el.dataset.id);
@@ -230,6 +231,8 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       mark.setAttribute('role', 'checkbox');
       mark.setAttribute('aria-label', label + '，点亮状态');
       const primary = button('', action, id);
+      primary.classList.add('grace-main');
+      const gates = conditional ? reach?.gateHints?.get(id) : undefined;
       primary.disabled = !g.position;
       if (!query.from && g.position) primary.setAttribute('aria-keyshortcuts', 'ArrowRight');
       primary.append(node('strong', g.name), node('small', hint(g)));
@@ -238,8 +241,13 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
           if (same) primary.append(node('small', action === 'end' ? '当前起点' : '当前终点'));
           else if (meters != null) primary.append(node('small', '步行 ' + meters + ' 米', 'distance'));
           else if (conditional) {
-            const gate = reach.gateHints?.get(id);
-            primary.append(node('small', gate ? '直达需确认 · ' + gate : '步行前需确认通行条件'));
+            if (gates) {
+              primary.append(node('small', '直达需确认 · ' + (gates.length === 1 ? gates[0] : gates.length + ' 项'), 'distance'));
+              if (gates.length > 1) {
+                el.classList.add('several-gates');
+                for (const gate of gates) primary.append(node('small', gate, 'gate-condition'));
+              }
+            } else primary.append(node('small', '步行前需确认通行条件'));
           } else if (guided) primary.append(node('small', '分段走法 · 不用快速旅行', 'distance'));
           else if (!transfer) primary.append(node('small', reach.complete ? '暂无完整步行路线' : '步行待核实'));
           if (transfer) primary.append(node('small', (reach.allowed ? '' : '允许后可') +
@@ -251,7 +259,8 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       const pin = button('定位', 'locate', id);
       pin.setAttribute('aria-label', '定位' + label);
       pin.disabled = !g.position;
-      el.append(mark, primary, pin);
+      if (gates?.length > 1) el.append(primary, mark, pin);
+      else el.append(mark, primary, pin);
       const unbound = !location.itemId && !location.destination && action === 'origin';
       if (unbound && g.position) {
         const end = button('设为终点', 'set-end', id);
