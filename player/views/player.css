@@ -345,7 +345,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   #handle button { font-size: min(1.5rem, 30px); }
 }
 @media (max-width: 540px) and (min-height: 471px) {
-  #layerSelect { left: 10px; right: auto; max-width: calc(100% - 84px); }
+  #layerSelect { left: 10px; right: auto; max-width: min(76px, 24vw); padding-inline: 1px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #page > h1 { animation: reveal .18s ease-out; }

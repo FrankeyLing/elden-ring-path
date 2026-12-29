@@ -3,13 +3,25 @@ import {rulerLeft} from './marks.js';
 import {crossesDoorway, doorwayView, passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
 
-function controls(root, change) {
+function controls(root, surface, change) {
   const bar = document.createElement('div');
   bar.className = 'erm-relief';
   bar.hidden = true;
   bar.innerHTML = '<select aria-label="地形高度"></select>' +
-    '<select aria-label="室内画风"><option value="survey">青灰测绘</option><option value="paper">暖纸蚀刻</option></select>';
-  const [level, style] = bar.children;
+    '<select aria-label="室内画风"><option value="survey">青灰测绘</option><option value="paper">暖纸蚀刻</option></select>' +
+    '<label><span>地形透明度</span><span>0%</span>' +
+    '<input type="range" aria-label="地形透明度" aria-valuetext="0%" min="0" max="100" value="0"></label>';
+  const [level, style, mix] = bar.children;
+  const range = mix.querySelector('input');
+  const percent = range.previousElementSibling;
+  // Keep zoom fading independent. A drag only changes the opacity of the existing plate.
+  // 缩放淡入与手动调节相互独立，拖动滑块时只改变已有地形图的透明度。
+  range.oninput = () => {
+    surface.style.transition = 'none';
+    percent.textContent = range.value + '%';
+    range.setAttribute('aria-valuetext', percent.textContent);
+    surface.style.setProperty('--erm-ink', (100 - range.valueAsNumber) / 100);
+  };
   const ruler = document.createElement('div');
   ruler.className = 'erm-ruler';
   ruler.hidden = true;
@@ -19,7 +31,7 @@ function controls(root, change) {
   style.onchange = () => change();
   return {
     update(options, current, indoor, scale, enabled) {
-      bar.hidden = !enabled || (!indoor && options.length <= 1);
+      bar.hidden = !enabled;
       style.hidden = !indoor;
       level.hidden = options.length <= 1;
       const signature = options.map(o => o.id + o.name).join('|');
@@ -60,10 +72,10 @@ export function createRelief(root, request, paint) {
   root.querySelector('.erm-marks').before(surface);
   const ctx = surface.getContext('bitmaprenderer');
   if (!ctx) return;
-  const tool = controls(root, id => { choice = id ?? choice; paint(); });
+  const tool = controls(root, surface, id => { choice = id ?? choice; paint(); });
   let cache, index, loading, retry = 0, disabled = false, plane, source, rows;
   let context = {}, choice, plate, scope, debounce, lastPaint = 0;
-  let doors, preview;
+  let doors, preview, lastFade;
 
   function hide() {
     if (surface.hidden && !scope) return;
@@ -160,7 +172,11 @@ export function createRelief(root, request, paint) {
     if (!surface.hidden) {
       surface.style.transform = 'translate(' + (x + plate.left * scale) + 'px,' + (y + plate.top * scale) +
         'px) scale(' + scale / plate.scale + ')';
-      surface.style.opacity = opacity;
+      if (opacity !== lastFade) {
+        surface.style.transition = '';
+        surface.style.setProperty('--erm-fade', opacity);
+        lastFade = opacity;
+      }
       root.dataset.relief = plate.indoor && plate.cool ? 'survey' : 'paper';
       if (plate.windows.length) root.dataset.doorways = String(plate.windows.length);
       else delete root.dataset.doorways;

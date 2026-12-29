@@ -184,11 +184,14 @@ function option(mode, label, plan, notices) {
   return card;
 }
 
+export const terrainLabels = {intact: '陨石坑未出现', crater: '陨石坑已出现'};
+export const craterHint = '击败「碎星」拉塔恩后，雾林南侧会出现陨石坑。请按本周目看到的地形选路。';
+
 // A mixed route can require a terrain choice without a measured total.
 // 混合行程有时只能确认适用地形，无法计算完整里程。
 export function terrainChoices(costs, tail = 0) {
   const choices = [];
-  for (const [key, label] of [['intact', '陨石坑未出现'], ['crater', '陨石坑已出现']]) {
+  for (const [key, label] of Object.entries(terrainLabels)) {
     const meters = costs[key];
     if (meters !== undefined) choices.push([key, meters === null ? label : label + ' · ' + (meters + tail) + ' 米']);
   }
@@ -201,8 +204,7 @@ export function prerequisites(page, access, tail = 0) {
   if (access?.state === 'terrain') {
     const options = actions(...terrainChoices(access.costs, tail).map(([key, label]) => button(label, 'world', key)));
     const both = options.childElementCount === 2;
-    page.append(node('p', both ? '雾林南侧的地形会改变路线，请按当前周目选择。' :
-      '这段路只核实了下方地形。请确认游戏中的陨石坑状态。', 'callout'), options);
+    page.append(node('p', both ? craterHint : '这条路线适用于下方标出的地形。' + craterHint, 'callout'), options);
   }
   for (const gate of access?.gates ?? []) {
     const {text, action} = passagePrompt(gate);

@@ -140,17 +140,22 @@ export function createPlanner(edges, rules) {
         check(label(query.to), 'destination');
         return run(query, query.to);
     }
-    let recent;
-    let previous;
+    // A switch adds the old crossing to the current and gate-preview searches.
+    // 带机关的路网还会试算旧路，需与当前走法、开门预览一起保留。
+    const capacity = [...links.values()].some(group => group.some(edge => edge.disabledBy)) ? 3 : 2;
+    const recent = [];
     function walkTo(query) {
         const { from, to, facts, budget, preference } = query;
         check(label(to), 'destination');
         if (facts.keys !== 0 || facts.lit.size || budget < simpleBudget)
             return solve(query).walk;
         const key = JSON.stringify([preference, budget, facts.version, [...facts.fulfilled].sort()]);
-        if (recent?.from === from && previous?.key === key)
-            [recent, previous] = [previous, recent];
-        if (recent?.from !== from || recent.key !== key) {
+        if (recent[0]?.from !== from)
+            recent.length = 0;
+        const index = recent.findIndex(row => row.key === key);
+        if (index > 0)
+            recent.unshift(recent.splice(index, 1)[0]);
+        if (index < 0) {
             const paths = new Map();
             const result = run(query, undefined, candidate => {
                 if (!paths.has(candidate.node))
@@ -158,10 +163,11 @@ export function createPlanner(edges, rules) {
             });
             if (result.walk.state === 'budget')
                 return { state: 'budget' };
-            previous = recent?.from === from ? recent : undefined;
-            recent = { from, key, paths };
+            recent.unshift({ from, key, paths });
+            if (recent.length > capacity)
+                recent.pop();
         }
-        const path = recent.paths.get(to);
+        const path = recent[0].paths.get(to);
         return path ? { state: 'available', route: path.route.slice(), score: path.score } :
             { state: 'blocked' };
     }

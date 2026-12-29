@@ -7,7 +7,7 @@ import {sharePanel, sharedNotice} from './share.js';
 import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
 import {elevation} from './elevation.js';
-import {approaches, coverage, graceTravel, mechanism, prerequisites} from './comparison.js';
+import {approaches, coverage, graceTravel, mechanism, prerequisites, terrainLabels, craterHint} from './comparison.js';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
@@ -150,7 +150,7 @@ export function locations(page, result, context) {
       '地图标出本页第 ' + (offset + 1) + ' 至 ' + (offset + choices.length) + ' 处，';
     page.append(node('p', range + order, 'secondary'));
   } else if (departure && total) page.append(node('p', '当地里程从各处赐福算起。', 'secondary'));
-  for (const {target, site, title, origin, method, approach, hint, recordId, form, alternatives} of choices) {
+  for (const {target, site, title, origin, method, approach, hint, recordId, form, alternatives, terrain} of choices) {
     const stage = item.sequence?.findIndex(step => step.source === target.sourceId);
     const meters = site.access.meters;
     const prefix = approach ? '前段 ' + approach.meters + ' 米' +
@@ -160,7 +160,7 @@ export function locations(page, result, context) {
     const mark = used ? '本周目已使用 · ' + progress.name(used) : recordId && progress.value('claim', recordId) ? '已领取' : '';
     const side = origin.position?.layer === site.position.layer ?
       bearing(origin.position.point, site.position.point) : '';
-    const from = (departure ? '当地赐福 · ' + origin.name : origin.name + '出发') +
+    const from = (departure || terrain || result.from ? '当地赐福 · ' + origin.name : origin.name + '出发') +
       (side && !site.name.includes(side) ? '，目标在赐福' + side : '');
     const scenes = alternatives && '同一地点有 ' + (alternatives.length + 1) + ' 条走法';
     const subtitle = [mark, scenes, form, item.sequence && site.name, hint, prefix, approach && '当地 ' + meters + ' 米', from,
@@ -171,11 +171,13 @@ export function locations(page, result, context) {
     line.setAttribute('aria-keyshortcuts', 'ArrowRight');
     page.append(line);
     if (site.siteId !== preview) continue;
-    page.append(actions(button(departure ? '查看到这里的走法' : '查看这里的攻略', 'choose', preview, 'primary')));
+    const primary = departure ? '查看到这里的走法' : '查看这里的攻略';
+    if (terrain || alternatives?.some(alt => alt.terrain)) page.append(node('p', craterHint, 'secondary'));
+    page.append(actions(button(terrain ? terrainLabels[terrain] + ' · ' + primary : primary, 'choose', preview, 'primary')));
     for (const alt of alternatives ?? []) {
       const taken = alt.recordId && progress.value('claim', alt.recordId);
-      const detail = [departure ? '当地赐福 · ' + alt.origin.name : alt.origin.name + '出发', taken && '已领取'].filter(Boolean).join(' · ');
-      page.append(row('同一地点的另一条路线', '当地 ' + alt.site.access.meters + ' 米', detail,
+      const detail = ['当地赐福 · ' + alt.origin.name, taken && '已领取'].filter(Boolean).join(' · ');
+      page.append(row(alt.terrain ? terrainLabels[alt.terrain] + ' · 同一地点的另一条路线' : '同一地点的另一条路线', '当地 ' + alt.site.access.meters + ' 米', detail,
         'choose', alt.site.siteId));
     }
   }
@@ -429,7 +431,12 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     const gaps = steps.filter(step => step.crossing);
     const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
-    if (!detail.shared) prerequisites(page, walk.plan.access?.local ?? walk.plan.access, site.access.meters);
+    if (!detail.shared) {
+      const access = walk.plan.access?.local ?? walk.plan.access;
+      prerequisites(page, access, site.access.meters);
+      if (site.sameSpot && access?.state === 'terrain')
+        page.append(button('重新选择当地路线', 'item', item.id, 'link'));
+    }
     if (compare) approaches(page, walk.plan, {steps, opened, planes, progress, keys, pickupMeters: site.access.meters});
     page.append(node('p', (localOnly ? '当地路段 · ' : '') + '从「' + start + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));

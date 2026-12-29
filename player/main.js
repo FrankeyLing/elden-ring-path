@@ -1029,7 +1029,7 @@ async function act(action, id, element) {
       if (selected) {
         const replaced = ['missing', 'withdrawn'].includes(current.state);
         return visit({page: 'guide', ...selected.target, ...departure(target),
-          mode: replaced && !target.fromSite ? 'local' : undefined});
+          world: selected.terrain ?? target.world, mode: replaced && !target.fromSite ? 'local' : undefined});
       }
       break;
     }
