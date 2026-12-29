@@ -1,7 +1,7 @@
 import {createSession, historicalLocation, reverseTrip} from './session/index.js';
 import {createMap} from './map/index.js';
 import {routeRelief} from './map/sheets.js';
-import {startClient} from './platform/client.js';
+import {request, report} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
 import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js';
 import {aroundGrace, resume} from './views/directory.js';
@@ -18,7 +18,6 @@ import * as ui from './views/panel.js';
 
 const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
-const {request, report} = startClient();
 const home = {page: 'explore'};
 const incoming = new URLSearchParams(location.search);
 const demo = window.frameElement?.inert && incoming.get('paired') === '1' && incoming.get('guide');
@@ -1185,14 +1184,7 @@ page.addEventListener('scroll', () => {
 });
 window.addEventListener('pagehide', saveReading);
 
-async function start() {
-  const response = await fetch('./launch.json', {cache: 'no-store'});
-  if (!response.ok) throw new Error('Missing launch configuration');
-  const config = await response.json();
-  if (document.documentElement.dataset.program !== config.pin?.programVersion)
-    throw Object.assign(new Error('Stale launch configuration'), {code: 'incompatible'});
-  const root = new URL(config.root, document.baseURI).href;
-  const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
+export async function start({config, metadata}) {
   // Preload only a fresh world overview. setPlane reports read errors after the panel is ready.
   // 只为新开的全图提前读取地表。面板就绪后由 setPlane 统一处理读取失败。
   if (!history.state && !location.hash && (!location.search || location.search === '?page=explore'))
@@ -1255,10 +1247,10 @@ async function start() {
   }
 }
 
-start().catch(error => {
+export function showStartupError(error) {
   if (demo) parent.postMessage({kind: 'guide-review-error', key: demo}, location.origin);
   console.error(error);
   page.replaceChildren(...ui.title('地图暂时无法打开', '交界地行路图',
     recovery(error, true)), ui.actions(ui.button('重新打开', 'restart'), ui.button('导出诊断记录', 'diagnostics')));
   announce();
-});
+}

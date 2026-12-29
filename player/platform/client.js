@@ -1,8 +1,8 @@
-export function startClient() {
+function startClient() {
   const worker = new Worker(new URL('./worker.js', import.meta.url), {type: 'module'});
   const tasks = new Map(), journal = [];
   const failures = new Map();
-  let version = null, searchBudget = null;
+  let version = null, searchBudget = null, failure = null;
 
   // Never retain the query, player or site identifiers, response bodies or exception text.
   // 记录中不保存查询内容、玩家与地点编号、响应正文或异常原文。
@@ -41,15 +41,17 @@ export function startClient() {
     else task.resolve(result);
   };
   worker.onerror = () => {
+    failure = new Error('Worker unavailable');
     for (const [id, task] of tasks) {
       record(id, task, 'worker');
-      task.reject(new Error('Worker unavailable'));
+      task.reject(failure);
     }
   };
   function request(action, data, signal) {
     const id = ++next;
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted();
+      if (failure) throw failure;
       function finish(callback, value) {
         signal?.removeEventListener('abort', cancel);
         tasks.delete(id);
@@ -66,4 +68,17 @@ export function startClient() {
     });
   }
   return {request, report};
+}
+
+export const {request, report} = startClient();
+
+export async function openMap() {
+  const response = await fetch('./launch.json', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Missing launch configuration');
+  const config = await response.json();
+  if (document.documentElement.dataset.program !== config.pin?.programVersion)
+    throw Object.assign(new Error('Stale launch configuration'), {code: 'incompatible'});
+  const root = new URL(config.root, document.baseURI).href;
+  const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
+  return {config, metadata};
 }
