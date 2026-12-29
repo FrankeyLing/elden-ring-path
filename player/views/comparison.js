@@ -388,6 +388,11 @@ export function entranceNote(note, graces) {
 }
 
 export function coverage(page, access, from, to, {crossing = '', transfer = false, graces, progress} = {}) {
+  if (access?.otherCapital) {
+    page.append(node('p', '所选地点与本周目记录的王城阶段不符。请核对王城化灰进度。', 'callout warn'),
+      button('本周目', 'cycle'));
+    return;
+  }
   if (access?.blockedBy) mechanism(page, access.blockedBy, progress, true);
   else if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing, progress);
   else {

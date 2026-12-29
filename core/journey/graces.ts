@@ -48,12 +48,86 @@ function restrictions(source: Policy | null, book: WalkBook, known: Set<string>)
     noDeparture: group(source.noDeparture), noArrival: group(source.noArrival)};
 }
 
-export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version'], 'snapshotId' | 'rulesVersion'>,
-                             ids: Iterable<string>, policy: Policy | null) {
+type Edition = Pick<JourneyQuery['version'], 'snapshotId' | 'rulesVersion'>;
+type Network = ReturnType<typeof buildNetwork> & {forCycle(opened?: Iterable<string>): Network};
+
+// A saved gate can predate the transition. Keep the record but give the completed change priority.
+// 开门记录可能早于灰城转场。保留原记录，按已完成的转场确定当前王城。
+function capitalPhases(book: WaypointBook | undefined, graces: Set<string>) {
+  if (!book?.ash) return;
+  const {ash, ...shared} = book;
+  const before = new Set(ash.before), after = new Set(ash.after);
+  check(before.size && after.size && before.size === ash.before.length && after.size === ash.after.length
+    && [...before].every(id => graces.has(id) && !after.has(id)) && [...after].every(id => graces.has(id)),
+    'capital locations');
+  check(ash.directions.length && ash.directions.every(([from, to, , requires]) =>
+    !before.has(from) && !before.has(to) && (after.has(from) || after.has(to)) && requires.length > 1),
+    'ash directions');
+  const arrivals = new Set(ash.arrivals);
+  check(arrivals.size === ash.arrivals.length && ash.arrivals.every(id => label(id) && id.startsWith('walk-')),
+    'ash pickups');
+  const gates = new Set(['leyndell:pre-ash', 'flag:1045520500']);
+  function phase(later: boolean) {
+    const hidden = later ? before : after;
+    const visible = ([a, b]: [string, string, ...unknown[]]) => !hidden.has(a) && !hidden.has(b);
+    const allowed = (edge: Passage) => visible([edge.from, edge.to]) &&
+      !(later && edge.conditions?.some(id => gates.has(id)));
+    const edges = shared.edges.filter(visible);
+    const directions = (shared.directions ?? []).filter(visible);
+    function waypoints(confirmed: boolean): WaypointBook {
+      const result = {...shared, edges, directions: [...directions]};
+      // Only the first requirement confirms the phase. The seal and fog wall remain separate checks.
+      // 第一项条件记录灰城转场。确认转场后，界面会保留入口封印和雾墙的提示。
+      if (later) for (const [a, b, text, checks, ...trail] of ash.directions)
+        result.directions.push([a, b, text, confirmed ? checks.slice(1) : checks, ...trail]);
+      return result;
+    }
+    // A shared grace stays selectable even when its last leg enters the other capital.
+    // 共用赐福可以照常选择，只排除末段进入另一阶段王城的取物路线。
+    const unavailable = (id: string, pickup?: string) => hidden.has(id) ||
+      (!later && pickup !== undefined && arrivals.has(pickup));
+    return {hidden, allowed, waypoints, unavailable};
+  }
+  const royal = phase(false), ashen = phase(true);
+  function select(opened: Iterable<string>) {
+    const flags = new Set(opened);
+    if (flags.has('flag:13000800')) return ashen;
+    if ([...gates].some(id => flags.has(id))) return royal;
+    return undefined;
+  }
+  return {select, royal, ashen};
+}
+
+type City = NonNullable<ReturnType<typeof capitalPhases>>;
+type Phase = City['ashen'];
+
+export function graceNetwork(book: WalkBook, version: Edition, ids: Iterable<string>, policy: Policy | null): Network {
+  const graces = new Set(ids);
+  const city = capitalPhases(book.waypoints, graces);
+  const create = (phase?: Phase): Network =>
+    ({...buildNetwork(book, version, graces, policy, city, phase), forCycle});
+  const original = create();
+  let active: {phase: Phase; graph: Network} | undefined;
+  // Retain the historical index for shared links and at most one confirmed cycle.
+  // 回看分享链接时共用原始索引。当前周目只保留最近选择的王城阶段。
+  function forCycle(opened: Iterable<string> = []): Network {
+    const phase = city?.select(opened);
+    if (!phase) return original;
+    if (phase !== active?.phase) active = {phase, graph: create(phase)};
+    return active.graph;
+  }
+  return original;
+}
+
+function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, policy: Policy | null,
+                      city?: City, phase?: Phase) {
   check(book.schema === 1 && book.snapshotId === version.snapshotId &&
     book.rulesVersion === version.rulesVersion, 'walk registry');
-  const graces = new Set(ids);
-  const rules = restrictions(policy, book, graces);
+  const unavailable = phase?.unavailable ?? (() => false);
+  const original = restrictions(policy, book, graces);
+  const rules = phase && original ? {...original,
+    noDeparture: new Set([...original.noDeparture, ...phase.hidden]),
+    noArrival: new Set([...original.noArrival, ...phase.hidden])} : original;
   const walks = new Map<string, Passage>();
   const outgoing = new Map<string, Set<string>>();
   const variants = new Set<string>();
@@ -121,7 +195,40 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     returns.set(id, edge);
     walks.set(edge.id, edge);
   }
-  const hints = itineraryHints(book.waypoints, graces, outgoing, known);
+  // Validate every binding first. Filter both recorded edges and their authorized returns together.
+  // 先核对全部轨迹与返程凭据，再按本周目状态筛选两个方向的路段。
+  if (phase) {
+    for (const [id, edge] of walks) {
+      if (phase.allowed(edge)) continue;
+      walks.delete(id);
+      returns.delete(id);
+      const destinations = outgoing.get(edge.from)!;
+      destinations.delete(edge.to);
+      if (!destinations.size) outgoing.delete(edge.from);
+    }
+  }
+  const hints = itineraryHints(phase?.waypoints(true) ?? book.waypoints, graces, outgoing, known);
+  // Without a cycle choice only a trip to or from the ashen capital can use the added directions.
+  // 玩家未指定王城阶段时，只有以灰城为起点或终点的行程可以使用灰城指引。
+  const ashenHints = !phase && city && itineraryHints(city.ashen.waypoints(false), graces, outgoing, known);
+  function instructions(entries: Passage[]) {
+    const regular = hints?.(entries);
+    if (!ashenHints || !city) return regular;
+    const later = ashenHints(entries.filter(city.ashen.allowed));
+    const ashen = city.royal.hidden;
+    function path(...args: Parameters<typeof later.path>) {
+      const [{from, to}] = args;
+      return (ashen.has(from) || ashen.has(to) ? later : regular)?.path(...args);
+    }
+    function range(...args: Parameters<typeof later.range>) {
+      const result = later.range(...args);
+      if (ashen.has(args[0].from)) return result;
+      const base = regular?.range(...args) ?? {complete: true, guided: new Set<string>()};
+      for (const id of result.guided) if (ashen.has(id)) base.guided.add(id);
+      return {complete: result.complete && base.complete, guided: base.guided};
+    }
+    return {path, range};
+  }
   function network(world?: Terrain) {
     const entries = [...walks.values()].filter(edge => {
       if (variants.has(edge.id)) return world === 'crater';
@@ -132,7 +239,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     const reversed = entries.map(edge => ({...edge, from: edge.to, to: edge.from}));
     const backward = rules && {...rules, noDeparture: rules.noArrival, noArrival: rules.noDeparture};
     return {entries, forward: createPlanner(entries, rules), incoming: createPlanner(reversed, backward),
-      hint: hints?.(entries)};
+      hint: instructions(entries)};
   }
 
   const stable = network();
@@ -213,14 +320,14 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     const allowed = !!rules && facts.fulfilled.has(rules.rule);
     const transfers = new Map<string, {meters: number; transfers: number}>();
     const paths = planners(world);
-    const ready = !pending(pickup, world, facts.fulfilled);
+    const ready = !unavailable(id, pickup) && !pending(pickup, world, facts.fulfilled);
     // Mirror the itinerary preview without changing progress or counting it as a measured walk.
     // 与详情页按相同的条件预览分段走法。预览不写入进度，也不增加步行里程。
     const current = ready ? paths.hint?.range({...query, from: id}, reverse) : undefined;
-    const guided = current?.guided;
+    const guided = current?.guided ?? new Set<string>();
     const guidedPreview = new Set<string>();
     if (current) walk.complete &&= current.complete;
-    if (walk.complete && guided && paths.hint && [...seals].some(key => !facts.fulfilled.has(key))) {
+    if (walk.complete && current && paths.hint && [...seals].some(key => !facts.fulfilled.has(key))) {
       const preview = paths.hint.range({...query, from: id, facts: {...facts, fulfilled: new Set([...facts.fulfilled, ...seals])}}, reverse);
       walk.complete = preview.complete;
       for (const key of preview.guided)
@@ -253,6 +360,12 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
           facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled}}, state);
     const current = sweep(world, opened);
     const conditional = new Set<string>();
+    if (unavailable(id, pickup)) {
+      // Never offer a hidden grace as a zero-length local pickup, even in a preview.
+      // 当前阶段没有这处赐福，预览时也不能从这里出发取物。
+      current.costs.clear();
+      return {...current, conditional};
+    }
     if (pending(pickup, world, opened)) current.costs.clear();
     if (current.complete && (variants.size || seals.size || required.terrain)) {
       const worlds: Terrain[] = required.terrain ? [required.terrain] : world ? [world] : ['intact', 'crater'];
@@ -270,6 +383,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
   function inspect(from: string, to: string, budget: number, world?: Terrain,
                    opened: ReadonlySet<string> = new Set(), pickup?: string, ends = {from, to: pickup ?? to}) {
     check(graces.has(from) && graces.has(to), 'grace endpoints');
+    if (unavailable(from) || unavailable(to, pickup)) return {state: 'blocked'} as const;
     const tail = requirements(pickup);
     function find(state: Terrain | undefined, fulfilled: ReadonlySet<string>) {
       if (pending(pickup, state, fulfilled)) return {state: 'blocked'} as const;
@@ -316,13 +430,14 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
         return {state: 'terrain', intact: edge, crater: undefined} as const;
       return {state: 'available', edge} as const;
     }
+    if (!walks.has(id)) return;
     const change = book.crater[id];
     if (change && !terrain) return {state: 'terrain', intact: walks.get(id)!, crater: walks.get(change[0])!} as const;
     check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
   const switches = (book.waypoints?.switches ?? []).map(({flag, claim}) => ({flag, claim}));
-  return {switches, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
+  return {switches, unavailable, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
     mayDivert: (id: string) => thresholds.has(id) || diversions.has(id),
     walkingEdges: (world?: Terrain) => planners(world).entries.values(),
     byId: (id: string) => walks.get(id),

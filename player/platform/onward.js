@@ -88,6 +88,9 @@ export async function onward({edition, network, catalog, graces, directory, asse
   const base = {origin, item, site: end, destination, continuation: target, fromSite: origin.id,
     requirement: detail.grant?.condition};
   const stop = reason => ({...base, state: 'interrupted', reason});
+  if (network.unavailable?.(origin.site.access.origin, origin.site.access.routeId) ||
+      network.unavailable?.(site?.access.origin ?? destination, site?.access.routeId))
+    return stop('本周目确认的王城状态与所选地点不符，请核对王城化灰进度。');
   if (end.position?.layer !== layer) return stop('起点和终点不在同一位面。');
   if (destination === origin.id) return stop('你选的起点和终点是同一处。');
   if (site?.access.level === 'recorded') return stop('这处地点尚缺完整的步行轨迹。');

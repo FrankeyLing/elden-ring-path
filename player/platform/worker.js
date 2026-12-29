@@ -31,6 +31,7 @@ async function open({root, pin, budget}, signal) {
       if (meter) meter.readMs += Math.round(performance.now() - start);
     }
   }, pin, signal);
+  network = undefined;
   guide = await edition.registry('player-guide', signal);
   return {assets: guide.assets, version: edition.version, searchBudget};
 }
@@ -74,7 +75,7 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
   const filters = selected ? {form: selected.name} : {};
   if (item.kind === 'grace') {
     const from = selection.origin;
-    const graph = item.position && await networkForEdition(signal);
+    const graph = item.position && await networkForEdition(signal, selection.opened);
     const approach = graph && from && from !== item.id && graceWalk(graph, from, item.id, selection);
     const travel = approach && travelToGrace(graph, from, item.id, selection);
     return {state: 'grace', item, approach, travel, connected: graph?.starts().has(item.id), groups: directory.groupsFor(item.id)};
@@ -89,7 +90,7 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
     ? catalog.resolve({itemId, ...requested, ...filters}) : null;
   const set = collection(itemId, result?.value?.site.siteId);
   if (result?.state !== 'resolved') {
-    const graph = await networkForEdition(signal);
+    const graph = await networkForEdition(signal, selection.opened);
     const access = localAccess(edition.version, selection, graph, searchBudget);
     const prior = selected && requested.siteId && catalog.atSite(itemId, requested.siteId);
     const mismatch = prior && prior.name !== selected.name ? prior.name : undefined;
@@ -139,13 +140,13 @@ async function historical({key, node, member, proof}, signal) {
   return {itemId: member ?? entry.itemId, sourceId: entry.sourceId, siteId: entry.siteId};
 }
 
-async function networkForEdition(signal) {
+async function networkForEdition(signal, opened) {
   if (!network) {
     const walks = await edition.registry('grace-walks', signal);
     network = graceNetwork(walks, edition.version, Object.keys(guide.graces), guide.travelPolicy ?? null);
     walkNotices = walks.notices;
   }
-  return network;
+  return network.forCycle(opened);
 }
 
 function travelConfirmation(graph, from, to, options) {
@@ -183,6 +184,7 @@ function inspectWalk(graph, from, to, world, opened, {pickup, ends, segment = fa
 }
 
 function graceWalk(graph, from, to, {world, opened, ends}, pickup) {
+  if (graph.unavailable(from) || graph.unavailable(to)) return {state: 'blocked', otherCapital: true};
   const facts = new Set(opened);
   const walk = inspectWalk(graph, from, to, world, facts, {pickup, ends});
   if (walk.gates) walk.gates = gateStatus(walk.gates, facts, walk.legs ?? walk.preview, walkNotices);
@@ -209,7 +211,7 @@ function graceWalk(graph, from, to, {world, opened, ends}, pickup) {
 }
 
 async function march({routeId, depart, origin: start, destination, world, then, opened}, signal) {
-  const graph = await networkForEdition(signal);
+  const graph = await networkForEdition(signal, opened);
   const link = routeId && graph.byId(routeId);
   if (routeId && (!link || link.reverseOf || depart && depart !== link.from || destination && destination !== link.to))
     return {state: 'missing'};
@@ -243,9 +245,12 @@ async function march({routeId, depart, origin: start, destination, world, then, 
 }
 
 async function plan(data, signal) {
-  const graph = await networkForEdition(signal);
+  const graph = await networkForEdition(signal, data.opened);
   const {version} = edition;
   const {target, sequence, mode, available} = data;
+  const destination = catalog.getBySite(target.itemId, target.siteId)?.site.access;
+  if (destination && graph.unavailable(destination.origin, destination.routeId))
+    return {state: 'other-capital'};
   const options = localAccess(version, data, graph, searchBudget);
   const {origin, revision, preference} = options;
   const query = {origin, revision, target, sequence, preference, version};
@@ -313,7 +318,11 @@ async function shared({text, selection, opened}, signal) {
   const {target, original} = result;
   const resolved = await detail({...target, selection, offset: 0}, signal);
   const parts = await project(original, signal);
-  const reasons = previewReasons(result, parts, new Set(opened));
+  const active = network.forCycle(opened);
+  const conflict = original.sections.some(({from, to, ref}) => active.unavailable(from.nodeId) ||
+    active.unavailable(to.nodeId, ref.routeId) || graph.byId(ref.routeId) && !active.byId(ref.routeId));
+  const reasons = conflict ? ['原路线经过另一阶段的王城，当前周目只能预览。'] :
+    previewReasons(result, parts, new Set(opened));
   return {...resolved, shared: {reasons, mode: original.mode, parts, meters: original.walkingMeters,
     origin: catalog.grace(original.origin), revision: selection.revision}};
 }
@@ -374,7 +383,7 @@ async function query(action, data, signal) {
     case 'search': return catalog.search(data.text, data.filters, data.offset);
     case 'walking-destinations':
     case 'walking-origins': {
-      const graph = await networkForEdition(signal);
+      const graph = await networkForEdition(signal, data.opened);
       const reverse = action === 'walking-origins';
       const options = localAccess(edition.version, data, graph, searchBudget);
       const anchor = reverse ? data.to : data.from;
@@ -384,7 +393,7 @@ async function query(action, data, signal) {
     }
     case 'graces': {
       const {term, area, walkable, from, layer} = data;
-      const graph = await networkForEdition(signal);
+      const graph = await networkForEdition(signal, data.opened);
       const served = from ? graph.destinations(from) : graph.starts();
       const rows = catalog.graceList(term, area, walkable || from ? served : undefined);
       return rows.filter(row => !layer || (row.position?.layer ?? row.note?.layer) === layer)
@@ -397,7 +406,14 @@ async function query(action, data, signal) {
       if (!records.length) return directory.ledger(data);
       return directory.ledger(data, await networkForEdition(signal), await verifyArrivals(records, signal, true));
     }
-    case 'connections': return connections(data, signal);
+    case 'connections': {
+      const active = network.forCycle(data.mechanisms);
+      const site = directory.sites.get(data.siteId);
+      const start = data.fromGrace && data.origin || site?.origin;
+      if (active.unavailable(start, data.fromGrace ? undefined : site?.routeId))
+        return {state: 'empty', origin: catalog.grace(start), checked: 0, total: 0, rows: [], fallback: []};
+      return connections(data, signal);
+    }
     case 'shared': return shared(data, signal);
     case 'plan': return plan(data, signal);
     case 'trail': {
@@ -430,9 +446,13 @@ async function query(action, data, signal) {
     case 'detail': {
       const result = await detail(data, signal);
       const {fromSite} = data.selection;
+      if (!fromSite && result.state === 'resolved' &&
+          network.forCycle(data.selection.opened).unavailable(result.site.access.origin, result.site.access.routeId))
+        return {state: 'other-capital', item: result.item, site: result.site};
       if (!fromSite) return result;
       if (!['grace', 'resolved'].includes(result.state)) return {...result, departure: departureSite(catalog, fromSite)};
-      return onward({edition, network, catalog, graces, directory, graceWalk, assets: guide.assets}, result, data.selection, signal);
+      return onward({edition, network: network.forCycle(data.selection.opened), catalog, graces, directory, graceWalk,
+        assets: guide.assets}, result, data.selection, signal);
     }
     case 'historical': return historical(data, signal);
     default: throw new TypeError('Unknown request');

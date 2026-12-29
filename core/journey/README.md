@@ -86,6 +86,12 @@
 
 `restrictions.gates` 列出每段路线所需的封印记录，`terrain` 指定领取路段适用的地形。玩家确认前，程序可以列出待确认的条件，确认后才会把相应路段纳入全程。比如从瑟利亚镇后侧走到腐败病教堂可以直接出发，穿过北侧封印时就要先确认封印已经解除。若现有记录接不成全程，页面会保留两端，显示从起点能到达的赐福数量。
 
+### 王城的两种地形
+
+调用方用 `graceNetwork(...).forCycle(opened)` 获取本周目可用的路网。确认击败玛利喀斯后，规划器会排除旧王城的赐福和道路，即使记录中保留着此前的开门进度。玩家未确认王城阶段时，只有起点或终点属于灰城的行程才会用到灰城的进出指引。
+
+有些取物路线从两个阶段共用的赐福出发，例如从禁域出发去拿黄金树的恩惠＋２。制图工具会根据物品所在的场景标记这些路线。查询时应把取物路线编号传给 `unavailable`，以便同时检查赐福与取物地点。
+
 ### 途经地点参考
 
 A one-way switch can retire a crossing. The planner applies `disabledBy` to that direction even when the same crossing also has a landmark entry. If no itinerary remains, a second search can identify the displaced crossing for the player. Its steps never appear in the result.

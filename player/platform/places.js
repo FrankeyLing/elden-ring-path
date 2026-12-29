@@ -71,14 +71,15 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
   if (reach && !reach.complete)
     throw Object.assign(new Error('Incomplete origin sweep'), {code: 'budget', examined: reach.examined});
   const costs = reach?.costs;
-  const ready = site => !graph.pending(site.access.routeId, world, facts.fulfilled);
+  const current = site => !graph.unavailable?.(site.access.origin, site.access.routeId);
+  const ready = site => current(site) && !graph.pending(site.access.routeId, world, facts.fulfilled);
   const batch = catalog.choicePage(item.id, filters, offset, 30, {
     groupScenes: true,
     usedMausoleums: new Set(selection.used),
     excludeClaims: unclaimed ? new Set([...claims, ...selection.used]) : undefined,
     origins: origins && origin ? new Set([origin]) : undefined,
     approaches: costs,
-    guided: guided ? site => (site.access.level === 'here' || !!site.access.routeId) &&
+    guided: guided ? site => current(site) && (site.access.level === 'here' || !!site.access.routeId) &&
       (!origin || costs.has(site.access.origin) && ready(site)) : undefined,
   });
   const hints = batch.rows.length > 1 ? disambiguate(catalog.choices(item.id, filters)) : new Map();

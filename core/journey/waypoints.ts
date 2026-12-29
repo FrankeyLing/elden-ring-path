@@ -36,11 +36,13 @@ function instructionAt(step: Instruction | undefined, edge: Passage, ends: Pick<
   return {directions: throughText!, requires: step.requires, ...(trails.before || trails.after ? {trails} : {})};
 }
 
+type Direction = [string, string, string, string[], Margins?];
 export type WaypointBook = Readonly<{
   nodes: Record<string, string>;
   edges: [string, string][];
   switches?: {flag: string; claim: string; before: [string, string][]; after: [string, string][]}[];
-  directions?: [string, string, string, string[], Margins?][];
+  directions?: Direction[];
+  ash?: {before: string[]; after: string[]; arrivals: string[]; directions: Direction[]};
 }>;
 
 // A reference can join verified walks but never replace a walk or enter its distance index.
