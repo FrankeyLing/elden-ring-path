@@ -28,12 +28,17 @@ export function waypointPreview({page, map, setPlane}) {
     if (restore && saved && saved.view.plane === map.camera()?.plane) saved.restore();
     active = saved = undefined;
   }
-  function showGaps({pins, lines}) {
+  function showGaps(block, {pins, lines}) {
+    // Rows follow the itinerary, including legs without a map marker.
+    // 列表按行程排列，没有地图标记的路段也保留原来的行号。
+    const rows = block.querySelector('ol').children;
     for (const pin of pins) {
       if (!pin.gap) continue;
-      const row = page.querySelector('.waypoints li[data-leg="' + pin.gap.index + '"]');
-      if (!row) continue;
+      const row = rows[pin.gap.index];
+      if (!row || row.dataset.leg !== String(pin.gap.index)) continue;
       let control = row.querySelector('.gap-preview');
+      const current = locations.get(control);
+      if (current?.pin === pin && current.lines === lines) continue;
       if (!control) {
         control = button('', 'waypoint', pin.id, 'gap-preview');
         row.append(control);
