@@ -97,6 +97,11 @@ export function passagePrompt({id, label, open}) {
     return {text: open ? '教学坑的双扇门已打开。' : reminder, reminder,
       action: open ? '双扇门已打开 · 撤销' : '确认已从教学坑一侧开门'};
   }
+  if (id === 'flag:11000546') {
+    const reminder = '请确认本周目已从城寨一楼的大厅推开通往庭院的双扇门。';
+    return {text: open ? '城寨一楼通往庭院的双扇门已打开。' : reminder, reminder,
+      action: open ? '双扇门已打开 · 撤销' : '确认已从大厅一侧开门'};
+  }
   if (id === 'flag:1042368540') {
     const reminder = '请先确认漂流墓地升降机上方的石门已经打开。';
     return {text: open ? '漂流墓地的石门已打开。' : reminder, reminder,
@@ -143,9 +148,11 @@ export function passagePrompt({id, label, open}) {
     return {text: open ? '本周目已完成灰城转场。' : reminder, reminder,
       action: open ? '已完成转场 · 撤销' : '确认已击败并完成转场'};
   }
-  if (id === 'gelmir:entrance-lift-used' || id === 'flag:10000514' || id === 'flag:39200514') {
+  if (id === 'gelmir:entrance-lift-used' || id === 'flag:10000514' || id === 'flag:39200514' || id === 'flag:11000600') {
     const used = id === 'gelmir:entrance-lift-used';
-    const reminder = '请先核对' + label + '。';
+    const reminder = id === 'flag:11000600'
+      ? '如果只从归还塔传送到神授桥，桥上的拉杆无法呼梯。请先从城寨一楼乘升降台到桥上，等平台停稳。'
+      : '请先核对' + label + '。';
     return {text: open ? '本周目已确认升降机可用。' : reminder, reminder,
       action: open ? '已确认可用 · 撤销' : used ? '确认已从入口乘梯下行' : '确认已从下层启动升降机'};
   }
