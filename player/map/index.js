@@ -78,7 +78,9 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
       height: root.clientHeight, native: scale * plane.width / bitmap.naturalWidth}) ?? [];
     const segments = drawLines(ctx, spans, project);
     const focused = layer.contains(document.activeElement) && document.activeElement;
-    drawPins(ctx, layer, doors.length ? features.concat(doors) : features, selected, project, b, scale, segments);
+    const items = doors.length ? features.concat(doors) : features;
+    const occupied = drawPins(ctx, layer, items, selected, project, b, scale, segments);
+    relief?.placeRuler(b, occupied, segments);
     if (opener) placeList(b);
     if (focused && !focused.isConnected) {
       const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));

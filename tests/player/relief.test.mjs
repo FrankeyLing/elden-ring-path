@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {rulerLeft} from '../../player/map/marks.js';
 import {passages} from '../../player/map/passages.js';
 import {fadeAt, heightOptions, localSheet, routeRelief, sheetsFor} from '../../player/map/sheets.js';
+
+test('the scale clears the Shaded Castle label and never covers the other route', () => {
+  const view = {left: 0, right: 390, bottom: 357};
+  const ramparts = {x: 251, y: 330, w: 60, h: 15};
+  const path = [[0, 320], [97, 320]];
+  assert.equal(rulerLeft(view, 70, [], []), 242);
+  assert.equal(rulerLeft(view, 70, [ramparts], []), 16);
+  assert.equal(rulerLeft(view, 70, [ramparts], [path]), undefined);
+  assert.equal(rulerLeft({...view, left: 100}, 70, [ramparts], [path]), 116);
+});
 
 const grave = {layer: 'M00', kind: 'scene', variant: 'base', id: 'grave',
   frame: [24, 29], bounds: [11, 20, 90, 95], height: [20, 95]};

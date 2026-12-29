@@ -338,6 +338,16 @@ function placeLabel(ctx, slot, label, bounds, occupied, segments) {
     {...options[0], crowded: true};
 }
 
+// Place the scale last. Preserve the route and its labels if both corners are occupied.
+// 最后摆放比例尺。底部两角都被占用时，优先保留路线和地名。
+export function rulerLeft({left, right, bottom}, width, occupied, segments) {
+  return [right - 78 - width, left + 16].find(start => {
+    const box = {x: start + width / 2, y: bottom - 36, w: width / 2 + 5, h: 12};
+    return start >= left && start + width <= right &&
+      !occupied.some(other => overlaps(box, other)) && !segments.some(pair => crosses(box, pair));
+  });
+}
+
 // Keep the original buttons when the camera moves so keyboard focus survives a repaint.
 // 移动视野时复用标记按钮，避免重绘丢失键盘焦点。
 export function drawPins(ctx, layer, items, selected, project, bounds, zoom, segments) {
@@ -387,4 +397,5 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     if (!el.isConnected) layer.append(el);
   }
   for (const el of existing.values()) el.remove();
+  return occupied;
 }

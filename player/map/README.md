@@ -74,6 +74,10 @@ The map recalculates the automatic route overview when the usable area changes. 
 
 ## 独立复验
 
+The map places the distance scale after the pins and labels. It moves to the left if a label or path crosses the lower right corner. The map hides the scale when both corners are occupied.
+
+地图先摆放标记和地名。如果右下角的比例尺会遮住地名、标记或路线，地图就把它移到左下角。两个位置都被占用时，地图会暂时隐藏比例尺。
+
 浏览器测试通过发行包中的读取器载入底图，并在六种视口中核对标记中心、触控区域和点击位置。测试也会检查滚轮锚点、双指缩放、键盘选择、列表焦点、控件避让、断口透明像素以及换层时迟到的解码结果。
 
 在史东薇尔城的流刑士兵套装路线中，去程和回程各分三段。浏览器测试会从试装包独立读取这条路线，核对两处重合路段、折返点和四个连接点。人工构造的反例覆盖同向通行、投影重叠的楼层、局部折返和断口。
