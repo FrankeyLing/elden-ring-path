@@ -17,7 +17,7 @@ export function passages({tiles, passages}) {
   const byTile = new Map();
   if (!passages) return byTile;
 
-  function add(id, kind, [from, x, y, level], [to, u, v, height]) {
+  function add(link, side, kind, [from, x, y, level], [to, u, v, height]) {
     const origin = scenes.get(from), tile = scenes.get(to);
     if (!tile || !origin) return;
     // Use one symbol for the two faces of a narrow door. Preserve both measured points.
@@ -29,19 +29,19 @@ export function passages({tiles, passages}) {
     const target = {scene: to, layer: tile.layer, height, anchor: [u, v], bounds: tile.bounds, narrow};
     const name = passages.names[to] ?? '室外';
     const label = labels[kind] + ' · 查看' + name;
-    const pin = {id, anchor, label, kind: 'passage', count: 1, primary: true, target};
+    const pin = {id: 'passage:' + link + ':' + side, anchor, label, kind: 'passage', count: 1, primary: true, target};
     const boundary = origin.kind === 'outside' && tile.kind === 'scene' ||
       origin.kind === 'scene' && tile.kind === 'outside';
     if (boundary && adjoining.has(kind) && distance <= maxSpan && Number.isFinite(level) && Number.isFinite(height)) {
-      pin.threshold = {from, level, center};
+      pin.threshold = {link, from, level, center};
     }
     if (!byTile.has(from)) byTile.set(from, []);
     byTile.get(from).push(pin);
   }
 
   for (const [i, [kind, first, second]] of passages.links.entries()) {
-    add('passage:' + i + ':a', kind, first, second);
-    add('passage:' + i + ':b', kind, second, first);
+    add(i, 'a', kind, first, second);
+    add(i, 'b', kind, second, first);
   }
   return byTile;
 }
@@ -53,7 +53,7 @@ export function doorwayView(rows, primary, markers, bounds, selected) {
   const windows = [];
   for (const {threshold, target} of markers) {
     if (!threshold) continue;
-    const {from, level, center} = threshold;
+    const {link, from, level, center} = threshold;
     if (selected.low != null && (level < selected.low - 6 || level > selected.high + 6)) continue;
     if (distanceTo(center, bounds) > radius) continue;
     const other = rows.find(t => t.id === target.scene);
@@ -63,7 +63,14 @@ export function doorwayView(rows, primary, markers, bounds, selected) {
       ? rows.filter(t => t.kind === 'outside' && distanceTo(center, t.bounds) <= radius)
       : [other];
     for (const tile of adjacent) tiles.set(tile.id, tile);
-    windows.push({from, center, radius, height: target.height, scene: other.id, outside, ids: adjacent.map(t => t.id)});
+    windows.push({link, from, center, radius, height: target.height, scene: other.id, outside, ids: adjacent.map(t => t.id)});
   }
   return {tiles: [...tiles.values()], windows};
+}
+
+// Retain a paired view only while crossing this exact opening, never between stacked doorways.
+// 焦点跨过同一入口时暂留两侧地形，平面重叠的其他楼层不能借用这幅图。
+export function crossesDoorway(previous, windows, [x, y]) {
+  return previous.some(a => Math.hypot(x - a.center[0], y - a.center[1]) <= a.radius &&
+    windows.some(b => b.link === a.link && b.outside !== a.outside));
 }

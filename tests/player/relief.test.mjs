@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {rulerLeft} from '../../player/map/marks.js';
-import {doorwayView, passages} from '../../player/map/passages.js';
+import {crossesDoorway, doorwayView, passages} from '../../player/map/passages.js';
 import {fadeAt, heightOptions, localSheet, routeRelief, sheetsFor} from '../../player/map/sheets.js';
 
 test('the scale clears the Shaded Castle label and never covers the other route', () => {
@@ -102,6 +102,14 @@ test('A doorway uses both local heights without moving either tile or inviting a
   assert.equal(exit.windows[0].height, 321);
   assert.deepEqual(enter.windows[0].center, [71.5, 38]);
   assert.deepEqual(enter.windows[0].center, exit.windows[0].center);
+  const center = enter.windows[0].center;
+  assert(crossesDoorway(enter.windows, exit.windows, center));
+  assert(crossesDoorway(exit.windows, enter.windows, center));
+  assert(!crossesDoorway(enter.windows, enter.windows, center));
+  assert(!crossesDoorway(enter.windows, exit.windows, [0, 0]));
+  assert(!crossesDoorway(enter.windows, [], center));
+  const otherFloor = {...exit.windows[0], link: 1};
+  assert(!crossesDoorway(enter.windows, [otherFloor], center));
   assert.deepEqual(plan(outside, 0, 12).tiles, [outside]);
   assert.deepEqual(plan(grave, -18, -6, [200, 300, 400, 500]).tiles, [grave]);
   assert.deepEqual(doorwayView([outside], [outside], doors.get(outside.id), bounds, {}).windows, []);
