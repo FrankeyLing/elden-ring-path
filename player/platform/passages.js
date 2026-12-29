@@ -25,8 +25,14 @@ const entrances = new Map([
   }],
   ['grace_limgrave_stormhill_divine_tower_of_limgrave', {
     title: '从断桥尽头传送到塔外',
-    text: '先击败“接肢”葛瑞克，取得葛瑞克的大卢恩。从「宁姆格福神授塔（桥上）」沿桥走到断桥尽头，使用传送门到达塔外。带着大卢恩推开塔门，乘升降机上行，出梯后继续往前走到赐福。',
+    text: '首次开门需要葛瑞克的大卢恩。击败“接肢”葛瑞克后，从「宁姆格福神授塔（桥上）」出发，绕过桥上的三名巨人，在断桥尽头使用单向传送门到达塔外。沿桥往前走，推开塔门，乘升降机上行，出梯后继续往前走到赐福。',
+    returnNote: {
+      title: '从游戏地图返回塔桥',
+      text: '断桥上的传送门只能通往塔外。如果已点亮「宁姆格福神授塔（桥上）」，就可以在允许传送时从游戏地图选择这处赐福。否则可以先传送到史东薇尔城内已点亮的赐福，再前往塔桥。',
+    },
     start: 'grace_limgrave_stormhill_limgrave_tower_bridge',
+    trail: {routeId: 'walk-1d0cced15dc66d', part: 0, point: 35,
+      anchor: '40669f427984161ab5f19d0f', landmark: '断桥传送门'},
   }],
   ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', {
     title: '使用神授桥的传送门',
@@ -34,13 +40,17 @@ const entrances = new Map([
   }],
   ['grace_ainsel_river_main_astel_naturalborn_of_the_void', {
     title: '从大回廊乘石棺',
-    text: '在大回廊进入石棺，传送到洞窟。击败“黑暗弃子”艾丝缇后就能点亮战场上的赐福。',
+    text: '从大回廊往西下台阶，跳过断口，沿石梁和平台逐层落到回廊底部。沿河往南走到瀑布边，躺进石棺。传送到洞窟后，沿通道往北走，击败“黑暗弃子”艾丝缇后就能点亮赐福。',
     start: 'grace_grand_cloister',
+    trail: {routeId: 'walk-342841a79879e6', part: 5, point: 28,
+      anchor: 'b8fdf22131730d5501c3fbd5', landmark: '瀑布边的石棺'},
   }],
   ['grace_scadu_altus_main_finger_birthing_grounds', {
     title: '敲响大教堂地下的吊钟',
-    text: '完成尤弥尔的两次鸣钟委托，拿到第三张地图。等他离座后调查座椅，下长梯敲钟。传送到指头产房后，击败“指头之母”梅蒂尔就能点亮赐福。',
+    text: '完成尤弥尔的两次鸣钟委托，拿到第三张地图。从赐福往南进教堂，等尤弥尔离座后调查座椅。沿暗道爬下长梯，往北走到石台中央敲钟。传送到指头产房后，击败“指头之母”梅蒂尔就能点亮赐福。',
     start: 'grace_scadu_altus_main_cathedral_of_manus_metyr',
+    trail: {routeId: 'walk-44ad1faef1cdb7', part: 3, point: 26,
+      anchor: 'a873e7eeb6c070d9dde7de55', landmark: '地下吊钟'},
   }],
   ['grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge', {
     title: '从归还塔传送',
@@ -57,8 +67,12 @@ const entrances = new Map([
   }],
 ]);
 
-export function entranceFor(id) {
-  return entrances.get(id);
+export function entranceFor(id, {from, isolated = true} = {}) {
+  if (isolated) return entrances.get(id);
+  // A one-way gate only explains the exact return trip to its origin.
+  // 单向门的返程提示只适用于从门的另一端返回原起点的行程。
+  const entry = entrances.get(from);
+  if (entry?.start === id) return entry?.returnNote;
 }
 
 export function passagePrompt({id, label, open}) {
