@@ -271,25 +271,28 @@ export function graceTravel(page, travel) {
 
 function waypoints(page, points, crossing) {
   const block = node('section', '', 'waypoints');
-  const guided = points.some(point => point.directions || point.walk);
-  const complete = points.slice(0, -1).every(point => point.directions || point.walk);
+  // A waypoint describes the leg leaving it. The last waypoint is only the arrival.
+  // 每个途经点描述从该处出发的路段，终点没有下一段。
+  const legs = points.slice(0, -1);
+  const missing = legs.filter(point => !point.directions && !point.walk).length;
+  const complete = missing === 0;
   const conditions = [...new Set(points.flatMap(point => point.requires ?? []))];
   block.append(node('strong', complete ? '沿途走法 · 不用传送' : '途经地点参考'));
-  if (guided) {
-    const walks = points.filter(point => point.walk).length;
-    const mixed = points.filter(point => point.trails).length;
-    const instructions = points.filter(point => point.directions && !point.trails).length;
+  if (missing < legs.length) {
+    const walks = legs.filter(point => point.walk).length;
+    const mixed = legs.filter(point => point.trails).length;
+    const instructions = legs.filter(point => point.directions && !point.trails).length;
     const summary = [walks && walks + ' 段可跟线走', mixed && mixed + ' 段有实线和文字路标',
-      instructions && instructions + ' 段按文字走'].filter(Boolean);
+      instructions && instructions + ' 段按文字走', missing && missing + ' 段缺少走法'].filter(Boolean);
     block.append(node('small', summary.join(' · '), 'passage-summary'));
     const key = node('div', '', 'passage-key');
     if (walks || mixed) key.append(node('span', '沿金色实线走', 'passage-walk'));
     if (instructions || mixed) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
     block.append(key);
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
-    block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '部分路段只有地名，可用来辨认方向。') +
+    block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '标有「走法未核实」的路段可能无法通行。') +
         (walks ? '点“查看这段步行”可展开逐步指引。' : '')));
-  } else block.append(node('small', crossing + '这段路缺少完整步行指引，可按下列地点辨认方向。'));
+  } else block.append(node('small', crossing + '沿途只有地点记录，尚未核实能否按这个方向通行。'));
   const list = node('ol');
   let number = 0;
   for (const [index, point] of points.entries()) {
@@ -299,6 +302,9 @@ function waypoints(page, points, crossing) {
     row.append(node('span', role, 'waypoint-role'), node('span', point.name, 'waypoint-name'));
     const control = locator(point);
     if (control) row.append(control);
+    if (index < legs.length && !point.walk && !point.directions) {
+      row.append(node('small', '前往「' + points[index + 1].name + '」的走法未核实。', 'trail-note'));
+    }
     if (point.directions) {
       const {before, after} = point.trails ?? {};
       if (before) row.append(node('small', '实线到' + before.landmark + '。', 'trail-note'));
