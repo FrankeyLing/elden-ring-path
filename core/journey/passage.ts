@@ -20,6 +20,7 @@ export type Passage = Readonly<{
   cost: number;
   risk: number;
   conditions?: readonly string[];
+  disabledBy?: string;
   reverseOf?: string;
   unlock?: Readonly<{id: string; keys: number}>;
 }>;
@@ -48,6 +49,7 @@ export function indexPassages(edges: Iterable<Passage>) {
     check(Number.isFinite(cost) && cost >= 0 && Number.isFinite(risk) && risk >= 0, id + '.cost');
     check(!unlock || (label(unlock.id) && Number.isSafeInteger(unlock.keys) && unlock.keys >= 0), id + '.keys');
     check(!conditions || (Array.isArray(conditions) && conditions.every(label)), id + '.conditions');
+    check(edge.disabledBy === undefined || label(edge.disabledBy), id + '.disabledBy');
     ids.add(id);
     const list = byStart.get(from) ?? [];
     list.push({...edge, kind: 'walk'});

@@ -221,7 +221,7 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     const guidedPreview = new Set<string>();
     if (current) walk.complete &&= current.complete;
     if (walk.complete && guided && paths.hint && [...seals].some(key => !facts.fulfilled.has(key))) {
-      const preview = paths.hint.range({...query, from: id, facts: {...facts, fulfilled: seals}}, reverse);
+      const preview = paths.hint.range({...query, from: id, facts: {...facts, fulfilled: new Set([...facts.fulfilled, ...seals])}}, reverse);
       walk.complete = preview.complete;
       for (const key of preview.guided)
         if (!guided.has(key) && !walk.costs.has(key) && !walk.conditional.has(key)) guidedPreview.add(key);
@@ -301,9 +301,9 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     if (Object.keys(costs).length) return {state: 'terrain' as const, costs};
     const result = missing ? {state: 'locked' as const, gates: missing} : current;
     if (pending(pickup, world, opened)) return result;
-    const waypoints = planners(world).hint?.path({from, to, budget, preference: 'balanced',
+    const hint = planners(world).hint?.path({from, to, budget, preference: 'balanced',
       facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, missing ? undefined : seals, ends);
-    return waypoints ? {...result, waypoints} : result;
+    return hint ? {...result, ...hint} : result;
   }
 
   function direct(from: string, to: string, terrain?: Terrain) {
@@ -321,7 +321,8 @@ export function graceNetwork(book: WalkBook, version: Pick<JourneyQuery['version
     check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
     return {state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id)!} as const;
   }
-  return {rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
+  const switches = (book.waypoints?.switches ?? []).map(({flag, claim}) => ({flag, claim}));
+  return {switches, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
     mayDivert: (id: string) => thresholds.has(id) || diversions.has(id),
     walkingEdges: (world?: Terrain) => planners(world).entries.values(),
     byId: (id: string) => walks.get(id),

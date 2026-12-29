@@ -1,5 +1,9 @@
 # Approaches to one pickup / 同一领取点的走法
 
+If a pickup confirms a switch on the route, the guide shows the switch once and recalculates the itinerary when its state changes. A manual record survives correction of the pickup.
+
+如果领取物品可以确认沿途的机关状态，手册就会在路线上显示一次机关提示。机关状态变化时，手册会重新查询路线。撤销领取记录时，手册会保留玩家单独登记的机关状态。
+
 The planner supplies both options for the same pickup. `panel.js` passes the selected steps, the gate state and the remaining key count to `comparison.js`. Choosing a card switches the instructions below it. An unavailable card shows the planner’s reason and stays disabled.
 
 规划器会为同一个领取点返回两种走法。`panel.js` 把当前步骤、机关状态和剩余的钥匙需求交给 `comparison.js`。玩家选中走法后，下方的详细步骤就会切换。暂时无法选用的走法会显示规划器给出的原因。

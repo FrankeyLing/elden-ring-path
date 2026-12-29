@@ -88,6 +88,10 @@
 
 ### 途经地点参考
 
+A one-way switch can retire a crossing. The planner applies `disabledBy` to that direction even when the same crossing also has a landmark entry. If no itinerary remains, a second search can identify the displaced crossing for the player. Its steps never appear in the result.
+
+机关启动后，规划器会用 `disabledBy` 排除失效的方向。即使地点表另有一条同向记录，玩家也不会再看到这段走法。如果规划器找不到路线，就会试算启动前的行程。只有旧路确实经过失效的路段，手册才会用 `blockedBy` 说明阻断原因。
+
 当起点和终点之间缺少连续轨迹时，`inspect` 会把已确认可走的路段和[地点连接](waypoints.ts)交给同一个 `createPlanner`。规划器优先选择全程有指引的方案，再尽量减少需要按文字走的路段。缺少连续轨迹时，`waypoints` 会列出每段的操作、条件和可打开的步行路线，`blocked` 表示暂时无法提供全程轨迹。手册会列出缺少走法的段数，并在各段起点标明缺口通往哪一处地点。手册不会估算缺段距离。
 
 规划器按整趟行程的起终点选择岔口指引。若一端的实线带有 `throughText`，玩家以该赐福为起点或终点时才会看到这段实线。路过该赐福时，地图会沿用相邻路线，显示过境指引。取物行程通过 `ends` 传入实际起终点，避免在拼接步行支路时重复走过同一岔口。

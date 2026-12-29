@@ -39,6 +39,7 @@ function instructionAt(step: Instruction | undefined, edge: Passage, ends: Pick<
 export type WaypointBook = Readonly<{
   nodes: Record<string, string>;
   edges: [string, string][];
+  switches?: {flag: string; claim: string; before: [string, string][]; after: [string, string][]}[];
   directions?: [string, string, string, string[], Margins?][];
 }>;
 
@@ -63,6 +64,24 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
     if (trails !== undefined) validateTrails(trails, graces.has(a) && graces.has(b));
     instructions.set(key(a, b), {directions, requires, ...(trails && {trails})});
   }
+  // A one-way switch retires the earlier crossing, including when that pair also occurs as a bare reference.
+  // 机关升起后旧路永久失效。同一对地点即使另有地名参考，也要遵守该限制。
+  const switches = new Map<string, {flag: string; claim: string; after: boolean}>();
+  const flags = new Set<string>();
+  check(book.switches === undefined || Array.isArray(book.switches), 'direction switches');
+  for (const {flag, claim, before, after} of book.switches ?? []) {
+    check(labels.has(flag) && !flags.has(flag) && label(claim), 'direction switch');
+    flags.add(flag);
+    for (const group of [before, after]) {
+      check(Array.isArray(group) && group.length, 'switch directions');
+      for (const pair of group) {
+        check(Array.isArray(pair) && pair.length === 2, 'switch pair');
+        const id = key(pair[0], pair[1]);
+        check(instructions.get(id)?.requires.length === 1 && !switches.has(id), 'switch requirement');
+        switches.set(id, {flag, claim, after: group === after});
+      }
+    }
+  }
   const pairs = [...book.edges, ...(book.directions ?? []).map(([a, b]) => [a, b] as const)];
   const edges = new Map<string, Passage>();
   for (const pair of pairs) {
@@ -72,7 +91,8 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
     const id = key(from, to);
     // A chain of usable instructions wins over a bare pair of place names.
     // 有逐段走法时优先选用，避免只有地名的近路挤掉完整指引。
-    edges.set(id, {id, from, to, risk: 0, cost: instructions.has(id) ? 1 : graces.size + names.size + 1});
+    const rule = switches.get(id);
+    edges.set(id, {id, from, to, ...(rule && !rule.after && {disabledBy: rule.flag}), risk: 0, cost: instructions.has(id) ? 1 : graces.size + names.size + 1});
   }
   if (!edges.size) return;
 
@@ -109,8 +129,17 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
           if (preview.score <= limit || (empty && preview.route.some(drawable))) walk = preview;
         }
       }
+      if (walk.state === 'blocked' && seals && flags.size && [...flags].some(id => opened.has(id))) {
+        // Diagnose only a genuinely displaced route. Never return the old itinerary.
+        // 只有还原机关后确实能找到旧路，才说明阻断原因。旧路不得作为路线返回。
+        const fulfilled = new Set([...opened, ...seals]);
+        for (const flag of flags) fulfilled.delete(flag);
+        const prior = planner.walkTo({...query, facts: {...query.facts, fulfilled}});
+        const lost = prior.route?.find(edge => edge.disabledBy && opened.has(edge.disabledBy));
+        if (lost) return {blockedBy: {...switches.get(lost.id)!, active: true, from: lost.from, to: lost.to}};
+      }
       if (walk.state !== 'available' || !walk.score) return;
-      return [query.from, ...walk.route.map(edge => edge.to)].map((id, index) => {
+      const waypoints = [query.from, ...walk.route.map(edge => edge.to)].map((id, index) => {
         const edge = walk.route[index];
         const point = names.has(id) ? {id, name: names.get(id)!} : {id};
         if (!edge) return point;
@@ -118,8 +147,13 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
           const requires = edge.conditions?.filter(id => !opened.has(id)).map(id => '请先确认通行条件「' + labels.get(id) + '」。');
           return {...point, walk: edge.to, ...(requires?.length ? {requires} : {})};
         }
-        return {...point, ...instructionAt(instructions.get(edge.id), edge, ends)};
+        const step = instructionAt(instructions.get(edge.id), edge, ends);
+        const rule = switches.get(edge.id);
+        if (!rule) return {...point, ...step};
+        const active = opened.has(rule.flag);
+        return {...point, ...step, switch: {...rule, active}, ...(active && {requires: []})};
       });
+      return {waypoints};
     }
     return {path, range};
   };
