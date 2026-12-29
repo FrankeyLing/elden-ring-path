@@ -304,7 +304,8 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 }
 .grace-scope { display: flex; align-items: center; justify-content: space-between; }
 .grace-filters:has([data-action="overland"]:not([hidden])) > button { flex: 1 1 6em; padding-inline: 4px; }
-.grace-scope p { margin: 6px 0; }
+.grace-scope p { margin: 6px 0; text-wrap: balance; }
+.grace-scope span { display: inline-block; }
 .grace-scope button { flex: none; font-size: .84rem; color: var(--jade); padding-inline: 4px; }
 #page .stop h1 { font: 600 1.12rem/1.42 system-ui, sans-serif; letter-spacing: 0; }
 #page:has(.grace-filters) .stop { min-height: 0; padding-block: 4px; }
@@ -313,7 +314,11 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .guide-alternative { width: 100%; margin-block: 3px 9px; border: 1px solid var(--rim); color: var(--jade); }
 .grace-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 8px 0; border-top: 1px solid var(--rim); }
 .grace-row button { font-size: .82rem; padding: 7px; color: var(--jade); }
-.grace-row button:nth-child(2) { text-align: left; color: var(--pale); flex: 1 0 96px; }
+.grace-row .grace-main { text-align: left; color: var(--pale); flex: 1 0 96px; }
+.several-gates .grace-main { flex-basis: 100%; }
+.several-gates .distance { margin: 6px 0 2px; font-size: .82rem; }
+.several-gates .gate-condition { padding-left: 10px; margin: 5px 0; border-left: 2px solid var(--rim); font-size: .82rem; }
+.several-gates > button:not(.grace-main) { flex: 1; background: #dbf7ec09; border-radius: 5px; }
 .grace-row .grace-choice { color: var(--jade); font-size: .88rem; }
 .grace-row .distance { color: var(--gold); }
 .grace-row strong { font-size: 1rem; }

@@ -104,7 +104,7 @@ test('a gate shared by terrain variants cannot disappear before the world is sel
   assert(result.gates.every(gate => gate.open));
 });
 
-test('the directory names only an outstanding gate on the chosen side of a direct walk', () => {
+test('the directory lists each remaining condition for the chosen direction of a direct walk', () => {
   const version = {snapshotId: 'd'.repeat(64), rulesVersion: 'test'};
   const entrance = 'flag:1034450570';
   const graph = graceNetwork({schema: 1, ...version, crater: {},
@@ -118,11 +118,15 @@ test('the directory names only an outstanding gate on the chosen side of a direc
     const reach = graph.range(anchor, reverse, options);
     return directGateHints(graph, anchor, reverse, reach, options);
   }
-  assert.match(hints('cave', true).get('woods'), /两把石剑钥匙/);
-  assert.match(hints('woods', false).get('cave'), /两把石剑钥匙/);
-  assert.equal(hints('cave', false).size, 0);
+  assert.match(hints('cave', true).get('woods')[0], /两把石剑钥匙/);
+  assert.match(hints('woods', false).get('cave')[0], /两把石剑钥匙/);
+  const names = gateStatus([door, seal], new Set()).map(gate => gate.label);
+  assert.deepEqual(hints('cave', false).get('woods'), names);
+  assert.deepEqual(hints('woods', true).get('cave'), names);
   options.facts.fulfilled.add(entrance);
   assert.equal(hints('cave', true).size, 0);
   options.facts.fulfilled.add(door);
-  assert.equal(hints('cave', false).get('woods'), gateStatus([seal], new Set())[0].label);
+  assert.deepEqual(hints('cave', false).get('woods'), names.slice(1));
+  options.facts.fulfilled.add(seal);
+  assert.equal(hints('woods', true).size, 0);
 });

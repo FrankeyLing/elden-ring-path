@@ -1,8 +1,19 @@
 export function passagePrompt({id, label, open}) {
   if (id === 'flag:13000800') {
-    const reminder = '请先击败“黑剑”玛利喀斯，完成灰城转场后再回到法姆·亚兹拉。';
+    const reminder = '请先击败“黑剑”玛利喀斯，完成灰城转场。';
     return {text: open ? '本周目已完成灰城转场。' : reminder, reminder,
       action: open ? '已完成转场 · 撤销' : '确认已击败并完成转场'};
+  }
+  if (id === 'gelmir:entrance-lift-used' || id === 'flag:10000514') {
+    const used = id === 'gelmir:entrance-lift-used';
+    const reminder = '请先核对' + label + '。';
+    return {text: open ? '本周目已确认升降机可用。' : reminder, reminder,
+      action: open ? '已确认可用 · 撤销' : used ? '确认已从入口乘梯下行' : '确认已从下层启动升降机'};
+  }
+  if (id === 'leyndell:pre-ash') {
+    const reminder = '这条路线只在王城化灰前可走。';
+    return {text: open ? '已确认王城尚未化灰。' : reminder, reminder,
+      action: open ? '王城尚未化灰 · 撤销' : '确认王城尚未化灰'};
   }
   if (id === 'manor:drawing-room-access') {
     const reminder = '请先取得客房钥匙。如果已经从走廊打开通往暗道的客房门，也可以直接进入。';
