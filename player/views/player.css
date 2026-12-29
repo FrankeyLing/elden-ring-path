@@ -218,7 +218,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   content: ""; display: inline-block; width: 1.4rem; height: 3px;
   background: #ffe498; margin: 0 .5rem .25rem 0; border-radius: 2px;
 }
-.waypoints .directions { font-size: .92rem; line-height: 1.7; }
+.waypoints .directions { font-size: .92rem; line-height: 1.7; white-space: pre-line; }
 .passage-condition { color: var(--gold); margin: .55rem 0; font-size: .9rem; }
 .waypoints li {
   display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto;

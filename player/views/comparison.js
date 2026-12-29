@@ -274,6 +274,19 @@ export function graceTravel(page, travel) {
   page.append(block);
 }
 
+// Keep the route text intact in storage. Break long directions only at sentence boundaries.
+// 路线数据保留原文，手册只在句末为长段走法换行。
+function readingLines(text) {
+  if (text.length <= 140) return text;
+  const lines = [];
+  for (const sentence of text.split(/(?<=[。！？])/u)) {
+    const previous = lines.at(-1);
+    if (previous && previous.length + sentence.length <= 76) lines[lines.length - 1] += sentence;
+    else lines.push(sentence);
+  }
+  return lines.join('\n');
+}
+
 function waypoints(page, points, crossing) {
   const block = node('section', '', 'waypoints');
   // A waypoint describes the leg leaving it. The last waypoint is only the arrival.
@@ -313,7 +326,7 @@ function waypoints(page, points, crossing) {
     if (point.directions) {
       const {before, after} = point.trails ?? {};
       if (before) row.append(node('small', '实线到' + before.landmark + '。', 'trail-note'));
-      const text = node('p', point.directions, 'directions');
+      const text = node('p', readingLines(point.directions), 'directions');
       text.dataset.number = String(++number);
       row.tabIndex = -1;
       row.append(text);
