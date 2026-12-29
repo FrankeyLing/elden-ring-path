@@ -1,4 +1,54 @@
+// Explain a verified way in without creating a walking edge or changing progress.
+// 只说明已核实的进入方式，保留步行路网和玩家进度。
+const entrances = new Map([
+  ['grace_roundtable_hold_main_table_of_lost_grace', {
+    title: '传送至圆桌厅堂',
+    text: '接受梅琳娜的邀请后，就可以从游戏地图传送到大赐福。',
+  }],
+  ['grace_fractured_marika', {
+    title: '穿过黄金雾',
+    text: '从灰城的艾尔登宝座走向黄金雾。击败拉达冈和艾尔登之兽后，赐福就会出现在濒毁玛莉卡附近。',
+    start: 'grace_ashen_elden_throne',
+  }],
+  ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', {
+    title: '使用神授桥的传送门',
+    text: '先接通王城神授桥的升降机。如果王城已化为灰城，就从啜泣半岛归还塔的宝箱传送到神授桥。使用桥上的传送门到达塔外，带着玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。',
+  }],
+  ['grace_ainsel_river_main_astel_naturalborn_of_the_void', {
+    title: '从大回廊乘石棺',
+    text: '在大回廊进入石棺，传送到洞窟。击败“黑暗弃子”艾丝缇后就能点亮战场上的赐福。',
+    start: 'grace_grand_cloister',
+  }],
+  ['grace_scadu_altus_main_finger_birthing_grounds', {
+    title: '敲响大教堂地下的吊钟',
+    text: '完成尤弥尔的两次鸣钟委托，拿到第三张地图。等他离座后调查座椅，下长梯敲钟。传送到指头产房后，击败“指头之母”梅蒂尔就能点亮赐福。',
+    start: 'grace_scadu_altus_main_cathedral_of_manus_metyr',
+  }],
+  ['grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge', {
+    title: '从归还塔传送',
+    text: '灰城的神授桥升降机已经停用。前往啜泣半岛的归还塔，打开塔顶的传送宝箱。',
+  }],
+  ['grace_deep_siofra_well', {
+    title: '从希芙拉河乘升降机',
+    text: '从地下的希芙拉河沿河往北，在出口井下方用两把石剑钥匙解除石像封印，再乘升降机回到桂奥尔龙墓。',
+  }],
+]);
+
+export function entranceFor(id) {
+  return entrances.get(id);
+}
+
 export function passagePrompt({id, label, open}) {
+  if (id === 'flag:16008540') {
+    const reminder = '请先确认本周目已打开火山官邸的正门。';
+    return {text: open ? '火山官邸的正门已打开。' : reminder, reminder,
+      action: open ? '正门已打开 · 撤销' : '确认已打开正门'};
+  }
+  if (id === 'flag:16000850') {
+    const reminder = '击败神皮贵族后，艾格雷教堂入口的雾墙才会消失。';
+    return {text: open ? '艾格雷教堂的雾门已解除。' : reminder, reminder,
+      action: open ? '已击败神皮贵族 · 撤销' : '确认已击败神皮贵族'};
+  }
   if (id === 'flag:13000800') {
     const reminder = '请先击败“黑剑”玛利喀斯，完成灰城转场。';
     return {text: open ? '本周目已完成灰城转场。' : reminder, reminder,

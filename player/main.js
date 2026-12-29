@@ -617,7 +617,7 @@ async function showEntry(entry, task, retain) {
       if (points.length) map.fit(points, {maxZoom: 1.8, padding: 58});
     }
     map.highlight(g.id);
-    ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress.value('grace', g.id));
+    ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress.value('grace', g.id), graceById);
     $('caption').textContent = location.origin ? '本次行程' : '地区赐福';
     aroundGrace(page, detail.groups, progress, session);
     if (detail.approach?.legs?.length || detail.approach?.preview?.length || detail.approach?.waypoints?.length)

@@ -1,4 +1,5 @@
 import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, smooth} from './sheets.js';
+import {rulerLeft} from './marks.js';
 import {passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
 
@@ -13,7 +14,7 @@ function controls(root, change) {
   ruler.className = 'erm-ruler';
   ruler.hidden = true;
   root.append(bar, ruler);
-  let previous;
+  let previous, rulerWidth;
   bar.onchange = () => change(level.value);
   return {
     update(options, current, indoor, scale, enabled) {
@@ -29,10 +30,17 @@ function controls(root, change) {
       const unit = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(n => n * scale >= 36);
       ruler.hidden = !unit || !enabled;
       if (!ruler.hidden) {
-        ruler.style.width = Math.round(unit * scale) + 'px';
+        rulerWidth = Math.round(unit * scale);
+        ruler.style.width = rulerWidth + 'px';
         if (ruler.textContent !== unit + ' 米') ruler.textContent = unit + ' 米';
       }
       return indoor && style.value === 'survey';
+    },
+    placeRuler(bounds, occupied, segments) {
+      if (ruler.hidden) return;
+      const left = rulerLeft(bounds, rulerWidth, occupied, segments);
+      ruler.hidden = left === undefined;
+      if (!ruler.hidden) ruler.style.left = left + 'px';
     },
     hide() { bar.hidden = ruler.hidden = true; },
   };
@@ -156,7 +164,7 @@ export function createRelief(root, request, paint) {
     return markers;
   }
   return {
-    update, destroy,
+    update, destroy, placeRuler: tool.placeRuler,
     preview(target) {
       preview = target;
       choice = 'all';

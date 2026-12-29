@@ -1,4 +1,4 @@
-import {passagePrompt} from '../platform/passages.js';
+import {entranceFor, passagePrompt} from '../platform/passages.js';
 import {actions, button, node} from './elements.js';
 
 const locations = new WeakMap();
@@ -293,9 +293,25 @@ function waypoints(page, points, crossing) {
   page.append(block);
 }
 
-export function coverage(page, access, from, to, {crossing = '', transfer = false} = {}) {
+export function entranceNote(note, graces) {
+  const box = node('div', '', 'callout');
+  box.append(node('strong', note.title), note.text);
+  const place = graces?.get(note.start);
+  if (place?.position) {
+    const control = locator(place, '定位「' + place.name + '」');
+    box.append(control);
+  }
+  return box;
+}
+
+export function coverage(page, access, from, to, {crossing = '', transfer = false, graces} = {}) {
   if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing);
   else {
+    const note = access?.isolated && graces && entranceFor(to.id);
+    if (note) {
+      page.append(entranceNote(note, graces));
+      return;
+    }
     const missing = access?.isolated ? '尚未收录通往「' + to.name + '」的步行路段。' :
       '暂未收录从「' + from.name + '」步行到「' + to.name + '」的完整路线。';
     page.append(node('p', crossing + missing, transfer ? 'callout warn alternate' : 'callout warn'));

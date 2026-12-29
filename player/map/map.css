@@ -226,7 +226,6 @@
 .erm-relief select:focus-visible { outline: 2px solid #fff1ce; }
 .erm-ruler {
   position: absolute;
-  right: calc(var(--erm-right) + 78px);
   bottom: calc(var(--erm-bottom) + 28px);
   border: solid #fff1cf;
   border-width: 0 2px 2px;

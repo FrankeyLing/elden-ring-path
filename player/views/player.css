@@ -237,6 +237,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .transfer-leg, .walking-leg { margin-top: 8px; }
 .transfer-leg + .walking-leg, .walking-leg + .transfer-leg { padding-top: 10px; border-top: 1px solid var(--rim); }
 .callout button.link { display: block; }
+.callout [data-action="waypoint"] { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--rim); }
 .key-count { color: #ffe1c3; }
 #cycle-label { padding: 9px; flex: 1 0 60%; min-width: 0; border: 1px solid var(--rim); background: #0f1918; }
 .review:not(:empty) { border-left: 3px solid var(--jade); padding: 12px; background: #b2e4d309; }
