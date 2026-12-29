@@ -33,10 +33,11 @@ test('a broken landing cannot be unlocked permanently / 井底的石板不能永
   assert.deepEqual(first.opened(), []);
 });
 
-test('a shared solo check expires at either landing / 到达任一通道的终点后都要重新确认联机状态', async () => {
+test('a shared solo check expires at each landing / 到达任一通道的终点后都要重新确认联机状态', async () => {
   const id = 'session:solo-play';
   const graces = [
     {id: 'grace_farum_dragon_temple_lift', name: '龙教堂（升降机前）'},
+    {id: 'grace_mountaintops_main_cave_of_forlorn', name: '安身洞窟'},
     {id: 'grace_volcano_manor_main_subterranean_inquisition_chamber', name: '地底拷问所'},
   ];
   const view = await cycle({items: [], names: [], graces, claims: [], sites: [], mausoleums: []},
@@ -70,7 +71,13 @@ test('direct links isolate temporary checks / 直达链接切换行程后要重�
 });
 
 test('entrance confirmations describe the actual obstacle / 逐处提示开门或解封', () => {
-  for (const [id, hint] of [['flag:1042368540', /升降机上方的石门/], ['flag:13000570', /两把石剑钥匙/]]) {
+  for (const [id, hint] of [
+    ['flag:18000542', /教学坑一侧.*双扇门/],
+    ['flag:18000850', /击败教学首领.*雾门/],
+    ['flag:1042368540', /升降机上方的石门/],
+    ['flag:13000570', /龙教堂升降机.*两把石剑钥匙/],
+    ['flag:1050560570', /安身洞窟.*两把石剑钥匙/],
+  ]) {
     const closed = passagePrompt({id, open: false});
     const open = passagePrompt({id, open: true});
     assert.match(closed.text, hint);
