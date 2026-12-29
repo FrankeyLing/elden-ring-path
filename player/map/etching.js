@@ -1,14 +1,61 @@
 // Only the drawing worker holds the decoded contours. Never feed a simplified ring to navigation.
 // 只有绘图线程保留解码后的轮廓，简化过的闭环不参与寻路。
 const sheets = new Map();
+
+// The field scale is in metres. Each interior spans its own ordered set of floors.
+// 室外色标以米为单位，室内色标按各场景实际存在的高度带从低到高排列。
+const bandHeight = 12;
+const umber = [110, 104, 73];
+const landscape = colorScale(umber, [
+  [-2016, [77, 82, 100]], [-1512, [98, 104, 58]], [-1008, [106, 111, 100]],
+  [-840, [112, 119, 86]], [-480, [124, 130, 116]], [-180, [138, 144, 91]],
+  [-60, [142, 148, 116]], [12, [151, 157, 110]],
+  [96, [185, 165, 109]], [192, [198, 170, 127]], [372, [201, 179, 111]],
+  [552, [216, 180, 131]], [744, [219, 190, 115]], [936, [224, 192, 151]],
+  [1140, [230, 204, 134]], [1416, [232, 211, 168]], [1704, [239, 221, 193]], [1980, [247, 237, 219]],
+]);
 const paper = {
-  sea: '#706c53', muted: '#8c896a', land: ['#9c9e76', '#c0b28b', '#d5c39e'], line: '#614c32',
+  sea: '#706c53', plain: '#9c9e76', line: '#614c32',
   rim: '#f7e1b5', ink: '#403421', hatch: '#2824182b',
+  floors: colorScale(umber, [
+    [0, [152, 144, 102]], [.4, [197, 166, 112]], [.7, [223, 193, 144]], [1, [247, 229, 190]],
+  ]),
 };
 const survey = {
-  sea: '#192e30', muted: '#3c5351', land: ['#485f59', '#586f67', '#76837a'], line: '#a5c3b6',
+  sea: '#192e30', line: '#a5c3b6',
   rim: '#d4dbc0', ink: '#1b3532', hatch: '#e8e7b313',
+  floors: colorScale([42, 65, 66], [
+    [0, [48, 76, 82]], [.4, [69, 106, 106]], [.7, [104, 134, 121]], [1, [166, 182, 151]],
+  ]),
 };
+
+function mix(a, b, t) {
+  return a.map((channel, i) => channel + (b[i] - channel) * t);
+}
+
+function tint(stops, value) {
+  for (let i = 1; i < stops.length; i++) {
+    const [high, b] = stops[i];
+    if (value > high) continue;
+    const [low, a] = stops[i - 1];
+    return mix(a, b, Math.max(0, (value - low) / (high - low)));
+  }
+  return stops.at(-1)[1];
+}
+
+// The finite set of elevations shares one swatch per height, including its subdued ink.
+// 同一高度的所有地块复用一份配色，切层时也能直接取出暗色。
+function colorScale(shadow, stops) {
+  const swatches = new Map();
+  const rgb = channels => 'rgb(' + channels.map(Math.round).join(',') + ')';
+  return value => {
+    if (!swatches.has(value)) {
+      const color = tint(stops, value);
+      swatches.set(value, {lit: rgb(color), shade: rgb(mix(shadow, color, .32))});
+    }
+    return swatches.get(value);
+  };
+}
 
 function path(rows, close) {
   const p = new Path2D();
@@ -92,20 +139,18 @@ function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = fal
   for (const tile of tiles) {
     for (const band of sheets.get(tile.sha256)) {
       if (tile.kind === 'outside' && band.plain) continue;
-      const active = low == null || (band.level + 12 >= low - 6 && band.level <= high + 6);
+      const active = low == null || (band.level + bandHeight >= low - 6 && band.level <= high + 6);
       if (active || !activeOnly) bands.push({...band, tile, active});
     }
   }
   bands.sort((a, b) => Number(a.active) - Number(b.active) || a.level - b.level);
-  const levels = bands.filter(b => b.active).map(b => b.level);
-  const min = Math.min(...levels), span = Math.max(12, Math.max(...levels) - min);
-  for (const {level, surface, contours, tile, active} of bands) {
+  for (const {level, rank, surface, contours, tile, active} of bands) {
     const [x, y] = tile.point;
     ink.setTransform(scale, 0, 0, -scale, (x - left) * scale, (y - top) * scale);
-    const index = Math.max(0, Math.min(2, Math.round(2 * (level - min) / span)));
+    const pigment = indoor ? style.floors(rank) : landscape(level);
     // Keep a solid floor beneath the selected level, even when the levels do not overlap.
     // 先画其他楼层独有的地面，再用当前楼层覆盖重叠处。
-    ink.fillStyle = active ? style.land[index] : style.muted;
+    ink.fillStyle = active ? pigment.lit : pigment.shade;
     ink.globalAlpha = 1;
     ink.fill(surface, 'evenodd');
     ink.lineWidth = pen / scale;
@@ -161,7 +206,7 @@ function backing(ctx, style, view) {
     m.fillRect((l - left - pad) * scale, (t - top - pad) * scale, (r - l + 2 * pad) * scale, (b - t + 2 * pad) * scale);
   }
   backdrop(brush, style, width, height, ((left + top) * scale - height) % 7);
-  brush.fillStyle = paper.land[0];
+  brush.fillStyle = paper.plain;
   brush.globalAlpha = .24;
   for (const tile of tiles) {
     if (tile.kind !== 'outside') continue;
@@ -217,8 +262,11 @@ self.onmessage = ({data}) => {
     sheets.delete(data.release);
   } else if (data.bytes) {
     const {layers} = JSON.parse(new TextDecoder().decode(data.bytes));
-    sheets.set(data.key, layers.map(([level, rings, lines]) => ({
-      level, plain: flatCell(rings, lines), surface: path(rings, true), contours: path(lines, false),
+    // Use the complete, ordered sheet even for a single floor or a doorway cutaway.
+    // 选中单层或透过入口查看时，依旧按完整场景的高度顺序取色。
+    sheets.set(data.key, layers.map(([level, rings, lines], index) => ({
+      level, rank: layers.length === 1 ? .5 : index / (layers.length - 1),
+      plain: flatCell(rings, lines), surface: path(rings, true), contours: path(lines, false),
     })));
     self.postMessage({ready: data.key});
   } else {
