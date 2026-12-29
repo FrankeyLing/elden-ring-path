@@ -58,7 +58,7 @@ export function heightOptions(context, sheet, tiles) {
   const {height, ranges = [], part} = context;
   if (Number.isFinite(height) && (part != null || sheet)) {
     const range = ranges.find(r => r.part === part);
-    options.unshift({id: 'follow', name: part == null ? '赐福高度' : '跟随', low: Math.min(height - 6, range?.low ?? height),
+    options.unshift({id: 'follow', name: part != null ? '跟随' : context.scene && context.anchor ? '入口高度' : '赐福高度', low: Math.min(height - 6, range?.low ?? height),
       high: Math.max(height + 6, range?.high ?? height)});
   }
   if (sheet && ranges.length > 1) {

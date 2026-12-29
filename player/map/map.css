@@ -76,6 +76,7 @@
   transition: transform .15s ease;
 }
 .erm-face svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.erm-pin[data-kind="passage"] { --glyph: #a1ede0; }
 .erm-pin[data-kind="start"] { --glyph: #b2f3ec; }
 .erm-pin[data-kind="danger"] { --glyph: #ffab77; }
 .erm-pin[data-kind="return"] { --glyph: #a5deef; }

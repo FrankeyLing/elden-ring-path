@@ -1,5 +1,6 @@
 const icons = {
   directions: '',
+  passage: '<path d="M5 26V13a11 11 0 0 1 22 0v13M10 26V13a6 6 0 0 1 12 0v13M14 21h14m-5-5 5 5-5 5"/>',
   grace: '<path d="M8 20q8 4 16 0M11 24h10M17 19c-8-3 2-9 2-14 5 8-2 9-2 14Z"/>',
   start: '<path d="M10 26V6l14 5-14 6"/>',
   fork: '<path d="M16 26V16M16 16l-8-8m0 6V8h6m2 8 8-8m-6 0h6v6"/>',
@@ -10,7 +11,7 @@ const icons = {
   landmark: '<path d="m6 12 10-6 10 6Zm3 3v7m7-7v7m7-7v7M6 25h20"/>',
   item: '<path d="m16 7 3 6 6 3-6 3-3 6-3-6-6-3 6-3Z"/>',
 };
-const titles = {directions: '文字走法', grace: '赐福', start: '起点', fork: '岔口', level: '换层', return: '折返',
+const titles = {passage: '地形预览', directions: '文字走法', grace: '赐福', start: '起点', fork: '岔口', level: '换层', return: '折返',
   end: '终点', danger: '危险', landmark: '地标', item: '物品'};
 const colors = {walk: '#ffe498', active: '#89f4da', return: '#99e4dc', both: '#ffdb89', preview: '#ebeee9', directions: '#91e4dc'};
 const shifts = [[0, -48], [48, 0], [0, 48], [-48, 0], [48, -48], [-48, -48], [48, 48], [-48, 48]];

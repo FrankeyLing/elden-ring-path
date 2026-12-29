@@ -61,7 +61,12 @@ export function graceDescriptions(graces, counts) {
 
 // Keep a zero-distance local start for a pickup, but never count a grace as its own destination.
 // 取物时保留当地起点。同一处赐福不能计为从这里步行可达的另一处赐福。
-export function walkingChoices(matches, reach, {fixed, tail = 0, only, overland, term}) {
+export function walkingChoices(matches, reach, options) {
+  return selectionRows(matches, reach, options).rows;
+}
+
+export function selectionRows(matches, reach, {fixed, tail = 0, only, overland, term}) {
+  let omitted = 0;
   const rows = [];
   const filter = (only || overland) && reach.complete;
   for (const row of matches) {
@@ -72,7 +77,10 @@ export function walkingChoices(matches, reach, {fixed, tail = 0, only, overland,
     }
     const conditional = !cost && reach.conditional.has(row.id);
     const guided = !cost && !conditional && reach.guided?.has(row.id);
-    if (filter && !cost && !conditional && !(overland && guided)) continue;
+    if (filter && !cost && !conditional && !(overland && guided)) {
+      if (guided) omitted++;
+      continue;
+    }
     const transfer = !filter && reach.transfers?.get(row.id);
     const choice = {...row};
     if (cost) choice.meters = cost.meters + tail;
@@ -85,7 +93,7 @@ export function walkingChoices(matches, reach, {fixed, tail = 0, only, overland,
   const walk = row => row.meters ?? Number.MAX_SAFE_INTEGER;
   const shortest = row => Math.min(walk(row), row.transfer?.meters ?? Infinity);
   if (!term) rows.sort((a, b) => rank(a) - rank(b) || shortest(a) - shortest(b) || walk(a) - walk(b));
-  return rows;
+  return {rows, omitted};
 }
 
 export function graceDirectory({page, progress, graces, counts, map, request, session, locate, report, search, available}) {
@@ -140,7 +148,9 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       const pending = rows.filter(row => row.conditional).length;
       const transfers = rows.filter(row => row.transfer).length;
       const guided = rows.filter(row => row.guided).length;
-      summary.append(' · ' + (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处');
+      if (known || !reach.complete) {
+        summary.append(' · ' + (reach.complete ? '可步行 ' : '已查到可步行 ') + known + ' 处');
+      }
       if (guided) summary.append(' · 有分段走法 ' + guided + ' 处');
       if (transfers) summary.append(' · 可接传送 ' + transfers + ' 处');
       if (pending) summary.append(' · 需确认条件 ' + pending + ' 处');
@@ -174,10 +184,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     const active = document.activeElement;
     if (!list.contains(active)) return;
     const {action, id} = active.dataset;
+    if (!id) return;
     const top = active.getBoundingClientRect().top;
     return () => {
-      const row = list.children[rows.findIndex(item => item.id === id)];
-      const control = row?.querySelector('[data-action="' + action + '"]');
+      const control = list.querySelector('[data-id="' + CSS.escape(id) + '"][data-action="' + action + '"]');
       if (!control) return;
       control.focus({preventScroll: true});
       page.scrollTop += control.getBoundingClientRect().top - top;
@@ -208,8 +218,9 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     overland.setAttribute('aria-pressed', String(!overland.disabled && !!view.overland));
     walkable.textContent = walkable.disabled ? '查询未完成' : anchor ? '全程步行' : '有直达其他赐福的路';
     list.inert = false;
-    rows = reach ? walkingChoices(matches, reach, {fixed: anchor.site ? undefined : anchor.grace.id,
-      tail: anchor.site?.access.meters, only: view.walkable, overland: view.overland, term: query.term}) : matches;
+    const resultRows = reach ? selectionRows(matches, reach, {fixed: anchor.site ? undefined : anchor.grace.id,
+      tail: anchor.site?.access.meters, only: view.walkable, overland: view.overland, term: query.term}) : {rows: matches, omitted: 0};
+    rows = resultRows.rows;
     const fragment = document.createDocumentFragment();
     for (const {id, connected, same, conditional, meters, transfer, guided} of rows) {
       const g = byId.get(id);
@@ -226,7 +237,7 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
         if (reach) {
           if (same) primary.append(node('small', action === 'end' ? '当前起点' : '当前终点'));
           else if (meters != null) primary.append(node('small', '步行 ' + meters + ' 米', 'distance'));
-          else if (conditional) primary.append(node('small', '步行需确认地形或封印'));
+          else if (conditional) primary.append(node('small', '步行前需确认通行条件'));
           else if (guided) primary.append(node('small', '分段走法 · 不用快速旅行', 'distance'));
           else if (!transfer) primary.append(node('small', reach.complete ? '暂无完整步行路线' : '步行待核实'));
           if (transfer) primary.append(node('small', (reach.allowed ? '' : '允许后可') +
@@ -253,11 +264,15 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       fragment.append(el);
     }
     list.replaceChildren(fragment);
-    if (!rows.length) {
-      const empty = reach?.complete && (view.walkable || view.overland)
-        ? '当前范围内没有匹配的走法。' : '没有匹配的赐福。';
-      list.append(node('p', empty), button('清除筛选', 'reset-area'));
+    if (resultRows.omitted && !rows.some(row => row.meters != null)) {
+      const more = button('查看分段走法 · ' + resultRows.omitted + ' 处 ›', 'overland');
+      more.classList.add('guide-alternative');
+      list.prepend(more);
+    } else if (!rows.length) {
+      const filtered = reach?.complete && (view.walkable || view.overland);
+      list.append(node('p', filtered ? '当前范围内暂未收录符合条件的走法。' : '没有匹配的赐福。'));
     }
+    if (!rows.length) list.append(button('清除筛选', 'reset-area'));
     paintMarks();
     syncMap();
     if (restore) restore();
