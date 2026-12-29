@@ -183,25 +183,32 @@ function visit(location, view = {}, replace = false) {
 
 // Keep a surface download alive when only the search text changes.
 // 只改搜索词时，沿用正在下载的同一张底图。
-async function setPlane(id) {
+function loadPlane(id) {
   if (loadingPlane?.id !== id) loadingPlane?.controller.abort();
   if (plane === id) return;
-  if (loadingPlane?.id === id && !loadingPlane.controller.signal.aborted) return loadingPlane.ready;
-  const [, width, height] = directory.assets[id];
+  if (loadingPlane?.id === id && !loadingPlane.controller.signal.aborted) return loadingPlane;
   const controller = new AbortController();
-  const {signal} = controller;
-  const ready = request('plane', id, signal).then(async bytes => {
+  loadingPlane = {id, controller, bytes: request('plane', id, controller.signal)};
+  return loadingPlane;
+}
+
+async function setPlane(id) {
+  const task = loadPlane(id);
+  if (!task) return;
+  if (task.ready) return task.ready;
+  const [, width, height] = directory.assets[id];
+  const {signal} = task.controller;
+  task.ready = task.bytes.then(async bytes => {
     signal.throwIfAborted();
     if (!await map.setPlane({id, width, height, bytes, signal})) return;
     plane = id;
     $('layerSelect').value = id;
     for (const node of $('layers').children) node.setAttribute('aria-pressed', String(node.dataset.id === id));
   });
-  loadingPlane = {id, controller, ready};
   try {
-    await ready;
+    await task.ready;
   } finally {
-    if (loadingPlane?.controller === controller) loadingPlane = null;
+    if (loadingPlane === task) loadingPlane = null;
   }
 }
 
@@ -1172,6 +1179,10 @@ async function start() {
     throw Object.assign(new Error('Stale launch configuration'), {code: 'incompatible'});
   const root = new URL(config.root, document.baseURI).href;
   const metadata = await request('open', {root, pin: config.pin, budget: config.searchBudget});
+  // Preload only a fresh world overview. setPlane reports read errors after the panel is ready.
+  // 只为新开的全图提前读取地表。面板就绪后由 setPlane 统一处理读取失败。
+  if (!history.state && !location.hash && (!location.search || location.search === '?page=explore'))
+    loadPlane('M00').bytes.catch(() => {});
   const index = await request('catalog');
   const offline = config.pin.audience === 'public' && config.root === '../data/';
   directory = {...index, ...metadata, publicUrl: publicAddress(config.publicUrl, location, offline)};

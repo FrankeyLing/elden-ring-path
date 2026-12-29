@@ -27,17 +27,16 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
   let features = [], doors = [], spans = [], selected = null, opener, refocus, zoomCue;
   let inset = {top: 0, right: 0, bottom: 0, left: 0};
   let location = [0, 0], scale = 1, manual = false, notify = false;
-  let wheel, animation;
+  let wheel, overlay;
   function stopWheel() {
-    cancelAnimationFrame(animation);
     wheel = undefined;
   }
   const pointers = new Map();
   const relief = createRelief(root, request, paint);
 
-  function visible() {
-    const right = Math.max(inset.left + 1, root.clientWidth - inset.right);
-    const bottom = Math.max(inset.top + 1, root.clientHeight - inset.bottom);
+  function visible(width = root.clientWidth, heightPx = root.clientHeight) {
+    const right = Math.max(inset.left + 1, width - inset.right);
+    const bottom = Math.max(inset.top + 1, heightPx - inset.bottom);
     const height = bottom - inset.top;
     const reserved = [];
     if (controls && height >= 214) reserved.push({x: right - 34, y: inset.top + 34, w: 24, h: 24});
@@ -58,29 +57,36 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
 
   function render() {
     frame = 0;
-    if (!plane || !root.clientWidth || !root.clientHeight) return;
-    const b = visible(), [cx, cy] = center(b);
+    const width = root.clientWidth, height = root.clientHeight;
+    if (!plane || !width || !height) return;
+    const b = visible(width, height), [cx, cy] = center(b);
+    if (wheel) advanceWheel(performance.now(), b);
     root.toggleAttribute('data-short', b.height < 214);
     root.toggleAttribute('data-compact', b.height < 156 && !inset.left);
     if (extent) scale = fittedScale(extent, b);
     const x = cx - location[0] * scale, y = cy - location[1] * scale;
-    const project = p => [x + p[0] * scale, y + p[1] * scale];
-    bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
     const density = Math.min(devicePixelRatio, 2);
-    const w = Math.round(root.clientWidth * density), h = Math.round(root.clientHeight * density);
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    ctx.setTransform(density, 0, 0, density, 0, 0);
-    ctx.clearRect(0, 0, root.clientWidth, root.clientHeight);
-    doors = relief?.update({id: plane.id, center: location, x, y, scale, density, width: root.clientWidth,
-      height: root.clientHeight, native: scale * plane.width / bitmap.naturalWidth}) ?? [];
-    const segments = drawLines(ctx, spans, project);
+    bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    doors = relief?.update({id: plane.id, center: location, x, y, scale, density, width, height,
+      native: scale * plane.width / bitmap.naturalWidth}) ?? [];
+
+    // Tile arrivals alone leave the path, labels and hit targets in place. Door markers can change.
+    // 地形分块到达时，沿用原来的路线和标记。入口标记发生变化时才重新排布。
+    const inputs = [features, spans, selected, inset, width, height, density, scale, x, y, ...doors];
     const focused = layer.contains(document.activeElement) && document.activeElement;
-    const items = doors.length ? features.concat(doors) : features;
-    const occupied = drawPins(ctx, layer, items, selected, project, b, scale, segments);
-    relief?.placeRuler(b, occupied, segments);
+    if (!overlay || inputs.length !== overlay.inputs.length || inputs.some((v, i) => v !== overlay.inputs[i])) {
+      const w = Math.round(width * density), h = Math.round(height * density);
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      ctx.setTransform(density, 0, 0, density, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const project = p => [x + p[0] * scale, y + p[1] * scale];
+      const segments = drawLines(ctx, spans, project);
+      const items = doors.length ? features.concat(doors) : features;
+      const occupied = drawPins(ctx, layer, items, selected, project, b, scale, segments);
+      overlay = {inputs, segments, occupied};
+    }
+    relief?.placeRuler(b, overlay.occupied, overlay.segments);
     if (opener) placeList(b);
     if (focused && !focused.isConnected) {
       const pin = [...layer.children].find(button => button.ids.includes(focused.dataset.id));
@@ -105,16 +111,20 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     return clamp(z, Math.min(b.width / plane.width, b.height / plane.height) * 0.55, 128);
   }
 
-  function move(p, z, byHand) {
-    if (!plane) return;
-    stopWheel();
+  function position(p, z, byHand) {
     const [x, y] = point(p);
-    scale = limit(z);
+    scale = z;
     location = [clamp(x, 0, plane.width), clamp(y, 0, plane.height)];
     manual = byHand;
     zoomCue = undefined;
     extent = undefined;
     notify = true;
+  }
+
+  function move(p, z, byHand) {
+    if (!plane) return;
+    stopWheel();
+    position(p, limit(z), byHand);
     paint();
   }
 
@@ -145,10 +155,28 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
 
   // Zoom about the pointer or pinch midpoint, keeping its map position under the gesture.
   // 缩放时以指针或双指中点为中心，手势下的地标会留在原处。
+  function reanchor(z, from, to, bounds) {
+    const anchor = center(bounds);
+    position(location.map((n, i) => n + (from[i] - anchor[i]) / scale - (to[i] - anchor[i]) / z), z, true);
+  }
+
   function transform(factor, from, to) {
     if (!plane) return;
-    const b = visible(), anchor = center(b), z = limit(scale * factor, b);
-    move(location.map((n, i) => n + (from[i] - anchor[i]) / scale - (to[i] - anchor[i]) / z), z, true);
+    stopWheel();
+    const b = visible();
+    reanchor(limit(scale * factor, b), from, to, b);
+    paint();
+  }
+
+  // Sample the easing curve in the frame that paints it, including the final position.
+  // 绘制这一帧时直接计算当前倍率，最后一帧精确落在目标倍率上。
+  function advanceWheel(now, b) {
+    const {time, start, target, anchor} = wheel;
+    const progress = clamp((now - time) / 145, 0, 1);
+    const z = progress === 1 ? target : start * (target / start) ** (1 - (1 - progress) ** 3);
+    reanchor(limit(z, b), anchor, anchor, b);
+    if (progress === 1) stopWheel();
+    else paint();
   }
 
   function zoom(factor, anchor) {
@@ -280,6 +308,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     imageUrl = url;
     bitmap = image;
     plane = {id, width, height};
+    overlay = undefined;
     features = [];
     doors = [];
     spans = [];
@@ -326,19 +355,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     const factor = Math.exp(-clamp(e.deltaY * (e.deltaMode ? 32 : 1), -130, 130) * .0025);
     const anchor = local(e);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return zoom(factor, anchor);
-    const target = limit((wheel ?? scale) * factor), start = scale, time = performance.now();
-    stopWheel();
-    // Accumulate wheel ticks, but anchor each animation at the latest pointer position.
-    // 累积连续滚动的目标倍率，每次都以最新指针位置为缩放中心。
-    function tick(now) {
-      const progress = Math.min(1, Math.max(0, (now - time) / 145));
-      zoom(start * (target / start) ** (1 - (1 - progress) ** 3) / scale, anchor);
-      if (progress < 1) {
-        wheel = target;
-        animation = requestAnimationFrame(tick);
-      }
-    }
-    tick(time);
+    const time = performance.now(), b = visible();
+    const target = limit((wheel?.target ?? scale) * factor, b);
+    if (wheel) advanceWheel(time, b);
+    wheel = {time, start: scale, target, anchor};
+    paint();
   };
   root.onkeydown = e => {
     const key = e.key;

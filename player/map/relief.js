@@ -66,6 +66,7 @@ export function createRelief(root, request, paint) {
   let doors, preview;
 
   function hide() {
+    if (surface.hidden && !scope) return;
     surface.hidden = true;
     tool.hide();
     scope = undefined;
@@ -83,8 +84,8 @@ export function createRelief(root, request, paint) {
   }
   function display(view, bitmap) {
     if (view.scope !== scope || disabled) return bitmap.close();
-    surface.width = bitmap.width;
-    surface.height = bitmap.height;
+    if (surface.width !== bitmap.width) surface.width = bitmap.width;
+    if (surface.height !== bitmap.height) surface.height = bitmap.height;
     ctx.transferFromImageBitmap(bitmap);
     plate = view;
     lastPaint = performance.now();
@@ -138,7 +139,7 @@ export function createRelief(root, request, paint) {
     const options = heightOptions(here, sheet, primary.slice(0, 4));
     const selected = options.find(o => o.id === choice) ?? options[0];
     const pins = primary.flatMap(t => doors.get(t.id) ?? []);
-    const tiles = cache.visible(nearby);
+    const tiles = cache.visible(nearby, opacity === 0);
     const ready = tiles.length > 0;
     const windows = doorwayView(tiles, pins, bounds, selected);
     const cool = tool.update(options, selected.id, nearby.some(t => t.kind === 'scene'), scale, opacity > .12 && ready);

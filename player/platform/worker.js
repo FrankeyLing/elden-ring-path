@@ -36,12 +36,16 @@ async function open({root, pin, budget}, signal) {
 }
 
 async function loadIndex(signal) {
-  const data = await edition.registry('catalog', signal);
+  // All three registries use the same verified edition and cancellation signal.
+  // 三份索引共用已校验的版本和取消信号，可以同时读取。
+  const [data, featured, graph] = await Promise.all([
+    edition.registry('catalog', signal), edition.registry('featured', signal), networkForEdition(signal),
+  ]);
   graces = data.graces;
   catalog = createCatalog(data, edition.version.snapshotId, edition.audience);
-  book = indexFeatured(await edition.registry('featured', signal), catalog);
+  book = indexFeatured(featured, catalog);
   directory = directoryFor(catalog, data.sources);
-  connections = createConnections(edition, catalog, directory.sites, await networkForEdition(signal));
+  connections = createConnections(edition, catalog, directory.sites, graph);
   return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]),
     forms: data.items.flatMap(({id}) => catalog.forms(id).map(({name, todoId}) => [todoId, {itemId: id, form: name}])),
     claims: catalog.claimIds(), previousClaims: catalog.previousClaims,
