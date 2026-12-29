@@ -58,6 +58,9 @@
   pointer-events: auto;
   border-radius: 50%;
 }
+/* Reuse the painted pins during wheel zoom, then release the extra layers at rest. */
+/* 滚轮缩放时复用已绘制的标记，动画结束后释放额外的合成层。 */
+.erm-map[data-zooming] .erm-pin { will-change: transform; }
 .erm-pin > * { pointer-events: none; }
 .erm-face {
   display: grid;
