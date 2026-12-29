@@ -123,7 +123,7 @@ export function passagePrompt({id, label, open}) {
     return {text: open ? '本周目已完成灰城转场。' : reminder, reminder,
       action: open ? '已完成转场 · 撤销' : '确认已击败并完成转场'};
   }
-  if (id === 'gelmir:entrance-lift-used' || id === 'flag:10000514') {
+  if (id === 'gelmir:entrance-lift-used' || id === 'flag:10000514' || id === 'flag:39200514') {
     const used = id === 'gelmir:entrance-lift-used';
     const reminder = '请先核对' + label + '。';
     return {text: open ? '本周目已确认升降机可用。' : reminder, reminder,
