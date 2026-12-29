@@ -1,5 +1,5 @@
 import {bearing} from '../map/marks.js';
-import {confirmedGate, routeGrant} from '../platform/passages.js';
+import {confirmedGate, routeGrant, tripChecks} from '../platform/passages.js';
 import {actions, button, itinerary, node, planes, row, title} from './elements.js';
 export * from './elements.js';
 import {nextButton, todo} from './continuation.js';
@@ -55,6 +55,8 @@ export function grace(page, detail, origin, hint, lit, graces) {
     } else if (approach?.state === 'available' || approach?.state === 'terrain') {
       const label = approach.state === 'terrain' ? '确认地形并查看步行路线' :
         '步行到这里 · ' + approach.meters + ' 米';
+      const checks = approach.gates?.filter(gate => tripChecks.has(gate.id));
+      if (checks?.length) prerequisites(page, {gates: checks});
       page.append(actions(button(label, 'destination', item.id, 'primary')));
     } else if (approach?.state !== 'blocked') {
       const info = origin.id === item.id ? '这里就是起点，可以直接选附近的物品。' :
@@ -245,10 +247,16 @@ export function march(page, detail, walk, active, choose) {
   page.replaceChildren(...title(item.name, heading + '  /  ' + (detail.site.area ?? item.area),
     departureLabel(origin) + '  ·  ' + meters + ' 米  ·  ' + steps.length + ' 步'));
   if (active == null || active + 1 === steps.length) pickupRequirement(page, detail);
-  if (active == null) prerequisites(page, detail);
+  // Keep the profile and next action in reach on a phone. Warnings stay above the action.
+  // 手机上先展示高差曲线和出发操作，风险提示紧邻出发按钮上方。
   if (walk.elevation) page.append(elevation(walk, active, origin.name, item.name, choose));
   if (steps[active]) navigateStep(page, steps, active);
-  else page.append(actions(button('开始引导', 'step', 0, 'primary'), button('查看最后一步', 'step', steps.length - 1)));
+  else {
+    const checks = detail.gates ?? [];
+    prerequisites(page, {gates: checks.filter(gate => gate.warning || !gate.open)});
+    page.append(actions(button('开始引导', 'step', 0, 'primary'), button('查看最后一步', 'step', steps.length - 1)));
+    prerequisites(page, {gates: checks.filter(gate => !gate.warning && gate.open)});
+  }
   if (active == null || active + 1 === steps.length) {
     if (then && !continuation) page.append(node('p', '原链接中的后续目标无法从这里接上，请重新选择。', 'callout warn'));
     if (continuation) page.append(actions(button('继续查看物品攻略', 'continue-item')));

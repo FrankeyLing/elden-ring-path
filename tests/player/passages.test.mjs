@@ -3,6 +3,70 @@ import test from 'node:test';
 import {gateFor} from '../../core/dist/journey/index.js';
 import {entranceFor, passagePrompt, routeGrant} from '../../player/platform/passages.js';
 import {previewReasons} from '../../player/platform/sharing.js';
+import {gateStatus} from '../../player/platform/onward.js';
+import {cycle} from '../../player/platform/cycle.js';
+
+test('a broken landing cannot be unlocked permanently / 井底的石板不能永久解锁', async () => {
+  const id = 'frenzied-flame:floor-intact';
+  const bottom = 'grace_leyndell_royal_capital_subterranean_shunning_grounds_frenzied_flame_proscription';
+  const boot = () => cycle({items: [], names: [], graces: [{id: bottom, name: '癫火封印'}],
+    claims: [], sites: [], mausoleums: []},
+    'test', undefined, undefined, true);
+  const first = await boot();
+  const before = first.store.state.view;
+  assert.match(passagePrompt({id: 'flag:35000504'}).reminder, /蒙葛特/);
+  assert.match(passagePrompt({id}).reminder, /停在井沿/);
+  assert.deepEqual(first.opened(), []);
+  assert.equal((await first.change('mechanism', id)).status, 'temporary');
+  assert.deepEqual(first.opened(), [id]);
+  assert.equal(first.value('mechanism', id), true);
+  assert.equal(first.store.state.view, before);
+  assert.deepEqual((await boot()).opened(), []);
+  await first.change('mechanism', id);
+  assert.deepEqual(first.opened(), []);
+  first.store.save = async () => ({status: 'saved'});
+  await first.change('mechanism', id);
+  await first.change('grace', bottom, true);
+  assert.equal(first.value('mechanism', id), false);
+  await first.change('mechanism', id);
+  await first.markGraces([bottom], 'select');
+  assert.deepEqual(first.opened(), []);
+});
+
+test('a descent warning follows its leg through confirmation / 跳落风险在确认前后都跟随对应路段', () => {
+  const id = 'session:solo-play';
+  const path = [{id: 'before'}, {id: 'down', conditions: [id]}];
+  const notices = {before: '无关', down: '请确认落脚处'};
+  for (const open of [false, true]) {
+    const [gate] = gateStatus([id, id], new Set(open ? [id] : []), path, notices);
+    assert.equal(gate.warning, notices.down);
+    assert.equal(gate.open, open);
+  }
+  const ride = entranceFor('grace_scadu_altus_main_behind_the_fort_of_reprimand');
+  assert.match(ride.title, /骑灵马/);
+  assert.equal(ride.start, 'grace_castle_front');
+});
+
+test('temporary passage checks follow a trip without entering cycle history', async () => {
+  const id = 'session:solo-play';
+  const trip = {origin: 'church', destination: 'prison'};
+  const view = await cycle({items: [], names: [], graces: [], claims: [], sites: [], mausoleums: []},
+    'test', undefined, undefined, true);
+  view.selectTrip(trip);
+  await view.change('mechanism', id);
+  view.selectTrip({...trip, page: 'march', section: 3});
+  assert.deepEqual(view.opened(), [id]);
+  assert.deepEqual(view.marked('mechanism'), []);
+  assert.match(passagePrompt({id}).reminder, /先结束多人联机/);
+  assert.match(passagePrompt({id: 'flag:16008546'}).action, /迎宾厅内侧/);
+  view.selectTrip({origin: trip.destination, destination: trip.origin});
+  assert.deepEqual(view.opened(), []);
+  view.selectTrip(trip);
+  assert.equal(view.value('mechanism', id), false);
+  await view.change('mechanism', id);
+  view.selectTrip({});
+  assert.deepEqual(view.opened(), []);
+});
 
 test('lift confirmations distinguish a first descent from a lower landing switch', () => {
   for (const [id, action] of [['gelmir:entrance-lift-used', /从入口乘梯下行/], ['flag:10000514', /从下层启动/]]) {
@@ -29,6 +93,13 @@ test('special entrances retain their cost and access after the capital changes',
   assert.match(entranceFor('grace_deep_siofra_well').text, /两把石剑钥匙/);
   const tower = entranceFor('grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower');
   assert.match(tower.text, /灰城.*归还塔.*神授桥/);
+});
+
+test('the Limgrave tower points to the bridge grace and explains the warp and door', () => {
+  const tower = entranceFor('grace_limgrave_stormhill_divine_tower_of_limgrave');
+  assert.equal(tower.start, 'grace_limgrave_stormhill_limgrave_tower_bridge');
+  assert.match(tower.text, /葛瑞克的大卢恩.*断桥.*传送门.*塔外.*推开塔门.*升降机上行/);
+  assert.equal(entranceFor(tower.start), undefined);
 });
 
 test('opening Wyndham Ruins does not clear the Catacombs seal on a shared route', () => {

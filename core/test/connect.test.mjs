@@ -23,6 +23,8 @@ test('mechanism names follow the same registry as progress records', () => {
   assert.match(labels.get('flag:1049390201'), /西北侧封印/);
   assert.match(labels.get('flag:1049390800'), /诺克斯剑士/);
   assert.match(labels.get('flag:11000850'), /金色幻影/);
+  assert.match(labels.get('flag:35000504'), /蒙葛特封印/);
+  assert.match(labels.get('frenzied-flame:floor-intact'), /首次塌陷前/);
   assert.match(labels.get('flag:11000501'), /化灰前.*蒙葛特.*拒绝的刺.*赐福/);
   assert.match(labels.get('flag:11050800'), /灰城.*葛孚雷/);
   assert.match(labels.get('flag:11050850'), /灰城.*基甸/);

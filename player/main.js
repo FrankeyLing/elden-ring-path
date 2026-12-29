@@ -376,7 +376,7 @@ async function findConnections(task, cursor) {
   const data = {siteId: location.via ?? location.siteId, fromGrace, world: location.world,
     origin: joining ? location.origin : undefined, only: joining ? current.target : undefined,
     todo: progress.marked('todo'), claims: [...progress.marked('claim'), ...progress.usedPlaces()],
-    mechanisms: progress.marked('mechanism'), cursor, budget: cursor ? 32 : 10};
+    mechanisms: progress.opened(), cursor, budget: cursor ? 32 : 10};
   const prior = progress.store.state.view.revision;
   const result = await session.load('connections/' + task, signal => request('connections', data, signal));
   if (task !== revision) return;
@@ -419,15 +419,15 @@ async function readEntry({location, view}, task) {
   const ref = {itemId, siteId, sourceId, claimId, form: location.form, offset: view.step ?? 0};
   const selection = {origin: location.origin ?? null, fromSite: location.fromSite, fromItem: location.fromItem,
     revision: progress.store.state.view.revision,
-    lit: progress.marked('grace'), opened: progress.marked('mechanism'), available: travelAvailable, world: location.world,
+    lit: progress.marked('grace'), opened: progress.opened(), available: travelAvailable, world: location.world,
     unclaimed: view.unclaimed, guided: view.guided, origins: view.origins};
-  const lookup = JSON.stringify([ref, selection.origin, selection.fromSite, selection.fromItem, selection.revision, view.unclaimed, view.guided,
+  const lookup = JSON.stringify([ref, selection.origin, selection.fromSite, selection.fromItem, selection.revision, selection.opened, view.unclaimed, view.guided,
     view.origins, travelAvailable, location.world]);
   const detail = location.page === 'shared'
     ? await session.load('shared/' + task, signal => request('shared', {text: location.share,
-      selection, opened: progress.marked('mechanism')}, signal))
+      selection, opened: progress.opened()}, signal))
     : location.page === 'march'
-    ? await session.load('march/' + selection.revision, signal => request('march', {...location, opened: selection.opened}, signal))
+    ? await session.load('march/' + JSON.stringify([location, selection.revision, selection.opened]), signal => request('march', {...location, opened: selection.opened}, signal))
     : itemId && await session.load('item/' + lookup, signal => request('detail', {...ref,
       selection: {...selection, used: progress.usedPlaces(), claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
   return {selection, detail: branchDetail(detail, view.branch)};
@@ -684,6 +684,7 @@ async function render(entry, retain = false) {
   graces.invalidate();
   const task = ++revision;
   const {location, view} = entry;
+  progress.selectTrip(location);
   if (!retain) map.setRelief({world: location.world, grace: location.destination ?? location.origin});
   $('swap').hidden = true;
   $('clearTrip').hidden = !['explore', 'graces', 'guide', 'march'].includes(location.page) ||
@@ -753,6 +754,12 @@ function reportSave(status) {
 }
 
 function saveNotice(status) {
+  if (status === 'temporary') {
+    clearTimeout(noticeTimer);
+    $('notice').hidden = true;
+    $('announcement').textContent = '通行状态已更新，仅本次行程有效。';
+    return;
+  }
   $('pending').hidden = !progress.store.state.pending;
   if (status === 'saved' || status === 'duplicate') toast('本周目已保存');
   else if (status === 'stale') toast('其他页面已修改进度，请核对后重试。');
