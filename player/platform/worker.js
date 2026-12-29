@@ -233,6 +233,7 @@ async function march({routeId, depart, origin: start, destination, world, then, 
   } else {
     walk = graceWalk(graph, from, to, {world, opened});
     if (walk.state === 'terrain' || walk.state === 'locked') return {...walk, origin, item};
+    if (walk.waypoints) return {...walk, state: 'guided', origin, item};
     if (walk.state !== 'available') return {state: 'missing'};
   }
   const site = {position: item.position};

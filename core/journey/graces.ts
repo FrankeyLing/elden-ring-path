@@ -5,6 +5,7 @@ import type {Passage, TravelRules} from './passage.js';
 import {itineraryHints, type WaypointBook} from './waypoints.js';
 
 type Terrain = 'intact' | 'crater';
+const terrains: readonly Terrain[] = ['intact', 'crater'];
 type Threshold = [flag: string, from: number, to: number];
 type Span = readonly [first: number, last: number];
 type WalkBook = Readonly<{
@@ -31,6 +32,13 @@ type Policy = Readonly<{
   noDeparture: string[];
   noArrival: string[];
 }>;
+
+// The final waypoint is an arrival and has no outgoing instruction.
+// 最后一个路标是终点，不需要下一段走法。
+function completeGuide(points?: readonly {id: string}[]) {
+  return points && points.length > 1 && points.every((point, i) =>
+    i === points.length - 1 || 'walk' in point || 'directions' in point);
+}
 
 function finiteMeters(n: number) {
   return Number.isFinite(n) && n > 0;
@@ -327,11 +335,19 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     const guided = current?.guided ?? new Set<string>();
     const guidedPreview = new Set<string>();
     if (current) walk.complete &&= current.complete;
-    if (walk.complete && current && paths.hint && [...seals].some(key => !facts.fulfilled.has(key))) {
-      const preview = paths.hint.range({...query, from: id, facts: {...facts, fulfilled: new Set([...facts.fulfilled, ...seals])}}, reverse);
-      walk.complete = preview.complete;
-      for (const key of preview.guided)
-        if (!guided.has(key) && !walk.costs.has(key) && !walk.conditional.has(key)) guidedPreview.add(key);
+    // Preview each terrain in isolation. Only the picker combines their destinations.
+    // 每种地形单独寻路，仅在选点列表中合并可达地点。
+    if (walk.complete && !unavailable(id, pickup)) {
+      const unlocked = {...facts, fulfilled: new Set([...facts.fulfilled, ...seals])};
+      for (const state of previewWorlds(world, pickup)) {
+        if (state === world && unlocked.fulfilled.size === facts.fulfilled.size) continue;
+        if (pending(pickup, state, facts.fulfilled)) continue;
+        const preview = planners(state).hint?.range({...query, from: id, facts: unlocked}, reverse);
+        if (!preview) continue;
+        walk.complete &&= preview.complete;
+        for (const key of preview.guided)
+          if (!guided.has(key) && !walk.costs.has(key) && !walk.conditional.has(key)) guidedPreview.add(key);
+      }
     }
     if (ready && rules && facts.lit.size > 1) {
       const planner = paths[reverse ? 'incoming' : 'forward'];
@@ -347,6 +363,12 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     if (required.gates.some(flag => !opened.has(flag))) return 'seal';
     if (required.terrain && required.terrain !== world) return 'terrain';
     return undefined;
+  }
+
+  function previewWorlds(world?: Terrain, pickup?: string) {
+    const required = requirements(pickup).terrain;
+    if (required) return [required];
+    return !world && variants.size ? terrains : [world];
   }
 
   // Probe each world separately. A possible walk never supplies a distance until its conditions hold.
@@ -368,8 +390,7 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     }
     if (pending(pickup, world, opened)) current.costs.clear();
     if (current.complete && (variants.size || seals.size || required.terrain)) {
-      const worlds: Terrain[] = required.terrain ? [required.terrain] : world ? [world] : ['intact', 'crater'];
-      for (const state of worlds) {
+      for (const state of previewWorlds(world, pickup)) {
         const next = sweep(state, seals);
         current.complete &&= next.complete;
         for (const name of next.costs.keys()) if (!current.costs.has(name)) conditional.add(name);
@@ -395,7 +416,8 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     }
     const current = find(world, opened);
     if (current.state !== 'blocked') return current;
-    const states: (Terrain | undefined)[] = tail.terrain ? [tail.terrain] : world ? [world] : [undefined, 'intact', 'crater'];
+    const worlds = previewWorlds(world, pickup);
+    const states = !world && !tail.terrain && variants.size ? [undefined, ...worlds] : worlds;
     const costs: Partial<Record<Terrain, number>> = {};
     let missing: string[] | undefined;
     for (const state of states) {
@@ -414,10 +436,23 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     }
     if (Object.keys(costs).length) return {state: 'terrain' as const, costs};
     const result = missing ? {state: 'locked' as const, gates: missing} : current;
-    if (pending(pickup, world, opened)) return result;
-    const hint = planners(world).hint?.path({from, to, budget, preference: 'balanced',
-      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}}, missing ? undefined : seals, ends);
-    return hint ? {...result, ...hint} : result;
+    const query: Search = {from, to, budget, preference: 'balanced',
+      facts: {version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened}};
+    const hint = pending(pickup, world, opened) ? undefined :
+      planners(world).hint?.path(query, missing ? undefined : seals, ends);
+    const currentGuide = hint ? {...result, ...hint} : result;
+    if (missing || hint?.blockedBy || completeGuide(hint?.waypoints)) return currentGuide;
+
+    // A complete set of instructions can still have unmeasured legs. Never add a
+    // pickup distance to those legs or choose the player's terrain for them.
+    // 分段走法可能没有完整里程。保留空值，等玩家确认地形后再展开对应路线。
+    const guided: Partial<Record<Terrain, null>> = {};
+    for (const state of worlds) {
+      if (!state || state === world || pending(pickup, state, opened)) continue;
+      const points = planners(state).hint?.path(query, seals, ends)?.waypoints;
+      if (completeGuide(points)) guided[state] = null;
+    }
+    return Object.keys(guided).length ? {state: 'terrain' as const, guided: true, costs: guided} : currentGuide;
   }
 
   function direct(from: string, to: string, terrain?: Terrain) {

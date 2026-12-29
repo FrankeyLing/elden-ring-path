@@ -52,6 +52,8 @@ export function grace(page, detail, origin, hint, progress, graces) {
     if (approach?.state === 'locked') {
       if (approach.waypoints) coverage(page, approach, origin, item, {progress});
       prerequisites(page, approach);
+    } else if (approach?.state === 'terrain' && approach.guided) {
+      prerequisites(page, approach);
     } else if (approach?.state === 'available' || approach?.state === 'terrain') {
       const label = approach.state === 'terrain' ? '确认地形并查看步行路线' :
         '步行到这里 · ' + approach.meters + ' 米';
