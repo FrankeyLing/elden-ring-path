@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {graceDescriptions, selectionRows, walkingChoices} from './graces.js';
+import {graceDescriptions, originEntrance, selectionRows, walkingChoices} from './graces.js';
 
 const entries = [
   {id: 'old', name: '熏火教堂', area: '盖利德', position: null,
@@ -85,4 +85,20 @@ test('a missing reference, absent layer or historical name alone cannot supply a
   assert.equal(describe(old), '盖利德 · 位置待核对 · 仅供登记');
   assert.equal(describe(battle), '深根底层 · 地下 · 战后状态 · 返回死王子宝座 · 位置待核对 · 仅供登记');
   assert.doesNotMatch(graceDescriptions(entries.slice(0, 2), {})(entries[0]), /同名|undefined/);
+});
+
+test('an entrance explanation requires a complete search with no other start', () => {
+  const id = 'grace_ainsel_river_main_astel_naturalborn_of_the_void';
+  const empty = {complete: true, costs: new Map([[id, {meters: 0}]]), conditional: new Set()};
+  assert.equal(originEntrance(id, empty).start, 'grace_grand_cloister');
+  assert.equal(originEntrance(id, {...empty, complete: false}), undefined);
+  assert.equal(originEntrance(id, {...empty, guided: new Set(['via'])}), undefined);
+  assert.equal(originEntrance(id, {...empty, conditional: new Set(['gate'])}), undefined);
+  assert.equal(originEntrance(id, {...empty, costs: new Map([['elsewhere', {meters: 0}]])}), undefined);
+});
+
+test('only the ashen bridge uses the return tower instruction', () => {
+  const empty = {complete: true, costs: new Map(), conditional: new Set()};
+  assert.equal(originEntrance('grace_leyndell_royal_capital_main_divine_bridge', empty), undefined);
+  assert.match(originEntrance('grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge', empty).title, /归还塔/);
 });

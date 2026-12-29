@@ -1,3 +1,5 @@
+import {entranceFor} from '../platform/passages.js';
+import {entranceNote} from './comparison.js';
 import {bearing} from '../map/marks.js';
 import {node, button, actions, title, itinerary, planes} from './elements.js';
 
@@ -94,6 +96,14 @@ export function selectionRows(matches, reach, {fixed, tail = 0, only, overland, 
   const shortest = row => Math.min(walk(row), row.transfer?.meters ?? Infinity);
   if (!term) rows.sort((a, b) => rank(a) - rank(b) || shortest(a) - shortest(b) || walk(a) - walk(b));
   return {rows, omitted};
+}
+
+// A narrowed search can hide valid starts. Consult the unfiltered range before explaining an entrance.
+// 搜索与分区可能会隐藏有效起点，解释入口前先核对完整范围。
+export function originEntrance(id, reach) {
+  if (!reach?.complete || reach.conditional.size || reach.guided?.size) return;
+  for (const key of reach.costs.keys()) if (key !== id) return;
+  return entranceFor(id);
 }
 
 export function graceDirectory({page, progress, graces, counts, map, request, session, locate, report, search, available}) {
@@ -281,7 +291,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
       list.prepend(more);
     } else if (!rows.length) {
       const filtered = reach?.complete && (view.walkable || view.overland);
-      list.append(node('p', filtered ? '当前范围内暂未收录符合条件的走法。' : '没有匹配的赐福。'));
+      const note = filtered && action === 'origin' && !anchor.site && !query.term && !query.area &&
+        (!query.layer || query.layer === anchor.grace.position.layer) && originEntrance(anchor.grace.id, reach);
+      if (note) list.append(entranceNote(note));
+      else list.append(node('p', filtered ? '当前范围内暂未收录符合条件的走法。' : '没有匹配的赐福。'));
     }
     if (!rows.length) list.append(button('清除筛选', 'reset-area'));
     paintMarks();

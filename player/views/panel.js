@@ -36,7 +36,7 @@ export function explore(page, routes, origin) {
   page.append(featured, button('比较开局装备', 'classes', null, 'link'));
 }
 
-export function grace(page, detail, origin, hint, lit) {
+export function grace(page, detail, origin, hint, lit, graces) {
   const {item, approach} = detail;
   const mark = button(lit ? '取消点亮' : '登记为已点亮', 'toggle-grace', item.id, 'link');
   if (!origin) {
@@ -64,7 +64,7 @@ export function grace(page, detail, origin, hint, lit) {
       page.append(node('p', info, 'secondary'));
     }
     if (approach?.state === 'blocked') {
-      coverage(page, approach, origin, item, {transfer: detail.travel?.state === 'available'});
+      coverage(page, approach, origin, item, {graces, transfer: detail.travel?.state === 'available'});
       if (approach.departures > 0)
         page.append(button('查看可步行的终点 · ' + approach.departures + ' 处', 'reachable', null, 'link'));
     }
