@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {rulerLeft} from '../../player/map/marks.js';
-import {passages} from '../../player/map/passages.js';
+import {doorwayView, passages} from '../../player/map/passages.js';
 import {fadeAt, heightOptions, localSheet, routeRelief, sheetsFor} from '../../player/map/sheets.js';
 
 test('the scale clears the Shaded Castle label and never covers the other route', () => {
@@ -84,4 +84,35 @@ test('A lift crossing planes keeps its own landing even when the horizontal coor
   assert.equal(lift.target.layer, below.layer);
   assert.equal(lift.label, '升降机 · 查看井底');
   assert.equal(doors.get(grave.id)[0].target.height, 64);
+});
+
+test('A doorway uses both local heights without moving either tile or inviting another floor', () => {
+  const neighbor = {...outside, id: 'field2', bounds: [85, 30, 120, 90]};
+  const tiles = [outside, neighbor, grave];
+  const link = ['loading', [outside.id, 70, 36, 321], [grave.id, 73, 40, -12]];
+  const doors = passages({tiles, passages: {names: {}, links: [link]}});
+  const bounds = [50, 25, 120, 120];
+  const plan = (from, low, high, area = bounds) =>
+    doorwayView(tiles, [from], doors.get(from.id), area, {low, high});
+  const enter = plan(outside, 312, 324);
+  const exit = plan(grave, -18, -6);
+  assert.deepEqual(enter.tiles, [outside, grave]);
+  assert.deepEqual(exit.tiles, [grave, outside, neighbor]);
+  assert.equal(enter.windows[0].height, -12);
+  assert.equal(exit.windows[0].height, 321);
+  assert.deepEqual(enter.windows[0].center, [71.5, 38]);
+  assert.deepEqual(enter.windows[0].center, exit.windows[0].center);
+  assert.deepEqual(plan(outside, 0, 12).tiles, [outside]);
+  assert.deepEqual(plan(grave, -18, -6, [200, 300, 400, 500]).tiles, [grave]);
+  assert.deepEqual(doorwayView([outside], [outside], doors.get(outside.id), bounds, {}).windows, []);
+});
+
+test('Nearby lift stops, remote gates and separate planes never share a doorway cutaway', () => {
+  const tiles = [outside, grave, {...grave, id: 'other', layer: 'M01'}];
+  const p = [outside.id, 20, 30, 70], q = [grave.id, 20, 30, 12];
+  const links = ['event_lift', 'paired_lift', 'portal', 'waygate', 'coffin'].map(k => [k, p, q]);
+  links.push(['map_edge', p, [grave.id, 50, 30, 70]], ['loading', p, ['other', 20, 30, 70]]);
+  const pins = passages({tiles, passages: {names: {}, links}}).get(outside.id);
+  assert.equal(pins.length, 7);
+  assert.deepEqual(doorwayView(tiles, [outside], pins, outside.bounds, {}).windows, []);
 });

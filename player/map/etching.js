@@ -65,12 +65,9 @@ function silhouette(ctx, ground, palette, width) {
   ctx.drawImage(ground, 0, 0);
 }
 
-function paint({tiles, left, top, scale, width, height, cool, low, high, indoor}) {
-  const style = cool ? survey : paper;
-  const canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d');
+function drawGround(ctx, {left, top, scale, width, height}, tiles, style, indoor, low, high, outlines = false) {
   const ground = new OffscreenCanvas(width, height), ink = ground.getContext('2d');
   const pen = Math.min(1.6, Math.max(.68, scale / 4));
-  backdrop(ctx, style, width, height, ((left + top) * scale - height) % 7);
   const bands = [];
   for (const tile of tiles) {
     for (const band of sheets.get(tile.sha256)) {
@@ -86,6 +83,15 @@ function paint({tiles, left, top, scale, width, height, cool, low, high, indoor}
     ink.setTransform(scale, 0, 0, -scale, (x - left) * scale, (y - top) * scale);
     const index = Math.max(0, Math.min(2, Math.round(2 * (level - min) / span)));
     ink.fillStyle = style.land[index];
+    if (outlines && !active) {
+      // Other floors can cross the same point in plan. Retain their edges, never their fill.
+      // 不同楼层可能在平面上重叠。其他楼层只留轮廓，以免遮住当前入口。
+      ink.strokeStyle = style.land[0];
+      ink.lineWidth = pen * 1.25 / scale;
+      ink.globalAlpha = .56;
+      ink.stroke(surface);
+      continue;
+    }
     ink.globalAlpha = active ? 1 : .17;
     ink.fill(surface, 'evenodd');
     ink.lineWidth = pen / scale;
@@ -100,6 +106,47 @@ function paint({tiles, left, top, scale, width, height, cool, low, high, indoor}
     }
   }
   silhouette(ctx, ground, style, pen);
+}
+
+// A cutaway exposes real contours only. Never stretch either landing to fill a gap.
+// 剖开处只显露原有轮廓，两个落点之间的空隙不做拉伸或补线。
+function feather(ctx, x, y, radius) {
+  const edge = ctx.createRadialGradient(x, y, radius * .54, x, y, radius);
+  edge.addColorStop(0, '#000');
+  edge.addColorStop(1, '#0000');
+  ctx.fillStyle = edge;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function cutaway(ctx, view, win) {
+  const {scale, tiles, cool} = view;
+  const x = (win.center[0] - view.left) * scale, y = (win.center[1] - view.top) * scale;
+  const radius = win.radius * scale;
+  const l = Math.max(0, Math.floor(x - radius)), t = Math.max(0, Math.floor(y - radius));
+  const width = Math.min(view.width, Math.ceil(x + radius)) - l;
+  const height = Math.min(view.height, Math.ceil(y + radius)) - t;
+  if (width <= 0 || height <= 0) return;
+  const patch = new OffscreenCanvas(width, height), ink = patch.getContext('2d');
+  const crop = {width, height, scale, left: view.left + l / scale, top: view.top + t / scale};
+  const adjacent = tiles.filter(tile => win.ids.includes(tile.id));
+  if (win.outside) drawGround(ink, crop, adjacent, paper, false, win.height - 6, win.height + 6);
+  else drawGround(ink, crop, adjacent, cool ? survey : paper, true, win.height - 6, win.height + 6, true);
+  ink.globalCompositeOperation = 'destination-in';
+  feather(ink, x - l, y - t, radius);
+  ctx.drawImage(patch, l, t);
+}
+
+function paint(view) {
+  const {left, top, scale, width, height, cool, low, high, indoor, windows = []} = view;
+  const tiles = view.tiles.filter(tile => (tile.kind === 'scene') === indoor);
+  const style = indoor && cool ? survey : paper;
+  const canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d');
+  backdrop(ctx, style, width, height, ((left + top) * scale - height) % 7);
+  // Keep the interior above the hillside when the active step crosses the threshold.
+  // 步骤从门外切到门内时，洞室始终画在山坡上方。
+  if (indoor) for (const win of windows) cutaway(ctx, view, win);
+  drawGround(ctx, view, tiles, style, indoor, low, high, indoor && windows.length > 0);
+  if (!indoor) for (const win of windows) cutaway(ctx, view, win);
   ctx.globalCompositeOperation = 'overlay';
   ctx.fillStyle = ctx.createPattern(texture, 'repeat');
   ctx.fillRect(0, 0, width, height);
@@ -111,6 +158,10 @@ function paint({tiles, left, top, scale, width, height, cool, low, high, indoor}
   for (const {bounds: [l, t, r, b]} of tiles) {
     const pad = indoor ? 24 : 2;
     m.fillRect((l - left - pad) * scale, (t - top - pad) * scale, (r - l + 2 * pad) * scale, (b - t + 2 * pad) * scale);
+  }
+  for (const win of windows) {
+    const x = (win.center[0] - left) * scale, y = (win.center[1] - top) * scale;
+    feather(m, x, y, win.radius * scale);
   }
   ctx.globalCompositeOperation = 'destination-in';
   ctx.filter = 'blur(' + Math.min(22, Math.round(10 * scale)) + 'px)';
