@@ -283,7 +283,7 @@
 }
 @media (max-height: 470px) {
   .erm-relief { max-width: calc(100% - var(--erm-left) - 76px); flex-wrap: wrap; }
-  .erm-map[data-short] .erm-relief { max-width: calc(100% - var(--erm-left) - 22px); }
+  .erm-map[data-short] .erm-relief select { max-width: min(80px, 14vw); }
   .erm-relief label { width: 114px; font-size: 12px; padding-inline: 5px; }
   .erm-relief select { font-size: 13px; max-width: 82px; padding-inline: 2px; }
 }
