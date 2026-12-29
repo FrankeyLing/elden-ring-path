@@ -46,26 +46,21 @@ export function passages({tiles, passages}) {
   return byTile;
 }
 
-// Both landings are already projected. Keep their elevations in their own frames.
-// 两侧落点已经投到同一张地图，高度要分别按各自场景的基准选取。
-export function doorwayView(rows, primary, markers, bounds, selected) {
-  const tiles = new Map(primary.map(tile => [tile.id, tile]));
+// The window selects the facing floor only where two detailed surfaces overlap.
+// 只有两种地面在平面上相交时，入口才用于选择另一侧的楼层。
+export function doorwayView(tiles, markers, bounds, selected) {
+  const visible = new Map(tiles.map(t => [t.id, t]));
   const windows = [];
   for (const {threshold, target} of markers) {
     if (!threshold) continue;
     const {link, from, level, center} = threshold;
     if (selected.low != null && (level < selected.low - 6 || level > selected.high + 6)) continue;
     if (distanceTo(center, bounds) > radius) continue;
-    const other = rows.find(t => t.id === target.scene);
-    if (!other) continue;
-    const outside = other.kind === 'outside';
-    const adjacent = outside
-      ? rows.filter(t => t.kind === 'outside' && distanceTo(center, t.bounds) <= radius)
-      : [other];
-    for (const tile of adjacent) tiles.set(tile.id, tile);
-    windows.push({link, from, center, radius, height: target.height, scene: other.id, outside, ids: adjacent.map(t => t.id)});
+    const other = visible.get(target.scene);
+    if (!other || !visible.has(from)) continue;
+    windows.push({link, center, radius, height: target.height, scene: other.id, outside: other.kind === 'outside'});
   }
-  return {tiles: [...tiles.values()], windows};
+  return windows;
 }
 
 // Retain a paired view only while crossing this exact opening, never between stacked doorways.

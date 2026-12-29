@@ -53,6 +53,20 @@ export function localSheet(tiles, {frame, anchor, scene}, center) {
   return best;
 }
 
+// A scene selects the foreground. It never limits which pieces of terrain we read.
+// 场景只决定重叠处的前景。视野内所有地形都要读取。
+export function visibleSheets(rows, [left, top, right, bottom], center, focus, scene) {
+  // The two capitals describe different times at the same coordinates.
+  // 王城和灰城共用坐标，同一时间只显示其中一座。
+  const royal = 'm11_00_00_00', ashen = 'm11_05_00_00';
+  const capital = [focus?.id, scene].find(id => id === royal || id === ashen);
+  const omit = capital === ashen ? royal : ashen;
+  const distance = tile => tile === focus ? -1 : distanceTo(center, tile.bounds);
+  return rows.filter(({id, bounds: [l, t, r, b]}) =>
+    id !== omit && l <= right && r >= left && t <= bottom && b >= top
+  ).sort((a, b) => distance(a) - distance(b) || Number(a.kind === 'scene') - Number(b.kind === 'scene'));
+}
+
 export function heightOptions(context, sheet, tiles) {
   const options = [{id: 'all', name: '全览'}];
   const {height, ranges = [], part} = context;

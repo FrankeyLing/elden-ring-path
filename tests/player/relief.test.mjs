@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {rulerLeft} from '../../player/map/marks.js';
 import {crossesDoorway, doorwayView, passages} from '../../player/map/passages.js';
-import {fadeAt, heightOptions, localSheet, routeRelief, sheetsFor} from '../../player/map/sheets.js';
+import {fadeAt, heightOptions, localSheet, routeRelief, sheetsFor, visibleSheets} from '../../player/map/sheets.js';
 
 test('the scale clears the Shaded Castle label and never covers the other route', () => {
   const view = {left: 0, right: 390, bottom: 357};
@@ -26,7 +26,7 @@ test('One reversible ramp follows the scale of the original bitmap', () => {
   for (let n = 1; n <= 300; n++) assert.ok(fadeAt(n / 100) >= fadeAt((n - 1) / 100));
 });
 
-test('A dungeon under the pointer only opens for a matching route or grace', () => {
+test('A dungeon under the pointer is not automatically the foreground', () => {
   const tiles = [outside, grave], center = [40, 48];
   assert.equal(localSheet(tiles, {}, center), undefined);
   assert.equal(localSheet(tiles, {scene: 'grave'}, center), grave);
@@ -93,26 +93,24 @@ test('A doorway uses both local heights without moving either tile or inviting a
   const doors = passages({tiles, passages: {names: {}, links: [link]}});
   const bounds = [50, 25, 120, 120];
   const plan = (from, low, high, area = bounds) =>
-    doorwayView(tiles, [from], doors.get(from.id), area, {low, high});
+    doorwayView(tiles, doors.get(from.id), area, {low, high});
   const enter = plan(outside, 312, 324);
   const exit = plan(grave, -18, -6);
-  assert.deepEqual(enter.tiles, [outside, grave]);
-  assert.deepEqual(exit.tiles, [grave, outside, neighbor]);
-  assert.equal(enter.windows[0].height, -12);
-  assert.equal(exit.windows[0].height, 321);
-  assert.deepEqual(enter.windows[0].center, [71.5, 38]);
-  assert.deepEqual(enter.windows[0].center, exit.windows[0].center);
-  const center = enter.windows[0].center;
-  assert(crossesDoorway(enter.windows, exit.windows, center));
-  assert(crossesDoorway(exit.windows, enter.windows, center));
-  assert(!crossesDoorway(enter.windows, enter.windows, center));
-  assert(!crossesDoorway(enter.windows, exit.windows, [0, 0]));
-  assert(!crossesDoorway(enter.windows, [], center));
-  const otherFloor = {...exit.windows[0], link: 1};
-  assert(!crossesDoorway(enter.windows, [otherFloor], center));
-  assert.deepEqual(plan(outside, 0, 12).tiles, [outside]);
-  assert.deepEqual(plan(grave, -18, -6, [200, 300, 400, 500]).tiles, [grave]);
-  assert.deepEqual(doorwayView([outside], [outside], doors.get(outside.id), bounds, {}).windows, []);
+  assert.equal(enter[0].height, -12);
+  assert.equal(exit[0].height, 321);
+  assert.deepEqual(enter[0].center, [71.5, 38]);
+  assert.deepEqual(enter[0].center, exit[0].center);
+  const center = enter[0].center;
+  assert(crossesDoorway(enter, exit, center));
+  assert(crossesDoorway(exit, enter, center));
+  assert(!crossesDoorway(enter, enter, center));
+  assert(!crossesDoorway(enter, exit, [0, 0]));
+  assert(!crossesDoorway(enter, [], center));
+  const otherFloor = {...exit[0], link: 1};
+  assert(!crossesDoorway(enter, [otherFloor], center));
+  assert.deepEqual(plan(outside, 0, 12), []);
+  assert.deepEqual(plan(grave, -18, -6, [200, 300, 400, 500]), []);
+  assert.deepEqual(doorwayView([outside], doors.get(outside.id), bounds, {}), []);
 });
 
 test('Nearby lift stops, remote gates and separate planes never share a doorway cutaway', () => {
@@ -122,5 +120,23 @@ test('Nearby lift stops, remote gates and separate planes never share a doorway 
   links.push(['map_edge', p, [grave.id, 50, 30, 70]], ['loading', p, ['other', 20, 30, 70]]);
   const pins = passages({tiles, passages: {names: {}, links}}).get(outside.id);
   assert.equal(pins.length, 7);
-  assert.deepEqual(doorwayView(tiles, [outside], pins, outside.bounds, {}).windows, []);
+  assert.deepEqual(doorwayView(tiles, pins, outside.bounds, {}), []);
+});
+
+test('The full drawing area includes rooms without doors and fields far from the focus', () => {
+  const far = {...outside, id: 'coast', bounds: [200, 30, 400, 90]};
+  const rooms = Array.from({length: 50}, (_, i) => ({...grave, id: 'room' + i}));
+  const tiles = [far, ...rooms, grave, outside];
+  const bounds = [50, 30, 213, 50], center = [80, 40];
+  assert.deepEqual(visibleSheets(tiles, bounds, center), [outside, ...rooms, grave, far]);
+  assert.deepEqual(visibleSheets(tiles, bounds, center, grave), [grave, outside, ...rooms, far]);
+  assert.deepEqual(visibleSheets(tiles, far.bounds, [300, 45], grave), [far]);
+});
+
+test('The royal and ashen capitals are mutually exclusive even when looking into another room', () => {
+  const royal = {...grave, id: 'm11_00_00_00'}, ashen = {...grave, id: 'm11_05_00_00'};
+  const plan = (...args) => visibleSheets([royal, ashen, grave], grave.bounds, [40, 42], ...args);
+  assert.deepEqual(plan(), [royal, grave]);
+  assert.deepEqual(plan(ashen, royal.id), [ashen, grave]);
+  assert.deepEqual(plan(grave, ashen.id), [grave, ashen]);
 });
