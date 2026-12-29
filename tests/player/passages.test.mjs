@@ -122,7 +122,7 @@ test('temporary passage checks follow a trip without entering cycle history', as
 });
 
 test('lift confirmations distinguish a first descent from a lower landing switch', () => {
-  for (const [id, action] of [['gelmir:entrance-lift-used', /从入口乘梯下行/], ['flag:10000514', /从下层启动/]]) {
+  for (const [id, action] of [['gelmir:entrance-lift-used', /从入口乘梯下行/], ['flag:10000514', /从下层启动/], ['flag:39200514', /从下层启动/]]) {
     const closed = passagePrompt({id, label: '升降机', open: false});
     assert.match(closed.action, action);
     assert.equal(closed.reminder, closed.text);
