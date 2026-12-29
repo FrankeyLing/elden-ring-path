@@ -195,7 +195,7 @@ export function graceNetwork(book, version, ids, policy) {
         if (current)
             walk.complete &&= current.complete;
         if (walk.complete && guided && paths.hint && [...seals].some(key => !facts.fulfilled.has(key))) {
-            const preview = paths.hint.range({ ...query, from: id, facts: { ...facts, fulfilled: seals } }, reverse);
+            const preview = paths.hint.range({ ...query, from: id, facts: { ...facts, fulfilled: new Set([...facts.fulfilled, ...seals]) } }, reverse);
             walk.complete = preview.complete;
             for (const key of preview.guided)
                 if (!guided.has(key) && !walk.costs.has(key) && !walk.conditional.has(key))
@@ -288,9 +288,9 @@ export function graceNetwork(book, version, ids, policy) {
         const result = missing ? { state: 'locked', gates: missing } : current;
         if (pending(pickup, world, opened))
             return result;
-        const waypoints = planners(world).hint?.path({ from, to, budget, preference: 'balanced',
+        const hint = planners(world).hint?.path({ from, to, budget, preference: 'balanced',
             facts: { version: version.rulesVersion, keys: 0, lit: new Set(), fulfilled: opened } }, missing ? undefined : seals, ends);
-        return waypoints ? { ...result, waypoints } : result;
+        return hint ? { ...result, ...hint } : result;
     }
     function direct(from, to, terrain) {
         const id = book.pairs[from]?.[to];
@@ -309,7 +309,8 @@ export function graceNetwork(book, version, ids, policy) {
         check(!terrain || (change && (terrain === 'crater' || terrain === 'intact')), 'terrain');
         return { state: 'available', edge: walks.get(change && terrain === 'crater' ? change[0] : id) };
     }
-    return { rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
+    const switches = (book.waypoints?.switches ?? []).map(({ flag, claim }) => ({ flag, claim }));
+    return { switches, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
         mayDivert: (id) => thresholds.has(id) || diversions.has(id),
         walkingEdges: (world) => planners(world).entries.values(),
         byId: (id) => walks.get(id),

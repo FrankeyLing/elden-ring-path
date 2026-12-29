@@ -167,7 +167,8 @@ export async function onward({edition, network, catalog, graces, directory, asse
     }
     return Object.keys(costs).length ? {...base, state: 'terrain', costs} : blocked;
   }
-  if (!middle.waypoints?.length && (path || middle.state !== 'locked')) return blocked;
+  if (!middle.waypoints?.length && (path || middle.state !== 'locked'))
+    return middle.blockedBy && !path ? {...blocked, blockedBy: middle.blockedBy} : blocked;
   if (needsTerrain) return chooseTerrain(null);
 
   // Report a shared seal once. A shorter alternative through another gate must

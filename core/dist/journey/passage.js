@@ -29,6 +29,7 @@ export function indexPassages(edges) {
         check(Number.isFinite(cost) && cost >= 0 && Number.isFinite(risk) && risk >= 0, id + '.cost');
         check(!unlock || (label(unlock.id) && Number.isSafeInteger(unlock.keys) && unlock.keys >= 0), id + '.keys');
         check(!conditions || (Array.isArray(conditions) && conditions.every(label)), id + '.conditions');
+        check(edge.disabledBy === undefined || label(edge.disabledBy), id + '.disabledBy');
         ids.add(id);
         const list = byStart.get(from) ?? [];
         list.push({ ...edge, kind: 'walk' });

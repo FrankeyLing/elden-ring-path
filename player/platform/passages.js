@@ -62,6 +62,12 @@ export function entranceFor(id) {
 }
 
 export function passagePrompt({id, label, open}) {
+  if (id === 'flag:21010500') return {
+    text: '保藏库六楼的机关已启动，巨人标本已升起。',
+    blocked: '巨人标本已经升起，从三楼走廊跳上标本通往四楼的路已断开。',
+    receipt: '本周目已领取珍珠龙徽护符＋３。若领取记录有误，请在护符攻略中撤销。',
+    action: open ? '撤销机关记录' : '确认已升起标本'
+  };
   if (id === 'session:solo-play') {
     const reminder = '请先结束多人联机，等雾墙消失后再通过。';
     return {text: open ? '本次行程已确认单人通行。' : reminder, reminder,

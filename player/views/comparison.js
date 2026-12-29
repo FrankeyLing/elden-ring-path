@@ -287,7 +287,16 @@ function readingLines(text) {
   return lines.join('\n');
 }
 
-function waypoints(page, points, crossing) {
+export function mechanism(block, rule, progress, blocked = false) {
+  const {text, action, blocked: reason, receipt} = passagePrompt({id: rule.flag, open: rule.active});
+  if (rule.active) block.append(node('p', blocked ? reason : text, 'passage-condition'));
+  // A receipt directly confirms the switch. Undo the receipt instead of writing a conflicting mark.
+  // 领取记录可以直接确认机关状态。玩家须从领取处撤销，以免两种记录冲突。
+  if (progress.value('claim', rule.claim)) block.append(node('p', receipt, 'trail-note'));
+  else block.append(button(action, 'mechanism', rule.flag, 'link'));
+}
+
+function waypoints(page, points, crossing, progress) {
   const block = node('section', '', 'waypoints');
   // A waypoint describes the leg leaving it. The last waypoint is only the arrival.
   // 每个途经点描述从该处出发的路段，终点没有下一段。
@@ -308,6 +317,9 @@ function waypoints(page, points, crossing) {
     if (instructions || mixed) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
     block.append(key);
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
+    const switches = new Map();
+    for (const point of legs) if (point.switch) switches.set(point.switch.flag, point.switch);
+    for (const rule of switches.values()) mechanism(block, rule, progress);
     block.append(node('small', crossing + (complete ? '按顺序前往下列地点。' : '标有「走法未核实」的路段可能无法通行。') +
         (walks ? '点“查看这段步行”可展开逐步指引。' : '')));
   } else block.append(node('small', crossing + '沿途只有地点记录，尚未核实能否按这个方向通行。'));
@@ -355,8 +367,9 @@ export function entranceNote(note, graces) {
   return box;
 }
 
-export function coverage(page, access, from, to, {crossing = '', transfer = false, graces} = {}) {
-  if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing);
+export function coverage(page, access, from, to, {crossing = '', transfer = false, graces, progress} = {}) {
+  if (access?.blockedBy) mechanism(page, access.blockedBy, progress, true);
+  else if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing, progress);
   else {
     const note = access?.isolated && graces && entranceFor(to.id);
     if (note) {
@@ -385,7 +398,7 @@ export function approaches(page, plan, context) {
   if (plan.access?.state === 'blocked') {
     const layers = [plan.origin, local].map(g => context.planes[g.position?.layer]);
     const crossing = layers.every(Boolean) && layers[0] !== layers[1] ? layers.join(' → ') + ' · ' : '';
-    coverage(page, plan.access, plan.origin, local, {crossing, transfer: plan.answers.travel.state === 'available'});
+    coverage(page, plan.access, plan.origin, local, {crossing, progress: context.progress, transfer: plan.answers.travel.state === 'available'});
     page.append(button('查看能步行到此处的起点', 'walking-origins', null, 'link'));
   }
 }

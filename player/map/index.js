@@ -61,6 +61,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     if (!plane || !width || !height) return;
     const b = visible(width, height), [cx, cy] = center(b);
     if (wheel) advanceWheel(performance.now(), b);
+    root.toggleAttribute('data-zooming', !!wheel);
     root.toggleAttribute('data-short', b.height < 214);
     root.toggleAttribute('data-compact', b.height < 156 && !inset.left);
     if (extent) scale = fittedScale(extent, b);

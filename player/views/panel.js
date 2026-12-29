@@ -7,7 +7,7 @@ import {sharePanel, sharedNotice} from './share.js';
 import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js';
 import {guidance, profile} from './landmarks.js';
 import {elevation} from './elevation.js';
-import {approaches, coverage, graceTravel, prerequisites} from './comparison.js';
+import {approaches, coverage, graceTravel, mechanism, prerequisites} from './comparison.js';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
@@ -36,9 +36,9 @@ export function explore(page, routes, origin) {
   page.append(featured, button('比较开局装备', 'classes', null, 'link'));
 }
 
-export function grace(page, detail, origin, hint, lit, graces) {
+export function grace(page, detail, origin, hint, progress, graces) {
   const {item, approach} = detail;
-  const mark = button(lit ? '取消点亮' : '登记为已点亮', 'toggle-grace', item.id, 'link');
+  const mark = button(progress.value('grace', item.id) ? '取消点亮' : '登记为已点亮', 'toggle-grace', item.id, 'link');
   if (!origin) {
     page.replaceChildren(...title(item.name, hint(item) + '  /  赐福', item.en));
     if (item.position) {
@@ -50,7 +50,7 @@ export function grace(page, detail, origin, hint, lit, graces) {
   } else {
     page.replaceChildren(itinerary(origin, item, {edit: button('换起点', 'graces'), note: hint(item)}));
     if (approach?.state === 'locked') {
-      if (approach.waypoints) coverage(page, approach, origin, item);
+      if (approach.waypoints) coverage(page, approach, origin, item, {progress});
       prerequisites(page, approach);
     } else if (approach?.state === 'available' || approach?.state === 'terrain') {
       const label = approach.state === 'terrain' ? '确认地形并查看步行路线' :
@@ -66,7 +66,7 @@ export function grace(page, detail, origin, hint, lit, graces) {
       page.append(node('p', info, 'secondary'));
     }
     if (approach?.state === 'blocked') {
-      coverage(page, approach, origin, item, {graces, transfer: detail.travel?.state === 'available'});
+      coverage(page, approach, origin, item, {progress, graces, transfer: detail.travel?.state === 'available'});
       if (approach.departures > 0)
         page.append(button('查看可步行的终点 · ' + approach.departures + ' 处', 'reachable', null, 'link'));
     }
@@ -221,9 +221,10 @@ function pickupRequirement(page, detail) {
   if (detail.requirement) page.append(node('p', detail.requirement, 'callout'));
 }
 
-export function interrupted(page, detail) {
+export function interrupted(page, detail, progress) {
   const {origin, item, continuation, site, reason} = detail;
-  page.replaceChildren(...title(item.name, departureLabel(origin), reason));
+  page.replaceChildren(...title(item.name, departureLabel(origin), detail.blockedBy ? '' : reason));
+  if (detail.blockedBy) coverage(page, detail, origin, item, {progress});
   pickupRequirement(page, detail);
   const local = origin.site.access.origin;
   if (!detail.noReturn && site.id !== local) page.append(button('查询能否返回出发赐福', 'item', local));
@@ -231,10 +232,10 @@ export function interrupted(page, detail) {
   page.append(actions(button('换终点', 'from-site', origin.id), button('取消起点', 'reset-origin', null, 'link')));
 }
 
-export function terrain(page, detail) {
+export function terrain(page, detail, progress) {
   page.replaceChildren(...title(detail.item.name, detail.fromSite ? '从取物点出发' : '赐福间步行', departureLabel(detail.origin)));
   pickupRequirement(page, detail);
-  if (detail.waypoints) coverage(page, detail, detail.origin, detail.item);
+  if (detail.waypoints) coverage(page, detail, detail.origin, detail.item, {progress});
   prerequisites(page, detail);
   if (detail.fromSite)
     page.append(actions(button('换终点', 'from-site', detail.origin.id), button('取消起点', 'reset-origin', null, 'link')));
@@ -332,7 +333,7 @@ function startGuide(page, steps, run) {
   page.append(keyPoints);
 }
 
-function collection(page, detail, progress) {
+function collection(page, detail, progress, access) {
   const {featured, item, set} = detail;
   if (set) {
     const group = actions();
@@ -350,7 +351,10 @@ function collection(page, detail, progress) {
   if (!featured) return;
   const card = featured.guide;
   if (card.summary) page.append(node('p', card.summary, 'secondary'));
-  if (card.gate) page.append(node('p', card.gate, 'callout warn'));
+  const covered = detail.switch && (access?.blockedBy?.flag === detail.switch.flag ||
+    access?.waypoints?.some(point => point.switch?.flag === detail.switch.flag));
+  if (card.gate && !covered && !detail.switch?.active) page.append(node('p', card.gate, 'callout warn'));
+  if (detail.switch && !covered) mechanism(page, detail.switch, progress);
   if (featured.return) page.append(node('p', '回程分 ' + featured.return.length + ' 段。青色线标出返程，重合路段以双向箭头标明。', 'callout'));
 }
 
@@ -395,7 +399,7 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     const access = walk.plan.access;
     if (access?.state === 'locked' && access.waypoints) {
       page.append(node('div', '可先绕行到「' + origin.name + '」，再按当地攻略取物。', 'secondary'));
-      coverage(page, access, walk.plan.origin, origin);
+      coverage(page, access, walk.plan.origin, origin, {progress});
     } else if (localOnly && walk.plan.origin.id !== origin.id) {
       page.append(node('div', '下方显示当地攻略，从「' + origin.name + '」开始，不含前段路程。', 'secondary'));
     }
@@ -407,7 +411,7 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     if (view.replanned) page.append(actions(button('已重新规划 · 返回原路线', 'back')));
     if (active == null) {
       todo(page, item, progress);
-      collection(page, detail, progress);
+      collection(page, detail, progress, walk.plan.access);
     }
   }
   const start = (walk.origin ?? origin).name;
@@ -426,7 +430,7 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) prerequisites(page, walk.plan.access?.local ?? walk.plan.access, site.access.meters);
-    if (compare) approaches(page, walk.plan, {steps, opened, planes, keys, pickupMeters: site.access.meters});
+    if (compare) approaches(page, walk.plan, {steps, opened, planes, progress, keys, pickupMeters: site.access.meters});
     page.append(node('p', (localOnly ? '当地路段 · ' : '') + '从「' + start + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
     if (chart) page.append(chart);

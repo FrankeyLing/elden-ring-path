@@ -78,7 +78,7 @@ export function bindClaims(previous, read) {
   };
 }
 
-export async function cycle({items, names, forms = [], graces, claims, previousClaims = new Map(), sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
+export async function cycle({items, names, forms = [], graces, claims, switches = [], previousClaims = new Map(), sites, mausoleums}, dataVersion, verify, legacy, preview = false) {
   const labels = new Map(names);
   const variants = new Map(forms);
   const grouped = new Set(forms.map(([, target]) => target.itemId));
@@ -90,6 +90,8 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
     grace: new Set(graces.map(grace => grace.id)), todo: new Set([...items, ...variants.keys()])};
   const opportunities = new Map(mausoleums.map(({id, items}) => [id, new Set(items)]));
   for (const id of tripChecks.keys()) keys.mechanism.delete(id);
+  for (const {flag, claim} of switches)
+    if (!keys.mechanism.has(flag) || !keys.claim.has(claim)) throw new Error('Invalid progress switch');
   const confirmed = new Set();
   const accepts = mark => {
     if (mark.kind === 'mausoleum') {
@@ -155,6 +157,11 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
   function marked(kind) {
     const ids = Object.values(shelf.store.state.view.records)
       .filter(row => row.kind === kind && read(kind, row.id) === true).map(row => row.id);
+    // A claimed reward proves activation for this cycle. Keep manual marks independent for undo.
+    // 领取记录可以证明本周目已启动机关。手动记录单独保存，撤销领取时不会误删。
+    if (kind === 'mechanism') for (const {flag, claim} of switches) {
+      if (awards.value(claim) === true && !ids.includes(flag)) ids.push(flag);
+    }
     return kind === 'claim' ? [...new Set(ids.map(awards.current).filter(Boolean))] : ids;
   }
 

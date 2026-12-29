@@ -517,6 +517,13 @@ function showEndpoints({origin, destination, site, item}, restore) {
   if (!restore && pins.length) map.fit(pins.map(pin => pin.point), {maxZoom: 3, padding: 58});
 }
 
+function switchAt(flag) {
+  if (current?.switch?.flag === flag) return current.switch;
+  const access = current?.blockedBy ? current : tripAccess(current) ?? lastWalk?.plan?.access;
+  return access?.blockedBy?.flag === flag ? access.blockedBy :
+    access?.waypoints?.find(point => point.switch?.flag === flag)?.switch;
+}
+
 function tripAccess(detail) {
   return detail?.waypoints ? detail : detail?.approach;
 }
@@ -608,8 +615,8 @@ async function showEntry(entry, task, retain) {
   } else if (location.page === 'shared' && !detail.shared) {
     unavailable(page, detail);
   } else if (['interrupted', 'terrain', 'locked', 'guided'].includes(detail?.state)) {
-    if (detail.state === 'interrupted') ui.interrupted(page, detail);
-    else ui.terrain(page, detail);
+    if (detail.state === 'interrupted') ui.interrupted(page, detail, progress);
+    else ui.terrain(page, detail, progress);
     if (trip) void previewTrip(detail, restore);
     else showEndpoints(detail, restore);
   } else if (detail?.state === 'unknown-form') {
@@ -627,7 +634,7 @@ async function showEntry(entry, task, retain) {
       if (points.length) map.fit(points, {maxZoom: 1.8, padding: 58});
     }
     map.highlight(g.id);
-    ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress.value('grace', g.id), graceById);
+    ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress, graceById);
     $('caption').textContent = location.origin ? '本次行程' : '地区赐福';
     aroundGrace(page, detail.groups, progress, session);
     if (detail.approach?.legs?.length || detail.approach?.preview?.length || detail.approach?.waypoints?.length)
@@ -751,7 +758,10 @@ function search(text, offset = 0, replace = false) {
 }
 
 function reportSave(status) {
-  if (current?.target && lastWalk) {
+  if (current?.switch && current.switch.active !== progress.opened().includes(current.switch.flag)) {
+    saveReading();
+    void render(session.current);
+  } else if (current?.target && lastWalk) {
     const y = page.scrollTop;
     showGuide(stepIndex(session.current, current));
     page.scrollTop = y;
@@ -931,16 +941,20 @@ async function act(action, id, element) {
         return visit({...target, ...current.target, mode: travelAvailable ? 'travel' : 'local',
           section: undefined}, {replanned: view.replanned}, true);
       return render(session.current);
+    case 'mechanism':
     case 'seal':
     case 'gate': {
       const gates = current?.gates ?? current?.approach?.gates ?? lastWalk?.plan.access?.gates ?? lastWalk?.plan.access?.local?.gates;
-      if (action === 'seal' ? gates?.some(g => g.id === id) : lastWalk?.steps.some(s => s.gate?.id === id)) {
+      const rule = action === 'mechanism' && switchAt(id);
+      const allowed = action === 'mechanism' ? rule && !progress.value('claim', rule.claim) :
+        action === 'seal' ? gates?.some(g => g.id === id) : lastWalk?.steps.some(s => s.gate?.id === id);
+      if (allowed) {
         const task = revision;
         const {status} = await progress.change('mechanism', id);
         if (task !== revision) return;
         // Fit the unlocked walk without overwriting the previous trip’s view.
         // 解锁后按本段轨迹缩放，返回时保留原行程的视野。
-        if (action === 'seal' && current.state === 'locked') {
+        if (rule || (action === 'seal' && current.state === 'locked')) {
           clearTimeout(scrollTimer);
           session.remember({camera: undefined, scrollTop: page.scrollTop});
         } else saveReading();
@@ -1217,7 +1231,8 @@ async function start() {
   progress.shelf.events.addEventListener('invalidate', async () => {
     if (progress.store.state.pending || progress.store.state.busy) return;
     await progress.store.refresh();
-    if ((current?.target && lastWalk) || current?.choices || continuation || nearby) {
+    if ((current?.target && lastWalk) || current?.choices || continuation || nearby ||
+        current?.approach || current?.waypoints || current?.blockedBy) {
       saveReading();
       await render(session.current);
     }

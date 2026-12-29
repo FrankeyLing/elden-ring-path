@@ -48,7 +48,7 @@ async function loadIndex(signal) {
   connections = createConnections(edition, catalog, directory.sites, graph);
   return {graces: data.graces, items: data.items.map(row => row.id), names: data.items.map(row => [row.id, row.name]),
     forms: data.items.flatMap(({id}) => catalog.forms(id).map(({name, todoId}) => [todoId, {itemId: id, form: name}])),
-    claims: catalog.claimIds(), previousClaims: catalog.previousClaims,
+    switches: graph.switches, claims: catalog.claimIds(), previousClaims: catalog.previousClaims,
     sites: [...directory.sites.keys()], mausoleums: catalog.mausoleums(), counts: directory.counts(),
     featured: book.featured, entries: book.entries};
 }
@@ -107,8 +107,10 @@ async function detail({itemId, offset, selection, form, ...requested}, signal) {
     ({...need, name: catalog.named(need.itemId).name}));
   grant.notice = guide.notices?.[route];
   const reward = source.details?.rewards.find(r => r.itemId === itemId);
+  const rule = network.switches.find(row => row.claim === result.value.recordId);
   return {state: 'resolved', item: catalog.atSite(itemId, site.siteId), grant, reward, target, site, set, stages,
     recordId: result.value.recordId, origin: catalog.grace(site.access.origin),
+    ...(rule && {switch: {...rule, active: selection.opened.includes(rule.flag)}}),
     featured: book.bySite.get(site.siteId)};
 }
 

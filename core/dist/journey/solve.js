@@ -63,6 +63,8 @@ export function createPlanner(edges, rules) {
                     if (sensitive.has(edge.to) && base.route.some(s => s.from === edge.to))
                         return;
                     const has = (id) => facts.fulfilled.has(id) || base.opened.includes(id);
+                    if (edge.disabledBy && has(edge.disabledBy))
+                        return;
                     const condition = edge.conditions?.find(id => !has(id));
                     if (condition) {
                         gates.add(condition);
