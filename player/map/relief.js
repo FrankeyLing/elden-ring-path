@@ -1,4 +1,4 @@
-import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, smooth} from './sheets.js';
+import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, visibleSheets} from './sheets.js';
 import {rulerLeft} from './marks.js';
 import {crossesDoorway, doorwayView, passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
@@ -15,7 +15,8 @@ function controls(root, change) {
   ruler.hidden = true;
   root.append(bar, ruler);
   let previous, rulerWidth;
-  bar.onchange = () => change(level.value);
+  level.onchange = () => change(level.value);
+  style.onchange = () => change();
   return {
     update(options, current, indoor, scale, enabled) {
       bar.hidden = !enabled || (!indoor && options.length <= 1);
@@ -59,7 +60,7 @@ export function createRelief(root, request, paint) {
   root.querySelector('.erm-marks').before(surface);
   const ctx = surface.getContext('bitmaprenderer');
   if (!ctx) return;
-  const tool = controls(root, id => { choice = id; paint(); });
+  const tool = controls(root, id => { choice = id ?? choice; paint(); });
   let cache, index, loading, retry = 0, disabled = false, plane, source, rows;
   let context = {}, choice, plate, scope, debounce, lastPaint = 0;
   let doors, preview;
@@ -126,26 +127,26 @@ export function createRelief(root, request, paint) {
     const indoor = sheet?.kind === 'scene';
     const w = width / scale, h = height / scale;
     const left = -x / scale, top = -y / scale, right = left + w, bottom = top + h;
-    const extent = t => distanceTo(center, t.bounds);
-    const nearby = sheet ? [sheet] : rows.filter(t => {
-      const [l, u, r, b] = t.bounds;
-      return t.kind !== 'scene' && l <= right + 140 && r >= left - 140 && u <= bottom + 140 && b >= top - 140;
-    }).sort((a, b) => extent(a) - extent(b)).slice(0, 48);
+    const bounds = [left - .1 * w, top - .1 * h, right + .1 * w, bottom + .1 * h];
+    const nearby = visibleSheets(rows, bounds, center, sheet, here.scene);
     if (!nearby.length) return hide();
-    const opacity = fadeAt(native) * (sheet ? 1 - smooth(extent(sheet) / 90) : 1);
-    const options = heightOptions(here, sheet, nearby.slice(0, 4));
+    const opacity = fadeAt(native);
+    const fields = nearby.filter(t => t.kind !== 'scene');
+    // A marker is directional. Show only the face on the side the player is exploring.
+    // 门形标记具有方向，只显示玩家正在查看的这一侧。
+    const primary = sheet ? [sheet] : fields.length ? fields : nearby;
+    const options = heightOptions(here, sheet, primary.slice(0, 4));
     const selected = options.find(o => o.id === choice) ?? options[0];
-    const pins = nearby.flatMap(t => doors.get(t.id) ?? []);
-    const view = doorwayView(rows, nearby, pins, [left - .1 * w, top - .1 * h, right + .1 * w, bottom + .1 * h], selected);
-    const tiles = cache.visible(view.tiles);
-    const loaded = new Set(tiles.map(t => t.id));
-    const ready = nearby.some(tile => loaded.has(tile.id));
-    const windows = view.windows.filter(win => loaded.has(win.from) && loaded.has(win.scene));
-    const cool = tool.update(options, selected.id, indoor || windows.length > 0, scale, opacity > .12 && ready);
+    const pins = primary.flatMap(t => doors.get(t.id) ?? []);
+    const tiles = cache.visible(nearby);
+    const ready = tiles.length > 0;
+    const windows = doorwayView(tiles, pins, bounds, selected);
+    const cool = tool.update(options, selected.id, nearby.some(t => t.kind === 'scene'), scale, opacity > .12 && ready);
+    const foreground = indoor && (preview || here.anchor || choice != null) ? sheet.id : undefined;
     const markers = opacity > .35 ? pins : [];
     const {low, high} = selected;
-    scope = [id, source, sheet?.id, indoor && cool, selected.id, low, high].join(':');
-    const signature = [cool, ...tiles.map(t => t.id).sort(), ...windows.map(win => win.center)].join(',');
+    scope = [id, source, sheet?.id, foreground, indoor && cool, selected.id, low, high].join(':');
+    const signature = [cool, ...tiles.map(t => t.id).sort(), ...windows.map(win => win.link)].join(',');
     // The next frame must still be rendered even when the old view can bridge the wait.
     // 暂留旧图时照常请求新图，绘制完成后原位接替。
     const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
@@ -171,9 +172,9 @@ export function createRelief(root, request, paint) {
     if (covered && plate.scope === scope && plate.signature === signature) return markers;
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
-      scale: resolution, tiles, windows, cool, indoor, low, high, scope, signature, source, automatic};
+      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, signature, source, automatic};
     const age = performance.now() - lastPaint;
-    if (plate?.scope !== scope || age > 100 || tiles.length === view.tiles.length) cache.draw(latest);
+    if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
     else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
     return markers;
   }
