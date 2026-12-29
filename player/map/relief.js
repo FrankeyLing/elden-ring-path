@@ -1,6 +1,6 @@
 import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, smooth} from './sheets.js';
 import {rulerLeft} from './marks.js';
-import {doorwayView, passages} from './passages.js';
+import {crossesDoorway, doorwayView, passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
 
 function controls(root, change) {
@@ -146,7 +146,15 @@ export function createRelief(root, request, paint) {
     const {low, high} = selected;
     scope = [id, source, sheet?.id, indoor && cool, selected.id, low, high].join(':');
     const signature = [cool, ...tiles.map(t => t.id).sort(), ...windows.map(win => win.center)].join(',');
-    surface.hidden = !opacity || plate?.scope !== scope;
+    // The next frame must still be rendered even when the old view can bridge the wait.
+    // 暂留旧图时照常请求新图，绘制完成后原位接替。
+    const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
+    const resolution = scale * ratio;
+    const covered = covers(plate, {left, top, right, bottom, scale: resolution});
+    const automatic = choice == null;
+    const crossing = covered && !surface.hidden && automatic && plate.automatic &&
+      plate.source === source && plate.cool === cool && crossesDoorway(plate.windows, windows, center);
+    surface.hidden = !opacity || (plate?.scope !== scope && !crossing);
     if (!surface.hidden) {
       surface.style.transform = 'translate(' + (x + plate.left * scale) + 'px,' + (y + plate.top * scale) +
         'px) scale(' + scale / plate.scale + ')';
@@ -160,15 +168,10 @@ export function createRelief(root, request, paint) {
     }
     if (!ready || opacity === 0) return markers;
 
-    // Keep a border for small pans and cap the pixel budget on high-density screens.
-    // 四周预留平移余量，高分屏限制离屏画布的总像素。
-    const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
-    const resolution = scale * ratio;
-    if (plate?.scope === scope && plate.signature === signature &&
-        covers(plate, {left, top, right, bottom, scale: resolution})) return markers;
+    if (covered && plate.scope === scope && plate.signature === signature) return markers;
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
-      scale: resolution, tiles, windows, cool, indoor, low, high, scope, signature};
+      scale: resolution, tiles, windows, cool, indoor, low, high, scope, signature, source, automatic};
     const age = performance.now() - lastPaint;
     if (plate?.scope !== scope || age > 100 || tiles.length === view.tiles.length) cache.draw(latest);
     else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
