@@ -181,10 +181,18 @@ export function itineraryOverlay(points, loaded = new Map()) {
     const start = endpoint(point, point.trails?.before, false);
     const end = endpoint(next, point.trails?.after, true);
     const label = number + ' · ' + start.name + ' → ' + end.name;
-    pins.push({id: 'directions:' + index, kind: 'directions', count: number,
-      label: start.position ? label : label + '（从上一处标记接续）', ...(start.position ?? position)});
-    if (start.position && end.position?.layer === start.position.layer)
-      lines.push({kind: 'directions', layer: start.position.layer, points: [start.position.point, end.position.point]});
+    const pin = {id: 'directions:' + index, kind: 'directions', count: number,
+      label: start.position ? label : label + '（从上一处标记接续）', ...(start.position ?? position)};
+    pins.push(pin);
+    if (start.position && end.position?.layer === start.position.layer) {
+      const line = {kind: 'directions', layer: start.position.layer, points: [start.position.point, end.position.point]};
+      lines.push(line);
+      // A failed download leaves a coarse bearing. Never zoom in on a substituted endpoint.
+      // 下载失败时只保留概略方向，避免把临时代用的端点当成精确位置放大。
+      const {before, after} = point.trails ?? {};
+      if ((!before || loaded.has(before)) && (!after || loaded.has(after)))
+        pin.gap = {line, end: end.name, index};
+    }
   }
   return {lines, pins};
 }

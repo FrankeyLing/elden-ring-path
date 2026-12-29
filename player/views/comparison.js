@@ -4,16 +4,16 @@ import {actions, button, node} from './elements.js';
 const locations = new WeakMap();
 
 function indicate(control, selected) {
-  const {place, caption} = locations.get(control);
+  const {caption, label} = locations.get(control);
   control.textContent = selected ? '返回' : caption;
-  control.setAttribute('aria-label', selected ? '返回行程地图' : '在地图上定位「' + place.name + '」');
+  control.setAttribute('aria-label', selected ? '返回行程地图' : label);
   control.setAttribute('aria-pressed', String(selected));
 }
 
 function locator(place, caption = '定位') {
   if (!place.position) return;
   const control = button('', 'waypoint', place.id);
-  locations.set(control, {place, caption});
+  locations.set(control, {place, caption, label: '在地图上定位「' + place.name + '」'});
   indicate(control, false);
   return control;
 }
@@ -28,20 +28,46 @@ export function waypointPreview({page, map, setPlane}) {
     if (restore && saved && saved.view.plane === map.camera()?.plane) saved.restore();
     active = saved = undefined;
   }
+  function showGaps({pins, lines}) {
+    for (const pin of pins) {
+      if (!pin.gap) continue;
+      const row = page.querySelector('.waypoints li[data-leg="' + pin.gap.index + '"]');
+      if (!row) continue;
+      let control = row.querySelector('.gap-preview');
+      if (!control) {
+        control = button('', 'waypoint', pin.id, 'gap-preview');
+        row.append(control);
+      }
+      locations.set(control, {pin, lines, caption: '放大这段虚线', label: '放大第 ' + pin.count + ' 段虚线'});
+      indicate(control, control === active);
+    }
+  }
   async function toggle(control) {
     const target = locations.get(control);
     if (!target || !page.contains(control)) return;
-    const {id, name, position} = target.place;
+    const layer = target.pin?.layer ?? target.place.position.layer;
     const task = ++sequence;
     const original = saved ?? map.bookmark();
     const returning = control === active;
-    await setPlane(returning ? original.view.plane : position.layer);
+    await setPlane(returning ? original.view.plane : layer);
     if (task !== sequence || !page.contains(control)) return;
     clear(false);
     if (returning) return original.restore();
     saved = original;
     active = control;
     indicate(active, true);
+    if (target.pin) {
+      // Fit the very same line as the overview. Keep its approaches visible for orientation.
+      // 直接用总览的虚线两端取景，保留附近的实线供玩家辨认方向。
+      const {gap, id} = target.pin;
+      const end = {id: 'waypoint:' + id, kind: 'end', label: gap.end, point: gap.line.points[1]};
+      map.setLines(target.lines.filter(line => line.layer === layer));
+      map.setPins([target.pin, end]);
+      map.highlight(id);
+      map.fit(gap.line.points, {padding: 68, maxZoom: 42});
+      return;
+    }
+    const {id, name, position} = target.place;
     const pin = 'waypoint:' + id;
     const kind = target.place.kind === 'grace' ? 'grace' : 'landmark';
     map.setLines([]);
@@ -49,7 +75,7 @@ export function waypointPreview({page, map, setPlane}) {
     map.highlight(pin);
     map.focus(position.point, 1.8);
   }
-  return {toggle, clear, camera: () => saved?.view ?? map.camera(), locating: () => !!saved};
+  return {toggle, clear, showGaps, camera: () => saved?.view ?? map.camera(), locating: () => !!saved};
 }
 
 const reasons = {
