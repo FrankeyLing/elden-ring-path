@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {gateIds, graceNetwork} from '../../core/dist/journey/index.js';
-import {gateStatus, onward} from '../../player/platform/onward.js';
+import {directGateHints, gateStatus, onward} from '../../player/platform/onward.js';
 import {terrainChoices} from '../../player/views/comparison.js';
 
 const [door, seal] = gateIds();
@@ -102,4 +102,27 @@ test('a gate shared by terrain variants cannot disappear before the world is sel
   const result = await plan([door, seal], 'intact');
   assert.equal(result.meters, 30);
   assert(result.gates.every(gate => gate.open));
+});
+
+test('the directory names only an outstanding gate on the chosen side of a direct walk', () => {
+  const version = {snapshotId: 'd'.repeat(64), rulesVersion: 'test'};
+  const entrance = 'flag:1034450570';
+  const graph = graceNetwork({schema: 1, ...version, crater: {},
+    pairs: {woods: {cave: 'in'}, cave: {woods: 'out'}},
+    routes: {in: ['woods', 'cave', 146, 0], out: ['cave', 'woods', 146, 0]},
+    restrictions: {terrain: {}, gates: {in: [entrance], out: [door, seal]}}},
+    version, ['woods', 'cave'], null);
+  const options = {budget: 100, preference: 'balanced',
+    facts: {version: 'test', lit: new Set(), keys: 0, fulfilled: new Set()}};
+  function hints(anchor, reverse) {
+    const reach = graph.range(anchor, reverse, options);
+    return directGateHints(graph, anchor, reverse, reach, options);
+  }
+  assert.match(hints('cave', true).get('woods'), /两把石剑钥匙/);
+  assert.match(hints('woods', false).get('cave'), /两把石剑钥匙/);
+  assert.equal(hints('cave', false).size, 0);
+  options.facts.fulfilled.add(entrance);
+  assert.equal(hints('cave', true).size, 0);
+  options.facts.fulfilled.add(door);
+  assert.equal(hints('cave', false).get('woods'), gateStatus([seal], new Set())[0].label);
 });

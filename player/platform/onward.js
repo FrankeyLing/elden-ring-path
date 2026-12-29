@@ -8,6 +8,22 @@ export function gateStatus(ids, opened) {
   return [...new Set(ids)].map(id => ({id, label: labels.get(id), open: opened.has(id)}));
 }
 
+// Name the seal only for a direct walk with one unresolved gate. Longer trips can take different paths.
+// 直达路线只有一道未确认的封印时才显示名称。多段行程可能绕行。
+export function directGateHints(graph, anchor, reverse, reach, {facts, world}) {
+  const hints = new Map();
+  if (!reach.complete) return hints;
+  for (const other of reach.conditional) {
+    const route = reverse ? graph.direct(other, anchor) : graph.direct(anchor, other);
+    if (route?.state !== 'available' || !route.edge.conditions) continue;
+    const missing = route.edge.conditions.filter(id => !facts.fulfilled.has(id));
+    if (missing.length !== 1) continue;
+    const terrain = graph.requirements(route.edge.id).terrain;
+    if (!terrain || terrain === world) hints.set(other, labels.get(missing[0]));
+  }
+  return hints;
+}
+
 // Earlier links identify the site alone. Keep a selected drop only if it belongs to this site.
 // 旧链接只登记地点。交换起终点时，仅保留该地点确实提供的物品。
 export function departureSite(catalog, id, selected) {
