@@ -621,6 +621,10 @@ async function showEntry(entry, task, retain) {
     else ui.terrain(page, detail, progress);
     if (trip) void previewTrip(detail, restore);
     else showEndpoints(detail, restore);
+  } else if (detail?.state === 'other-capital') {
+    page.replaceChildren(...ui.title(detail.item.name, detail.site.name,
+      '这条取物路线经过另一阶段的王城。请核对本周目的王城化灰进度。'),
+      ui.actions(ui.button('本周目', 'cycle'), ui.button('返回', 'back')));
   } else if (detail?.state === 'unknown-form') {
     page.replaceChildren(ui.node('p', '找不到链接指定的物品款式。'),
       ui.button('重新选择款式', 'item', detail.alternative));

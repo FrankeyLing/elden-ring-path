@@ -225,7 +225,8 @@ export function graceDirectory({page, progress, waypoint, graces, counts, map, r
   async function load(refresh = false) {
     const {location, view} = session.current;
     const action = selection();
-    const query = {term: search.value, area: area.value, layer: layer === 'all' ? undefined : layer,
+    const query = {term: search.value, area: area.value, opened: progress.marked('mechanism'),
+      layer: layer === 'all' ? undefined : layer,
       walkable: !anchor && !walkable.hidden && view.walkable, from: location.depart};
     const token = ++revision;
     if (!refresh) {
