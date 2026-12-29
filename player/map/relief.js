@@ -1,6 +1,6 @@
 import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, smooth} from './sheets.js';
 import {rulerLeft} from './marks.js';
-import {passages} from './passages.js';
+import {doorwayView, passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
 
 function controls(root, change) {
@@ -70,6 +70,7 @@ export function createRelief(root, request, paint) {
     scope = undefined;
     cache?.visible([]);
     delete root.dataset.relief;
+    delete root.dataset.doorways;
   }
   function destroy() {
     disabled = true;
@@ -131,23 +132,33 @@ export function createRelief(root, request, paint) {
       return t.kind !== 'scene' && l <= right + 140 && r >= left - 140 && u <= bottom + 140 && b >= top - 140;
     }).sort((a, b) => extent(a) - extent(b)).slice(0, 48);
     if (!nearby.length) return hide();
-    const tiles = cache.visible(nearby);
     const opacity = fadeAt(native) * (sheet ? 1 - smooth(extent(sheet) / 90) : 1);
     const options = heightOptions(here, sheet, nearby.slice(0, 4));
     const selected = options.find(o => o.id === choice) ?? options[0];
-    const cool = tool.update(options, selected.id, indoor, scale, opacity > .12 && tiles.length > 0);
-    const markers = opacity > .35 ? nearby.flatMap(t => doors.get(t.id) ?? []) : [];
+    const pins = nearby.flatMap(t => doors.get(t.id) ?? []);
+    const view = doorwayView(rows, nearby, pins, [left - .1 * w, top - .1 * h, right + .1 * w, bottom + .1 * h], selected);
+    const tiles = cache.visible(view.tiles);
+    const loaded = new Set(tiles.map(t => t.id));
+    const ready = nearby.some(tile => loaded.has(tile.id));
+    const windows = view.windows.filter(win => loaded.has(win.from) && loaded.has(win.scene));
+    const cool = tool.update(options, selected.id, indoor || windows.length > 0, scale, opacity > .12 && ready);
+    const markers = opacity > .35 ? pins : [];
     const {low, high} = selected;
-    scope = [id, source, sheet?.id, cool, selected.id, low, high].join(':');
-    const signature = tiles.map(t => t.id).sort().join(',');
+    scope = [id, source, sheet?.id, indoor && cool, selected.id, low, high].join(':');
+    const signature = [cool, ...tiles.map(t => t.id).sort(), ...windows.map(win => win.center)].join(',');
     surface.hidden = !opacity || plate?.scope !== scope;
     if (!surface.hidden) {
       surface.style.transform = 'translate(' + (x + plate.left * scale) + 'px,' + (y + plate.top * scale) +
         'px) scale(' + scale / plate.scale + ')';
       surface.style.opacity = opacity;
-      root.dataset.relief = cool ? 'survey' : 'paper';
-    } else delete root.dataset.relief;
-    if (!tiles.length || opacity === 0) return markers;
+      root.dataset.relief = plate.indoor && plate.cool ? 'survey' : 'paper';
+      if (plate.windows.length) root.dataset.doorways = String(plate.windows.length);
+      else delete root.dataset.doorways;
+    } else {
+      delete root.dataset.relief;
+      delete root.dataset.doorways;
+    }
+    if (!ready || opacity === 0) return markers;
 
     // Keep a border for small pans and cap the pixel budget on high-density screens.
     // 四周预留平移余量，高分屏限制离屏画布的总像素。
@@ -157,9 +168,9 @@ export function createRelief(root, request, paint) {
         covers(plate, {left, top, right, bottom, scale: resolution})) return markers;
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
-      scale: resolution, tiles, cool, indoor, low, high, scope, signature};
+      scale: resolution, tiles, windows, cool, indoor, low, high, scope, signature};
     const age = performance.now() - lastPaint;
-    if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
+    if (plate?.scope !== scope || age > 100 || tiles.length === view.tiles.length) cache.draw(latest);
     else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
     return markers;
   }
@@ -167,7 +178,7 @@ export function createRelief(root, request, paint) {
     update, destroy, placeRuler: tool.placeRuler,
     preview(target) {
       preview = target;
-      choice = 'all';
+      choice = undefined;
       paint();
     },
     focus(next) {
