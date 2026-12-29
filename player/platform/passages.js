@@ -7,6 +7,7 @@ export const tripChecks = new Map([
   ['session:solo-play', [
     'grace_volcano_manor_main_subterranean_inquisition_chamber',
     'grace_farum_dragon_temple_lift',
+    'grace_mountaintops_main_cave_of_forlorn',
   ]],
 ]);
 
@@ -66,14 +67,25 @@ export function passagePrompt({id, label, open}) {
     return {text: open ? '本次行程已确认单人通行。' : reminder, reminder,
       action: open ? '本次已结束联机 · 撤销确认' : '确认当前没有多人联机'};
   }
+  if (id === 'flag:18000850') {
+    const reminder = '从求学洞窟走回漂流墓地时，请先击败教学首领，等战场雾门消失。';
+    return {text: open ? '求学洞窟的战场已解封。' : reminder, reminder,
+      action: open ? '已击败教学首领 · 撤销' : '确认已击败教学首领'};
+  }
+  if (id === 'flag:18000542') {
+    const reminder = '请确认本周目已从教学坑一侧打开通往漂流墓地的双扇门。';
+    return {text: open ? '教学坑的双扇门已打开。' : reminder, reminder,
+      action: open ? '双扇门已打开 · 撤销' : '确认已从教学坑一侧开门'};
+  }
   if (id === 'flag:1042368540') {
     const reminder = '请先确认漂流墓地升降机上方的石门已经打开。';
     return {text: open ? '漂流墓地的石门已打开。' : reminder, reminder,
       action: open ? '石门已打开 · 撤销' : '确认石门已打开'};
   }
-  if (id === 'flag:13000570') {
-    const reminder = '首次前往龙教堂升降机时，请用两把石剑钥匙解除入口封印。';
-    return {text: open ? '龙教堂升降机的入口已解封。' : reminder, reminder,
+  if (id === 'flag:13000570' || id === 'flag:1050560570') {
+    const place = id === 'flag:13000570' ? '龙教堂升降机' : '安身洞窟';
+    const reminder = `首次前往${place}时，请用两把石剑钥匙解除入口封印。`;
+    return {text: open ? `${place}的入口已解封。` : reminder, reminder,
       action: open ? '入口已解封 · 撤销' : '确认已解除入口封印'};
   }
   if (id === 'flag:16008546') {
