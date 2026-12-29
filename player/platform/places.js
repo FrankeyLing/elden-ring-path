@@ -73,8 +73,13 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
   const costs = reach?.costs;
   const current = site => !graph.unavailable?.(site.access.origin, site.access.routeId);
   const ready = site => current(site) && !graph.pending(site.access.routeId, world, facts.fulfilled);
+  const terrainOf = site => graph.requirements(site.access.routeId).terrain;
   const batch = catalog.choicePage(item.id, filters, offset, 30, {
     groupScenes: true,
+    matchesScene: world && (site => {
+      const terrain = terrainOf(site);
+      return !terrain || terrain === world;
+    }),
     usedMausoleums: new Set(selection.used),
     excludeClaims: unclaimed ? new Set([...claims, ...selection.used]) : undefined,
     origins: origins && origin ? new Set([origin]) : undefined,
@@ -86,7 +91,7 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
   const describe = ({target, site, source, recordId}) => ({
     target, site, recordId, method: source.method, title: source.title, origin: catalog.grace(site.access.origin),
     form: !filters.form && catalog.forms(item.id).length ? catalog.atSite(item.id, site.siteId).name : undefined,
-    terrain: site.sameSpot ? graph.requirements(site.access.routeId).terrain : undefined,
+    terrain: site.sameSpot ? terrainOf(site) : undefined,
     hint: hints.get(site.siteId), approach: ready(site) ? costs?.get(site.access.origin) : undefined,
   });
   const choices = batch.rows.map(row => row.alternatives

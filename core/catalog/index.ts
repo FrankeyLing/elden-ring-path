@@ -14,6 +14,7 @@ export {craftPlan, recordId, selectStartingKit, type Material} from './methods.j
 export type Filters = Readonly<{kind?: string; layer?: Layer; method?: string; area?: string; form?: string}>;
 export type Availability = Readonly<{
   groupScenes?: boolean;
+  matchesScene?: (site: Site) => boolean;
   usedMausoleums?: ReadonlySet<string>;
   excludeClaims?: ReadonlySet<string>;
   origins?: ReadonlySet<string>;
@@ -199,7 +200,13 @@ export function createCatalog(data: Document, snapshot: string, audience: Docume
     const used = availability.usedMausoleums;
     const rank = ({source, site}: Location) =>
       site.mausoleumId && used?.has(site.mausoleumId) ? 1 : order(itemId, source);
-    const ranked = approaches || used?.size ? [...rows].sort((a, b) => rank(a) - rank(b)
+    // Rank compatible scenes first so grouping and pagination use the same route.
+    // 优先排列符合当前地形的走法，以便合并同址和分页时使用同一条路线。
+    const match = availability.groupScenes ? availability.matchesScene : undefined;
+    const otherScenes = match && new Set(rows.filter(({site}) => site.sameSpot && !match(site)));
+    const mismatch = (row: Location) => otherScenes?.has(row) ? 1 : 0;
+    const ranked = approaches || used?.size || otherScenes?.size ? [...rows].sort((a, b) => rank(a) - rank(b)
+      || mismatch(a) - mismatch(b)
       || totalWalk(a) - totalWalk(b) || byDistance(a, b)) : rows;
     // Filter and rank before grouping. A different approach may win when the player changes origin.
     // 先筛选和排序，再合并同址场景。改换起点后，较近的走法可能随之变化。
