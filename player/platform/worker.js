@@ -179,7 +179,7 @@ function inspectWalk(graph, from, to, world, opened, {pickup, ends, segment = fa
 function graceWalk(graph, from, to, {world, opened, ends}, pickup) {
   const facts = new Set(opened);
   const walk = inspectWalk(graph, from, to, world, facts, {pickup, ends});
-  if (walk.gates) walk.gates = gateStatus(walk.gates, facts);
+  if (walk.gates) walk.gates = gateStatus(walk.gates, facts, walk.legs ?? walk.preview, walkNotices);
   if (walk.waypoints) walk.waypoints = walk.waypoints.map((point, index, points) => {
     const place = point.name ? point : {...catalog.grace(point.id), ...point};
     const next = points[index + 1]?.id;
@@ -219,7 +219,7 @@ async function march({routeId, depart, origin: start, destination, world, then, 
       return {state: 'terrain', origin, item, costs: {intact: route.intact.cost, crater: route.crater?.cost}};
     if (route.state === 'available' && world) return {state: 'missing'};
     const edge = route.state === 'available' ? route.edge : route[world];
-    const gates = edge.conditions && gateStatus(edge.conditions, new Set(opened));
+    const gates = edge.conditions && gateStatus(edge.conditions, new Set(opened), [edge], walkNotices);
     if (gates?.some(g => !g.open)) return {state: 'locked', origin, item, gates};
     walk = {meters: edge.cost, legs: [edge], gates};
   } else {

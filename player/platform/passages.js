@@ -1,3 +1,10 @@
+// A landing can break and a multiplayer barrier can return during the same cycle.
+// 石板可能塌陷，联机雾墙也可能重现。这些状态只在当前行程内有效。
+export const tripChecks = new Map([
+  ['frenzied-flame:floor-intact', 'grace_leyndell_royal_capital_subterranean_shunning_grounds_frenzied_flame_proscription'],
+  ['session:solo-play', 'grace_volcano_manor_main_subterranean_inquisition_chamber'],
+]);
+
 // Explain a verified way in without creating a walking edge or changing progress.
 // 只说明已核实的进入方式，保留步行路网和玩家进度。
 const entrances = new Map([
@@ -9,6 +16,11 @@ const entrances = new Map([
     title: '穿过黄金雾',
     text: '从灰城的艾尔登宝座走向黄金雾。击败拉达冈和艾尔登之兽后，赐福就会出现在濒毁玛莉卡附近。',
     start: 'grace_ashen_elden_throne',
+  }],
+  ['grace_limgrave_stormhill_divine_tower_of_limgrave', {
+    title: '从断桥尽头传送到塔外',
+    text: '先击败“接肢”葛瑞克，取得葛瑞克的大卢恩。从「宁姆格福神授塔（桥上）」沿桥走到断桥尽头，使用传送门到达塔外。带着大卢恩推开塔门，乘升降机上行，出梯后继续往前走到赐福。',
+    start: 'grace_limgrave_stormhill_limgrave_tower_bridge',
   }],
   ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', {
     title: '使用神授桥的传送门',
@@ -28,6 +40,11 @@ const entrances = new Map([
     title: '从归还塔传送',
     text: '灰城的神授桥升降机已经停用。前往啜泣半岛的归还塔，打开塔顶的传送宝箱。',
   }],
+  ['grace_scadu_altus_main_behind_the_fort_of_reprimand', {
+    title: '从城前镇骑灵马借气流上崖',
+    text: '从城前镇一侧找崖下的两股气流。若第一股气流被封印，可到气流东偏北约 35 米的坡上击碎石堆。两次起跳之间要经过岩台，起跳和落脚处尚未核实。',
+    start: 'grace_castle_front',
+  }],
   ['grace_deep_siofra_well', {
     title: '从希芙拉河乘升降机',
     text: '从地下的希芙拉河沿河往北，在出口井下方用两把石剑钥匙解除石像封印，再乘升降机回到桂奥尔龙墓。',
@@ -39,6 +56,31 @@ export function entranceFor(id) {
 }
 
 export function passagePrompt({id, label, open}) {
+  if (id === 'session:solo-play') {
+    const reminder = '请先结束多人联机。下层通道的雾墙消失后才可以跳下去。';
+    return {text: open ? '本次行程已确认单人通行。' : reminder, reminder,
+      action: open ? '本次已结束联机 · 撤销确认' : '确认当前没有多人联机'};
+  }
+  if (id === 'flag:16008546') {
+    const reminder = '返回前请确认已从迎宾厅内侧推开露台门。长梯上方无法从外侧开门。';
+    return {text: open ? '迎宾厅的露台门已打开。' : reminder, reminder,
+      action: open ? '露台门已打开 · 撤销' : '确认已从迎宾厅内侧开门'};
+  }
+  if (id === 'flag:35000800') {
+    const reminder = '请先在弃置恶兆的大教堂击败“恶兆之子”蒙格。';
+    return {text: open ? '大教堂的战场已解封。' : reminder, reminder,
+      action: open ? '已击败蒙格 · 撤销' : '确认已击败蒙格'};
+  }
+  if (id === 'flag:35000504') {
+    const reminder = '请确认大教堂暗道内的封印已消失。如果封印挡路，请先在王城击败赐福王蒙葛特。';
+    return {text: open ? '大教堂的暗道已经解封。' : reminder, reminder,
+      action: open ? '暗道已解封 · 撤销' : '确认蒙葛特封印已解除'};
+  }
+  if (id === 'frenzied-flame:floor-intact') {
+    const reminder = '这条路要先落在井底的石板上。请在井沿确认石板完整。如果石板已塌陷，请停在井沿。';
+    return {text: open ? '本次已确认石板完整。石板塌陷后无法原路返回。' : reminder, reminder,
+      action: open ? '本次石板完整 · 撤销确认' : '本次确认石板完整'};
+  }
   if (id === 'flag:16008540') {
     const reminder = '请先确认本周目已打开火山官邸的正门。';
     return {text: open ? '火山官邸的正门已打开。' : reminder, reminder,

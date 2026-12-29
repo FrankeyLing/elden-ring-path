@@ -184,9 +184,10 @@ export function graceDirectory({page, progress, graces, counts, map, request, se
     const endpoint = pickingEnd ? {from: id} : {to: id};
     const pickup = anchor.site?.access.routeId;
     const allowed = available?.() ?? false;
-    const key = [action, id, location.world, pickup, progress.store.state.view.revision, allowed].join('/');
+    const opened = progress.opened();
+    const key = JSON.stringify([action, id, location.world, pickup, progress.store.state.view.revision, allowed, opened]);
     return session.load(key, signal => request(action, {...endpoint, world: location.world, pickup,
-      lit: progress.marked('grace'), opened: progress.marked('mechanism'), available: allowed}, signal));
+      lit: progress.marked('grace'), opened, available: allowed}, signal));
   }
 
   // A newly lit grace can move its own row. Keep the same control under the player's finger.

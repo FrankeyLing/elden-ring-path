@@ -175,8 +175,9 @@ export function prerequisites(page, access, tail = 0) {
   }
   for (const gate of access?.gates ?? []) {
     const {text, action} = passagePrompt(gate);
-    page.append(node('p', gate.leg ? gate.leg + ' · ' + text : text, 'secondary'),
-      button(action, 'seal', gate.id, gate.open ? 'link' : 'primary'));
+    if (gate.warning) page.append(node('p', gate.warning, 'callout warn'));
+    if (!gate.warning || gate.leg) page.append(node('p', gate.leg ? gate.leg + ' · ' + text : text, 'secondary'));
+    page.append(button(action, 'seal', gate.id, gate.open ? 'link' : 'primary'));
   }
 }
 

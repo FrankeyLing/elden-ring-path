@@ -1,6 +1,7 @@
 import {validAnchor} from '../views/landmarks.js';
 import * as journey from '../../core/dist/journey/index.js';
 import * as progress from '../../core/dist/progress/index.js';
+import {tripChecks} from './passages.js';
 import {library} from './library.js';
 
 const activeKey = 'lands-between:cycle';
@@ -88,6 +89,8 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
   const keys = {journey: new Set(sites), mechanism: new Set(journey.gateIds()), claim: new Set(claims),
     grace: new Set(graces.map(grace => grace.id)), todo: new Set([...items, ...variants.keys()])};
   const opportunities = new Map(mausoleums.map(({id, items}) => [id, new Set(items)]));
+  for (const id of tripChecks.keys()) keys.mechanism.delete(id);
+  const confirmed = new Set();
   const accepts = mark => {
     if (mark.kind === 'mausoleum') {
       const items = opportunities.get(mark.id);
@@ -101,7 +104,22 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
   const shelf = preview
     ? {store: {state: {status: 'ready', view: progress.createProgress({...ids, dataVersion})}}, events: new EventTarget()}
     : await library({ids, activeKey, accepts, dataVersion, beforeWrite, verify, legacy});
-  const read = (kind, id) => progress.readProgress(shelf.store.state.view, kind, id);
+  // Keep a confirmation when opening the steps for the same trip, including the back button.
+  // 同一行程打开步骤再返回时保留确认，切换起终点或周目时清除。
+  let trip;
+  function selectTrip({origin, fromSite, destination, itemId, siteId, world}) {
+    const {characterId, cycleId} = shelf.store.state.view;
+    const key = JSON.stringify([characterId, cycleId, origin, fromSite, destination ?? itemId, siteId, world]);
+    if (key !== trip) confirmed.clear();
+    trip = key;
+  }
+
+  function arrive(ids) {
+    for (const [key, grace] of tripChecks) if (ids.includes(grace)) confirmed.delete(key);
+  }
+
+  const read = (kind, id) => kind === 'mechanism' && tripChecks.has(id)
+    ? confirmed.has(id) : progress.readProgress(shelf.store.state.view, kind, id);
   const awards = bindClaims(previousClaims, id => read('claim', id));
   const value = (kind, id) => kind === 'claim' ? awards.value(id) : read(kind, id);
 
@@ -110,12 +128,19 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
   }
 
   function change(kind, id, next = !value(kind, id), correctMausoleum = false) {
+    if (kind === 'mechanism' && tripChecks.has(id)) {
+      if (next) confirmed.add(id);
+      else confirmed.delete(id);
+      return {status: 'temporary'};
+    }
+    if (kind === 'grace' && next) arrive([id]);
     const changes = kind === 'claim' ? awards.edits(id, next) : [{kind, id, value: next}];
     const edit = {...stamp(), correctMausoleum, changes};
     return shelf.store.save(progress.editProgress(shelf.store.state.view, edit, accepts));
   }
 
   function markGraces(ids, mode) {
+    arrive(ids);
     return shelf.store.save(progress.editGraces(shelf.store.state.view, {...stamp(), ids, mode}, accepts));
   }
 
@@ -166,6 +191,7 @@ export async function cycle({items, names, forms = [], graces, claims, previousC
 
   const download = (text = shelf.store.exportText(), name = '交界地行路图-周目进度.json') => downloadFile(text, name);
   return {get store() { return shelf.store; }, shelf, download, change, marked, usedPlaces, markGraces, undo, value,
+    selectTrip, opened: () => [...marked('mechanism'), ...confirmed],
     pendingClaims: awards.pending,
     name: (id, kind) => kind === 'todo' && grouped.has(id) ? labels.get(id) + ' · 全部款式与等级' : labels.get(id),
     todoTarget: key => variants.get(key) ?? {itemId: key},

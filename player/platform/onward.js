@@ -1,11 +1,21 @@
 import {gateLabels, pickupSpan, selectedFootpaths} from '../../core/dist/journey/index.js';
+import {tripChecks} from './passages.js';
 import {displayPart, mapProjection, projectionAnchor} from '../views/geometry.js';
 
 const labels = new Map(gateLabels());
 const allGates = new Set(labels.keys());
 
-export function gateStatus(ids, opened) {
-  return [...new Set(ids)].map(id => ({id, label: labels.get(id), open: opened.has(id)}));
+// Keep the route warning beside the temporary check, even before the first step.
+// 临时条件旁同时显示路线风险，出发前即可核对。
+export function gateStatus(ids, opened, legs, notices) {
+  return [...new Set(ids)].map(id => {
+    const gate = {id, label: labels.get(id), open: opened.has(id)};
+    if (tripChecks.has(id)) {
+      const leg = legs?.find(edge => edge.conditions?.includes(id));
+      if (leg && notices?.[leg.id]) gate.warning = notices[leg.id];
+    }
+    return gate;
+  });
 }
 
 // Only a direct walk fixes the gate list in advance. A longer trip may bypass a gate.
