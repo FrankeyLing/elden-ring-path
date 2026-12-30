@@ -1,4 +1,4 @@
-import {entranceFor, gapApproach, passagePrompt} from '../platform/passages.js';
+import {academyKey, entranceFor, gapApproach, passagePrompt} from '../platform/passages.js';
 import {trailView} from './geometry.js';
 import {actions, button, node} from './elements.js';
 
@@ -400,6 +400,36 @@ export function entranceNote(note, graces) {
   return box;
 }
 
+function academyRoute(stages, graces) {
+  const box = node('section', '', 'grace-travel');
+  const leaving = stages[0].inside;
+  box.append(node('strong', '学院封印 · 需要传送'),
+    node('small', '带上结晶森林西南侧的学院辉石钥匙。在自己的世界结束联机和匹配，下马站直后选择「调查封印」。'));
+  if (!leaving) {
+    const key = button('查看入校钥匙的位置', 'item', academyKey.item, 'link');
+    key.dataset.source = academyKey.source;
+    box.append(key);
+  }
+  for (const [index, stage] of stages.entries()) {
+    const {id, name, from, to, inside, conditional, guided, meters} = stage;
+    const row = node('div', '', inside ? 'walking-leg' : 'transfer-leg');
+    const controls = actions(locator(graces.get(id), '定位' + name));
+    if (from !== to) controls.prepend(button('查看这段路线', 'passage-leg', index));
+    if (inside) {
+      row.append(node('span', leaving ? '出校前 · 学院正门口' : '入校后 · 学院正门口', 'waypoint-name'));
+    } else {
+      const direction = leaving ? '从' + name + '出校' : '从' + name + '入校';
+      const hint = conditional ? '须核对通行条件' : guided ? '分段指引' :
+        meters !== undefined ? '校外步行 ' + meters + ' 米' : leaving ? '终点' : '起点';
+      row.append(node('span', direction + ' · ' + hint, 'waypoint-name'),
+        node('small', leaving ? stage.leave : stage.enter));
+    }
+    row.append(controls);
+    box.append(row);
+  }
+  return box;
+}
+
 export function coverage(page, access, from, to, {crossing = '', transfer = false, graces, progress} = {}) {
   if (access?.otherCapital) {
     page.append(node('p', '所选地点与本周目记录的王城阶段不符。请核对王城化灰进度。', 'callout warn'),
@@ -408,6 +438,7 @@ export function coverage(page, access, from, to, {crossing = '', transfer = fals
   }
   if (access?.blockedBy) mechanism(page, access.blockedBy, progress, true);
   else if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing, progress);
+  else if (access?.passage && graces) page.append(academyRoute(access.passage, graces));
   else {
     const note = graces && entranceFor(to.id, {
       from: from.id, isolated: Boolean(access?.isolated), opened: progress?.opened(),

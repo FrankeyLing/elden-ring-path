@@ -4,6 +4,7 @@ import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, readTrack, trailStop, travelBlock} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
+import {academyPassage} from './passages.js';
 import {directoryFor} from './directory.js';
 import {departureSite, directGateHints, gateStatus, onward} from './onward.js';
 import {createConnections} from './connections.js';
@@ -205,6 +206,10 @@ function graceWalk(graph, from, to, {world, opened, ends}, pickup) {
       walk.departures = range.costs.size - 1;
       walk.arrivals = arrivals.costs.size - 1;
       walk.isolated = !arrivals.conditional.size && !walk.arrivals;
+      if (!pickup && !ends && !walk.blockedBy && !walk.waypoints) {
+        walk.passage = academyPassage(from, to, range, arrivals, (id, reverse) =>
+          graph.range(id, reverse, localAccess(edition.version, {opened}, graph, searchBudget), world));
+      }
     }
   }
   return walk;
