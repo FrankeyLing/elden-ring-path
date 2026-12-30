@@ -102,10 +102,10 @@ export function selectionRows(matches, reach, {fixed, tail = 0, only, overland, 
 
 // A narrowed search can hide valid starts. Consult the unfiltered range before explaining an entrance.
 // 搜索与分区可能会隐藏有效起点，解释入口前先核对完整范围。
-export function originEntrance(id, reach) {
+export function originEntrance(id, reach, options) {
   if (!reach?.complete || reach.conditional.size || reach.guided?.size || reach.guidedPreview?.size) return;
   for (const key of reach.costs.keys()) if (key !== id) return;
-  return entranceFor(id);
+  return entranceFor(id, options);
 }
 
 export function graceDirectory({page, progress, waypoint, graces, counts, map, request, session, locate, report, search, available}) {
@@ -307,7 +307,8 @@ export function graceDirectory({page, progress, waypoint, graces, counts, map, r
     } else if (!rows.length) {
       const filtered = reach?.complete && (view.walkable || view.overland);
       const note = filtered && action === 'origin' && !anchor.site && !query.term && !query.area &&
-        (!query.layer || query.layer === anchor.grace.position.layer) && originEntrance(anchor.grace.id, reach);
+        (!query.layer || query.layer === anchor.grace.position.layer) &&
+        originEntrance(anchor.grace.id, reach, {from: location.origin, opened: query.opened});
       if (note) list.append(entranceNote(note, byId));
       else list.append(node('p', filtered ? '当前范围内暂未收录符合条件的走法。' : '没有匹配的赐福。'));
     }

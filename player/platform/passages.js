@@ -11,6 +11,30 @@ export const tripChecks = new Map([
   ]],
 ]);
 
+// The same gate has a different approach on each side of the capital's transformation.
+// 王城化灰后，通往同一座传送门的起点和桥面轨迹都会改变。
+const towerDoor = '传送到塔外后，持玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。';
+const royalBridge = {
+  title: '王城 · 使用神授桥的传送门',
+  text: '先从城寨一楼乘升降机上桥。离开赐福后向西上台阶，再往南走到传送门。如果王城已化为灰城，就从啜泣半岛归还塔的宝箱传送到灰城神授桥。' + towerDoor,
+  start: 'grace_leyndell_royal_capital_main_divine_bridge',
+  trail: {routeId: 'walk-7a3d5dc88295dd', part: 0, point: 35,
+    anchor: 'a25b69a71ecbc776a80a262c', landmark: '神授桥传送门'},
+};
+const ashenBridge = {
+  title: '灰城 · 使用神授桥的传送门',
+  text: '灰城的升降机已经停用。打开啜泣半岛归还塔顶的宝箱，传送到神授桥。离开赐福后向南走，往西登上桥面，再向南走到传送门。' + towerDoor,
+  start: 'grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge',
+  trail: {routeId: 'walk-9a6b7a47bd5391', part: 0, point: 29,
+    anchor: '595663d05fddf42ad0971cc2', landmark: '神授桥传送门'},
+};
+
+function towerEntrance(from, opened) {
+  if (from === royalBridge.start) return royalBridge;
+  if (from === ashenBridge.start || new Set(opened).has('flag:13000800')) return ashenBridge;
+  return royalBridge;
+}
+
 // Explain a verified way in without creating a walking edge or changing progress.
 // 只说明已核实的进入方式，保留步行路网和玩家进度。
 const entrances = new Map([
@@ -43,10 +67,7 @@ const entrances = new Map([
     trail: {routeId: 'walk-1d0cced15dc66d', part: 0, point: 35,
       anchor: '40669f427984161ab5f19d0f', landmark: '断桥传送门'},
   }],
-  ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', {
-    title: '使用神授桥的传送门',
-    text: '先接通王城神授桥的升降机。如果王城已化为灰城，就从啜泣半岛归还塔的宝箱传送到神授桥。使用桥上的传送门到达塔外，带着玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。',
-  }],
+  ['grace_caelid_greyoll_s_dragonbarrow_isolated_divine_tower', towerEntrance],
   ['grace_ainsel_river_main_astel_naturalborn_of_the_void', {
     title: '从大回廊乘石棺',
     text: '从大回廊往西下台阶，跳过断口，沿石梁和平台逐层落到回廊底部。沿河往南走到瀑布边，躺进石棺。传送到洞窟后，沿通道往北走，击败“黑暗弃子”艾丝缇后就能点亮赐福。',
@@ -61,7 +82,7 @@ const entrances = new Map([
     trail: {routeId: 'walk-44ad1faef1cdb7', part: 3, point: 26,
       anchor: 'a873e7eeb6c070d9dde7de55', landmark: '地下吊钟'},
   }],
-  ['grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge', {
+  [ashenBridge.start, {
     title: '从归还塔传送',
     text: '灰城的神授桥升降机已经停用。前往啜泣半岛的归还塔，打开塔顶的传送宝箱。',
   }],
@@ -76,8 +97,11 @@ const entrances = new Map([
   }],
 ]);
 
-export function entranceFor(id, {from, isolated = true} = {}) {
-  if (isolated) return entrances.get(id);
+export function entranceFor(id, {from, isolated = true, opened} = {}) {
+  if (isolated) {
+    const note = entrances.get(id);
+    return typeof note === 'function' ? note(from, opened) : note;
+  }
   // A one-way gate only explains the exact return trip to its origin.
   // 单向门的返程提示只适用于从门的另一端返回原起点的行程。
   const entry = entrances.get(from);
