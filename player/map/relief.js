@@ -74,14 +74,14 @@ export function createRelief(root, request, paint) {
   if (!ctx) return;
   const tool = controls(root, surface, id => { choice = id ?? choice; paint(); });
   let cache, index, loading, retry = 0, disabled = false, plane, source, rows;
-  let context = {}, choice, plate, scope, debounce, lastPaint = 0;
+  let context = {}, choice, plate, scope, pending, debounce, lastPaint = 0;
   let doors, preview, lastFade;
 
   function hide() {
     if (surface.hidden && !scope) return;
     surface.hidden = true;
     tool.hide();
-    scope = undefined;
+    scope = pending = undefined;
     cache?.visible([]);
     delete root.dataset.relief;
     delete root.dataset.doorways;
@@ -95,11 +95,11 @@ export function createRelief(root, request, paint) {
     hide();
   }
   function display(view, bitmap) {
-    if (view.scope !== scope || disabled) return bitmap.close();
+    if (view.scope !== pending?.scope || disabled) return bitmap.close();
     if (surface.width !== bitmap.width) surface.width = bitmap.width;
     if (surface.height !== bitmap.height) surface.height = bitmap.height;
     ctx.transferFromImageBitmap(bitmap);
-    plate = view;
+    plate = {...view, sheets: new Set(view.tiles), links: new Set(view.windows.map(win => win.link))};
     lastPaint = performance.now();
   }
   function prepare() {
@@ -159,7 +159,6 @@ export function createRelief(root, request, paint) {
     const markers = opacity > .35 ? pins : [];
     const {low, high} = selected;
     scope = [id, source, sheet?.id, foreground, indoor && cool, selected.id, low, high].join(':');
-    const signature = [cool, ...tiles.map(t => t.id).sort(), ...windows.map(win => win.link)].join(',');
     // The next frame must still be rendered even when the old view can bridge the wait.
     // 暂留旧图时照常请求新图，绘制完成后原位接替。
     const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
@@ -184,13 +183,20 @@ export function createRelief(root, request, paint) {
       delete root.dataset.relief;
       delete root.dataset.doorways;
     }
-    if (!ready || opacity === 0) return markers;
-
-    if (covered && plate.scope === scope && plate.signature === signature) return markers;
+    // A gesture lasts until its terrain catches up. Panning back cancels a redundant delivery.
+    // 手势引起的重绘会持续到地形跟上视野。若已拖回原处，就忽略尚在绘制的旧图。
+    const reusable = covered && plate.scope === scope && plate.cool === cool &&
+      (moving || (tiles.length === plate.tiles.length && windows.length === plate.windows.length)) &&
+      tiles.every(tile => plate.sheets.has(tile)) && windows.every(win => plate.links.has(win.link));
+    if (!ready || opacity === 0 || reusable) {
+      pending = undefined;
+      return markers;
+    }
+    pending = {scope, moving: moving || (pending?.scope === scope && pending.moving)};
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
-      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, signature, source, automatic,
-      localRaster: moving || nearby.length > 60};
+      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, source, automatic,
+      localRaster: pending.moving || nearby.length > 60};
     const age = performance.now() - lastPaint;
     if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
     else if (!debounce) debounce = setTimeout(() => { debounce = 0; paint(); }, 100);
