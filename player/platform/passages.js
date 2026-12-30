@@ -22,6 +22,15 @@ const entrances = new Map([
     title: '穿过黄金雾',
     text: '从灰城的艾尔登宝座走向黄金雾。击败拉达冈和艾尔登之兽后，赐福就会出现在濒毁玛莉卡附近。',
     start: 'grace_ashen_elden_throne',
+    trail: {routeId: 'walk-f935ae4217e8b8', part: 1, point: 2,
+      anchor: '02ab2a9c3132c9617040cac8', landmark: '黄金雾前'},
+  }],
+  ['grace_farum_dragonlord_placidusax', {
+    title: '在浮空遗迹上躺下',
+    text: '从「大桥侧边」乘升降机下行，再沿浮空遗迹逐层落下。走到空着的石槽，按提示躺下就会进入战场。击败“龙王”普拉顿桑克斯后，场内的赐福才会出现。',
+    start: 'grace_beside_great_bridge',
+    trail: {routeId: 'walk-cb378305dbaee8', part: 11, point: 2,
+      anchor: 'a6fc50b409b8c4af0487b455', landmark: '浮空遗迹上的躺下处'},
   }],
   ['grace_limgrave_stormhill_divine_tower_of_limgrave', {
     title: '从断桥尽头传送到塔外',
