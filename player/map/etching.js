@@ -5,6 +5,7 @@ const sheets = new Map();
 // The field scale is in metres. Each interior spans its own ordered set of floors.
 // 室外色标以米为单位，室内色标按各场景实际存在的高度带从低到高排列。
 const bandHeight = 12;
+const cellSide = 256;
 const umber = [110, 104, 73];
 const landscape = colorScale(umber, [
   [-2016, [77, 82, 100]], [-1512, [98, 104, 58]], [-1008, [106, 111, 100]],
@@ -123,11 +124,49 @@ function silhouette(ctx, ground, palette, width, view) {
 function flatCell(rings, lines) {
   if (lines.length || rings.length !== 1 || rings[0].length !== 5) return false;
   const ring = rings[0];
-  const side = 256;
   return ring.slice(1).every(([x, y], i) => {
     const dx = Math.abs(x - ring[i][0]), dy = Math.abs(y - ring[i][1]);
-    return Math.min(dx, dy) < .01 && Math.abs(Math.max(dx, dy) - side) < .01;
+    return Math.min(dx, dy) < .01 && Math.abs(Math.max(dx, dy) - cellSide) < .01;
   });
+}
+
+// Two separately antialiased fills leave a translucent seam over the bright rim.
+// 相邻地块分别抗锯齿后，共边会变得半透明，露出下方的亮边。
+function closeJoins(ink, view, tiles) {
+  const cells = tiles.filter(t => t.kind === 'outside').map(({bounds: [l, t, r, b]}) =>
+    [Math.floor((l + r) / (2 * cellSide)), Math.floor((t + b) / (2 * cellSide))]);
+  if (cells.length < 2) return;
+  const occupied = new Set(cells.map(cell => cell.join()));
+  const {left, top, width, height, scale} = view;
+  ink.resetTransform();
+  ink.globalCompositeOperation = 'destination-over';
+  ink.globalAlpha = 1;
+
+  // Visit each shared edge once, from the cell below or to its right.
+  // 每条共边只从下方或右侧的地块补绘一次。
+  for (const vertical of [true, false]) {
+    const [across, along] = vertical ? [width, height] : [height, width];
+    const strip = new OffscreenCanvas(vertical ? 1 : width, vertical ? height : 1);
+    const mask = inkFor(strip, view);
+    for (const [col, row] of cells) {
+      const neighbour = vertical ? [col - 1, row] : [col, row - 1];
+      if (!occupied.has(neighbour.join())) continue;
+      const x = (col * cellSide - left) * scale, y = (row * cellSide - top) * scale;
+      const [edge, origin] = vertical ? [x, y] : [y, x];
+      const pos = Math.floor(edge), start = Math.max(0, Math.floor(origin));
+      const size = Math.min(along, Math.ceil(origin + cellSide * scale)) - start;
+      if (edge === pos || pos < 1 || pos >= across - 1 || size <= 0) continue;
+      const [sx, sy, w, h] = vertical ? [pos, start, 1, size] : [start, pos, size, 1];
+
+      // Mask the original colour with ground on both sides to preserve holes and cliffs.
+      // 用两侧地面裁剪共边的原色，保留孔洞和崖边的轮廓。
+      for (const d of [0, -1, 1]) {
+        mask.globalCompositeOperation = d ? 'destination-in' : 'copy';
+        mask.drawImage(ink.canvas, vertical ? sx + d : sx, vertical ? sy : sy + d, w, h, 0, 0, w, h);
+      }
+      for (let i = 0; i < 2; i++) ink.drawImage(strip, 0, 0, w, h, sx, sy, w, h);
+    }
+  }
 }
 
 function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = false) {
@@ -164,6 +203,7 @@ function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = fal
       ink.stroke(surface);
     }
   }
+  if (!indoor && tiles.length > 1) closeJoins(ink, view, tiles);
   silhouette(ctx, ground, style, pen, view);
 }
 
