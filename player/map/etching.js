@@ -217,14 +217,20 @@ function feather(ctx, x, y, radius) {
   ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
+function visibleRect(view, left, top, right, bottom) {
+  const x = Math.max(0, Math.floor(left)), y = Math.max(0, Math.floor(top));
+  const width = Math.min(view.width, Math.ceil(right)) - x;
+  const height = Math.min(view.height, Math.ceil(bottom)) - y;
+  if (width > 0 && height > 0) return [x, y, width, height];
+}
+
 function cutaway(ctx, view, win) {
   const {scale, tiles, cool} = view;
   const x = (win.center[0] - view.left) * scale, y = (win.center[1] - view.top) * scale;
   const radius = win.radius * scale;
-  const l = Math.max(0, Math.floor(x - radius)), t = Math.max(0, Math.floor(y - radius));
-  const width = Math.min(view.width, Math.ceil(x + radius)) - l;
-  const height = Math.min(view.height, Math.ceil(y + radius)) - t;
-  if (width <= 0 || height <= 0) return;
+  const rect = visibleRect(view, x - radius, y - radius, x + radius, y + radius);
+  if (!rect) return;
+  const [l, t, width, height] = rect;
   const patch = new OffscreenCanvas(width, height), ink = inkFor(patch, view);
   const crop = {width, height, scale, localRaster: view.localRaster, left: view.left + l / scale, top: view.top + t / scale};
   const adjacent = tiles.filter(tile => tile.id === win.scene);
@@ -266,6 +272,35 @@ function backing(ctx, style, view) {
   ctx.drawImage(base, 0, 0);
 }
 
+// Clip the composite, never the geometry. Six pixels cover the stroke, shadow and filtering.
+// 仅裁剪合成范围，保留完整轮廓。描边、投影和采样边缘共预留六个像素。
+function roomClip(view, rooms) {
+  const {left, top, scale} = view;
+  const pad = 6 + .005 * scale; // Include half a centimetre of rounding. / 另留半厘米的坐标舍入余量。
+  let clip;
+  for (const {bounds: [l, t, r, b]} of rooms) {
+    const rect = visibleRect(view, (l - left) * scale - pad, (t - top) * scale - pad,
+      (r - left) * scale + pad, (b - top) * scale + pad);
+    if (!rect) continue;
+    clip ??= new Path2D();
+    clip.rect(...rect);
+  }
+  return clip;
+}
+
+function underlay(ctx, view, rooms, style) {
+  const clip = view.localRaster && roomClip(view, rooms);
+  if (view.localRaster && !clip) return;
+  const layer = new OffscreenCanvas(view.width, view.height), ink = inkFor(layer, view);
+  if (clip) ink.clip(clip);
+  drawGround(ink, view, rooms, style, true);
+  ctx.save();
+  if (clip) ctx.clip(clip);
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
 function paint(view) {
   const {width, height, tiles, cool, low, high, indoor, foreground, windows = []} = view;
   const fields = tiles.filter(t => t.kind !== 'scene');
@@ -279,12 +314,7 @@ function paint(view) {
   // 入口渐变只叠在已有的室外地面上。随后从背面补齐全部室内地面，包括天井和远处的楼层。
   ctx.globalCompositeOperation = 'source-atop';
   for (const win of windows) if (!win.outside) cutaway(ctx, view, win);
-  if (rooms.length) {
-    const layer = new OffscreenCanvas(width, height);
-    drawGround(inkFor(layer, view), view, rooms, style, true);
-    ctx.globalCompositeOperation = 'destination-over';
-    ctx.drawImage(layer, 0, 0);
-  }
+  if (rooms.length) underlay(ctx, view, rooms, style);
   if (foreground) {
     ctx.globalCompositeOperation = 'source-over';
     drawGround(ctx, view, tiles.filter(t => t.id === foreground), style, true, low, high);

@@ -76,7 +76,7 @@ const map = createMap($('map'), {
   },
 });
 
-const waypoint = waypointPreview({page, map, setPlane, readTrail});
+const waypoint = waypointPreview({page, map, setPlane, readTrail, world: () => session.current.location.world});
 
 // Carry the same departure through a new destination, form or page of search results.
 // 换终点、切换款式或翻页时，保留同一处赐福或取物点及其地形状态。

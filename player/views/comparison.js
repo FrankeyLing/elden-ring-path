@@ -22,7 +22,7 @@ function locator(place, caption = '定位', trail) {
 
 // Previewing a landmark changes only the map. History keeps the original route and camera.
 // 查看途经地点时只切换地图，浏览记录保留原行程和原视野。
-export function waypointPreview({page, map, setPlane, readTrail}) {
+export function waypointPreview({page, map, setPlane, readTrail, world}) {
   let active, saved, sequence = 0;
   function clear(restore = true) {
     sequence++;
@@ -82,6 +82,9 @@ export function waypointPreview({page, map, setPlane, readTrail}) {
     }
     const {id, name, position} = target.place;
     const pin = 'waypoint:' + id;
+    // A preview must use its own terrain until the original map bookmark is restored.
+    // 预览时按定位点选择地形，退出后由地图书签恢复原来的图层。
+    map.setRelief({grace: id, world: world()});
     if (approach) {
       const lines = approach.lines.filter(line => line.layer === layer);
       map.setLines(lines);
@@ -398,7 +401,9 @@ export function coverage(page, access, from, to, {crossing = '', transfer = fals
   if (access?.blockedBy) mechanism(page, access.blockedBy, progress, true);
   else if (access?.waypoints?.length) waypoints(page, access.waypoints, crossing, progress);
   else {
-    const note = graces && entranceFor(to.id, {from: from.id, isolated: Boolean(access?.isolated)});
+    const note = graces && entranceFor(to.id, {
+      from: from.id, isolated: Boolean(access?.isolated), opened: progress?.opened(),
+    });
     if (note) {
       page.append(entranceNote(note, graces));
       return;
