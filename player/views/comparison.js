@@ -1,4 +1,4 @@
-import {entranceFor, passagePrompt} from '../platform/passages.js';
+import {entranceFor, gapApproach, passagePrompt} from '../platform/passages.js';
 import {trailView} from './geometry.js';
 import {actions, button, node} from './elements.js';
 
@@ -358,7 +358,15 @@ function waypoints(page, points, crossing, progress) {
     const control = locator(point);
     if (control) row.append(control);
     if (index < legs.length && !point.walk && !point.directions) {
-      row.append(node('small', '前往「' + points[index + 1].name + '」的走法未核实。', 'trail-note'));
+      const next = points[index + 1];
+      const approach = gapApproach(point.id, next.id);
+      const warning = '前往「' + next.name + '」的走法未核实。';
+      row.append(node('small', warning + (approach?.text ?? ''), 'unverified'));
+      if (approach && point.position) {
+        const preview = locator(point, '查看实线 · ' + approach.trail.landmark, approach.trail);
+        preview.className = 'approach-preview';
+        row.append(preview);
+      }
     }
     if (point.directions) {
       const {before, after} = point.trails ?? {};

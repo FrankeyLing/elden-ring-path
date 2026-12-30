@@ -11,6 +11,17 @@ export const tripChecks = new Map([
   ]],
 ]);
 
+// The lower landing is a safe preview endpoint. It never certifies the climb.
+// 下层落脚点只供预览。返程上桥的走法仍未核实。
+export function gapApproach(from, to) {
+  if (from !== 'grace_rauh_ancient_ruins_west' || to !== 'grace_rauh_ancient_ruins_east') return;
+  return {
+    text: '从西方赐福沿实线走约 376 米就到断桥下层。东侧桥面高出约 12 米，无法沿原路跳回去。请在实线尽头停步。',
+    trail: {routeId: 'walk-4131e1119c6e94', part: 0, point: 113,
+      anchor: 'e2fa959dc65819c6ff340dcf', landmark: '断桥下层'},
+  };
+}
+
 // The same gate has a different approach on each side of the capital's transformation.
 // 王城化灰后，通往同一座传送门的起点和桥面轨迹都会改变。
 const towerDoor = '传送到塔外后，持玛莲妮亚的大卢恩推开塔门，再乘升降机上塔。';
