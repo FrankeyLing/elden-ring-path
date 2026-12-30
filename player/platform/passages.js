@@ -11,6 +11,52 @@ export const tripChecks = new Map([
   ]],
 ]);
 
+// The four seal events move the player between two distinct landings.
+// Keep them out of walking distances, including when both graces are lit.
+// 四个封印事件都会改变玩家的位置。即使两端都已点亮，也不能把这段计入步行里程。
+const academy = 'grace_main_academy_gate';
+const seals = [
+  {id: 'grace_liurnia_of_the_lakes_main_south_raya_lucaria_gate', name: '南门',
+    enter: '从南门赐福向北偏东找封印。穿过后向西北走到学院正门口。',
+    leave: '从学院正门口向东南找封印。穿过后向南偏西走到南门赐福。'},
+  {id: 'grace_liurnia_of_the_lakes_bellum_highway_east_raya_lucaria_gate', name: '东门',
+    enter: '从东门赐福向南偏东找桥头封印。穿过后向西南走到学院正门口。',
+    leave: '从学院正门口向东北找封印。穿过后向西北走到东门赐福。'},
+];
+
+// The key on the chandelier is for Thops. Both pickups share the same catalog item.
+// 吊灯上的钥匙要交给托普斯。两把钥匙共用目录项，必须指定湖区的领取地点。
+export const academyKey = {item: 'item_academy_glintstone_key', source: 'src-4062eb33cec581f99da3'};
+
+export function academyPassage(from, to, departures, arrivals, range) {
+  const reachesGate = side => side.costs.has(academy) || side.conditional.has(academy);
+  const leaving = reachesGate(departures);
+  if (leaving === reachesGate(arrivals)) return;
+
+  // Search towards the outside gate on entry and away from it on departure.
+  // 入校时从起点顺查到外门，离校时从终点反查到外门。
+  const outside = leaving ? to : from;
+  const atGate = seals.find(g => g.id === outside);
+  const inside = {id: academy, name: '正门口', inside: true};
+  const before = gate => ({...gate, from, to: gate.id});
+  const after = gate => ({...gate, from: gate.id, to});
+  const route = gates => leaving ? [before(inside), ...gates.map(after)] : [...gates.map(before), after(inside)];
+  if (atGate) return route([atGate]);
+  const reach = range(outside, leaving);
+  if (!reach.complete) return;
+  const gates = [];
+  for (const gate of seals) {
+    const meters = reach.costs.get(gate.id)?.meters;
+    if (meters !== undefined) gates.push({...gate, meters: Math.round(meters)});
+    else if (reach.guided.has(gate.id)) gates.push({...gate, guided: true});
+    else if (reach.conditional.has(gate.id) || reach.guidedPreview.has(gate.id))
+      gates.push({...gate, conditional: true});
+  }
+  const rank = gate => gate.conditional ? 2 : gate.guided ? 1 : 0;
+  gates.sort((a, b) => rank(a) - rank(b) || (a.meters ?? 0) - (b.meters ?? 0));
+  if (gates.length) return route(gates);
+}
+
 // The lower landing is a safe preview endpoint. It never certifies the climb.
 // 下层落脚点只供预览。返程上桥的走法仍未核实。
 export function gapApproach(from, to) {

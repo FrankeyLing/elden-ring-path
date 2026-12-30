@@ -912,6 +912,12 @@ async function act(action, id, element) {
       if (overview && !waypoint.locating()) drawOverview(true);
       return;
     }
+    case 'passage-leg': {
+      const leg = current?.approach?.passage?.[id];
+      if (leg && leg.from !== leg.to)
+        return visit({...home, origin: leg.from, destination: leg.to, world: target.world});
+      return;
+    }
     case 'travel-walk': {
       const {from, to} = element.dataset;
       const guide = tripAccess(current)?.waypoints ?? lastWalk?.plan?.access?.waypoints;

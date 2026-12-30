@@ -291,10 +291,27 @@
   .erm-map:not([data-compact]) .erm-relief { left: auto; right: 10px; top: 6px; }
   .erm-relief { max-width: calc(100% - 100px); }
   .erm-relief select { font-size: 13px; min-width: 0; max-width: 25vw; padding-inline: 2px; }
-  .erm-relief select:first-child { max-width: 18vw; }
+  .erm-relief select:first-child { max-width: 80px; }
   .erm-relief label { width: 114px; min-width: 103px; font-size: 12px; padding-inline: 5px; }
 }
 .erm-map[data-short] .erm-ruler { display: none; }
+@media (max-width: 379px) and (min-height: 471px) {
+  .erm-map:not([data-compact]) .erm-relief { width: calc(100% - 100px); }
+  .erm-relief select, .erm-relief select:first-child {
+    flex: none;
+    max-width: 72px;
+    font-size: 12px;
+  }
+  .erm-relief label {
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
+    gap: 2px;
+    padding-inline: 3px;
+    font-size: 11px;
+  }
+  .erm-relief label span span { display: none; }
+}
 .erm-map[data-compact] .erm-relief { top: 55px; }
 @media (prefers-reduced-motion: reduce) {
   .erm-map > .erm-etching { transition: none; }

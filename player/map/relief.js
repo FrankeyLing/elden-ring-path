@@ -9,7 +9,7 @@ function controls(root, surface, change) {
   bar.hidden = true;
   bar.innerHTML = '<select aria-label="地形高度"></select>' +
     '<select aria-label="室内画风"><option value="survey">青灰测绘</option><option value="paper">暖纸蚀刻</option></select>' +
-    '<label><span>地形透明度</span><span>0%</span>' +
+    '<label><span><span>地形</span>透明<span>度</span></span><span>0%</span>' +
     '<input type="range" aria-label="地形透明度" aria-valuetext="0%" min="0" max="100" value="0"></label>';
   const [level, style, mix] = bar.children;
   const range = mix.querySelector('input');
