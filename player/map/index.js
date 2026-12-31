@@ -1,5 +1,6 @@
+import {createPlaces} from './places.js';
 import {createRelief} from './relief.js';
-import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js';
+import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js?places';
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const center = b => [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
@@ -31,6 +32,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
   function stopWheel() {
     wheel = undefined;
   }
+  let tap;
+  const places = createPlaces(root, () => { overlay = undefined; paint(); });
   const pointers = new Map();
   const relief = createRelief(root, request, paint);
 
@@ -82,9 +85,11 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
       ctx.setTransform(density, 0, 0, density, 0, 0);
       ctx.clearRect(0, 0, width, height);
       const project = p => [x + p[0] * scale, y + p[1] * scale];
+      const symbols = places.draw(ctx, plane.id, project, scale, width, height);
       const segments = drawLines(ctx, spans, project);
       const items = doors.length ? features.concat(doors) : features;
-      const occupied = drawPins(ctx, layer, items, selected, project, b, scale, segments);
+      const occupied = drawPins(ctx, layer, items, selected, project, b, scale, segments, symbols);
+      places.finish(b, occupied);
       overlay = {inputs, segments, occupied};
     }
     relief?.placeRuler(b, overlay.occupied, overlay.segments);
@@ -315,6 +320,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     spans = [];
     selected = null;
     refocus = false;
+    places.clear();
+    tap = undefined;
     pointers.clear();
     root.prepend(image);
     root.dataset.plane = id;
@@ -339,16 +346,42 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     if (e.button || e.target.closest('button,.erm-list,.erm-relief')) return;
     stopWheel();
     root.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, local(e));
+    const point = local(e);
+    tap = pointers.size ? undefined : point;
+    pointers.set(e.pointerId, point);
   };
   root.onpointermove = e => {
-    if (!pointers.has(e.pointerId)) return;
+    if (!pointers.has(e.pointerId)) {
+      if (!pointers.size && e.pointerType !== 'touch') places.hover(e.target === root ? local(e) : undefined);
+      return;
+    }
+    const point = local(e);
+    if (tap && Math.hypot(point[0] - tap[0], point[1] - tap[1]) > 5) tap = undefined;
+    if (!tap) places.clear();
     const before = gesture();
-    pointers.set(e.pointerId, local(e));
+    pointers.set(e.pointerId, point);
     const after = gesture();
     transform(before.span && after.span ? after.span / before.span : 1, before.center, after.center);
   };
-  root.onpointerup = root.onpointercancel = root.onlostpointercapture = e => pointers.delete(e.pointerId);
+  root.onpointerleave = () => places.hover();
+  root.onpointerup = root.onpointercancel = root.onlostpointercapture = e => {
+    if (!pointers.delete(e.pointerId)) return;
+    if (tap && e.type === 'pointerup') {
+      const [x, y] = local(e);
+      if (Math.hypot(tap[0] - x, tap[1] - y) <= 5) {
+        const site = places.tap([x, y]);
+        if (site) focusPlace(site);
+      }
+    }
+    tap = undefined;
+  };
+  function focusPlace(site) {
+    if (site.layer !== plane?.id) return;
+    places.pin(site.row);
+    move(site.point, Math.max(1.4, Math.min(scale, 3)), true);
+    overlay = undefined;
+    root.focus({preventScroll: true});
+  }
   root.onwheel = e => {
     if (list.contains(e.target) || e.target.closest('.erm-relief')) return;
     if (!plane || !e.deltaY) return;
@@ -369,6 +402,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
       closeList();
       e.stopPropagation();
     } else if (e.target !== root) return;
+    else if (key === 'Escape') places.clear();
     else if (key === '+' || key === '=') zoom(1.5);
     else if (key === '-') zoom(1 / 1.5);
     else if (key === 'Home') fit();
@@ -381,10 +415,14 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
   };
   tools.onclick = e => {
     const action = e.target.closest('button')?.dataset.tool;
-    if (action === 'fit') fit();
+    if (action === 'fit') {
+      places.clear();
+      fit();
+    }
     if (action === 'plus' || action === 'minus') zoom(action === 'plus' ? 1.5 : 1 / 1.5);
   };
   layer.onclick = e => {
+    places.clear();
     const el = e.target.closest('button');
     if (el?.ids.length > 1) openGroup(el);
     else if (el) {
@@ -405,7 +443,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
   resize.observe(root);
 
   return Object.freeze({
-    setPlane, fit, camera, restore, zoom,
+    setPlane, fit, camera, restore, zoom, focusPlace,
+    setWorld(state) { places.clear(); places.configure(state); },
     setRelief(context) { relief?.focus(context); },
     setPins(input) {
       features = pins(input);
@@ -454,6 +493,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
       generation++;
       stopWheel();
       resize.disconnect();
+      places.destroy();
       relief?.destroy();
       cancelAnimationFrame(frame);
       if (imageUrl) URL.revokeObjectURL(imageUrl);
