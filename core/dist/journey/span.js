@@ -8,6 +8,11 @@ const step = { title: '跨到对面的落脚点', label: '短跨步',
 const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
 function returnCue(origin, link, [x, , z], [u, , v]) {
     const span = Math.hypot(u - x, v - z);
+    if (origin === 'grace_scadu_altus_main_scadu_altus_west' && link.kind === 'stone_steps' && link.rise === 1.3318) {
+        return { title: '经踏石跳回上方岩沿', label: '踏石',
+            detail: '从岩坡向北跳约 1.9 米，登上高约 1.2 米的踏石。站稳后向西偏北跳约 1.6 米，回到上方岩沿。',
+            lost: '请先回到岩坡北侧的亮线尽头，找到两段亮线之间的踏石。' };
+    }
     if (origin === 'grace_scadu_altus_moorth_ruins' && link.kind === 'stone_steps' && link.rise === -1.9394) {
         return { title: '经踏石跳回下方岩坡', label: '踏石',
             detail: '先向西跳约 1.2 米，落到中间的踏石上。站稳后向西北跳约 1.5 米，回到下方岩坡。',
@@ -116,11 +121,18 @@ function returnLink(track, index, gap) {
     // 地下室的两份地形外观相同，门槛两侧的锚点仍要分开核对。
     const anchored = (before, after) => evidence.parts[index].anchors.at(-1) === before && evidence.parts[index + 1].anchors[0] === after;
     const floor = evidence.parts[index].floor;
-    const steppingStone = link.kind === 'stone_steps' && trace.origin === 'grace_scadu_altus_moorth_ruins' &&
-        link.rise === 1.9394 && floor === 'm61' && anchored('a498c5b9bf58a060f53a2950', '9e2c5773a15c35fdad7aca23') &&
-        gap.footholds?.length === 2 && [12505.059, 385.7212, 11206.997].every((n, i) => from[i] === n) &&
-        [12506.285, 386.61257664, 11206.18].every((n, i) => gap.footholds[0]?.[i] === n) &&
-        [12507.516, 387.6606, 11206.074].every((n, i) => to[i] === n && gap.footholds[1]?.[i] === n);
+    // The same rock appears in two terrain records. Anchors must match within a single record.
+    // 同一块踏石有两份地形记录，起落点必须来自同一份记录。
+    const onStone = (start, middle, end) => gap.footholds?.length === 2 && start.every((n, i) => from[i] === n) &&
+        middle.every((n, i) => gap.footholds[0]?.[i] === n) &&
+        end.every((n, i) => to[i] === n && gap.footholds[1]?.[i] === n);
+    const steppingStone = link.kind === 'stone_steps' && floor === 'm61' && ((trace.origin === 'grace_scadu_altus_moorth_ruins' && link.rise === 1.9394 &&
+        anchored('a498c5b9bf58a060f53a2950', '9e2c5773a15c35fdad7aca23') &&
+        onStone([12505.059, 385.7212, 11206.997], [12506.285, 386.61257664, 11206.18], [12507.516, 387.6606, 11206.074])) ||
+        (trace.origin === 'grace_scadu_altus_main_scadu_altus_west' && link.rise === -1.3318 &&
+            (anchored('b3205af595be112dbe3b72c6', '83aed83557958bfa7859ee50') ||
+                anchored('28eebfb30538e0a8e1e76356', '377a8c58d1e4d6c9a0b955f5')) &&
+            onStone([12279.776, 386.3956, 11620.806], [12281.1577, 386.2183687, 11619.95525], [12281.049, 385.0638, 11618.0108])));
     const church = trace.origin === 'grace_stormveil_secluded_cell' && floor === 'm10_00_00_00' &&
         link.rise === 0 && Math.abs(span - .519) < .001 && anchored('415cf8a83aa3c75ec8fc2daa', 'b8cade924ba26194ad38fd99');
     const cellar = trace.origin === 'grace_limgrave_main_waypoint_ruins_cellar' && floor === 'm60' &&
