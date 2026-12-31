@@ -94,7 +94,17 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
     terrain: site.sameSpot ? terrainOf(site) : undefined,
     hint: hints.get(site.siteId), approach: ready(site) ? costs?.get(site.access.origin) : undefined,
   });
-  const choices = batch.rows.map(row => row.alternatives
-    ? {...describe(row), alternatives: row.alternatives.map(describe)} : describe(row));
+  // Prefer the departure scene among the already eligible aliases. A direct link keeps its exact site.
+  // 同址分组只在已通过筛选的记录中优先显示起点所在场景，直接链接仍按原地点打开。
+  const first = selection.fromSite && catalog.itemsAt(selection.fromSite)[0];
+  const start = first && catalog.getBySite(first, selection.fromSite)?.site.access;
+  const choices = batch.rows.map(row => {
+    if (!row.alternatives) return describe(row);
+    const peers = [row, ...row.alternatives];
+    const current = start?.landing && peers.find(({site}) =>
+      site.access.origin === start.origin && site.access.landing === start.landing);
+    const chosen = current || row;
+    return {...describe(chosen), alternatives: peers.filter(peer => peer !== chosen).map(describe)};
+  });
   return {choices, examined: reach?.examined, total: batch.total, recovered: batch.recovered, offset, from: origin && catalog.grace(origin)};
 }

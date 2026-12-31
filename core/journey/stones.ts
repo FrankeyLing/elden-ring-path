@@ -6,6 +6,14 @@ type Point = Track['stops'][number]['position'];
 // 每条提示都要与实测路径吻合，包括助跑区和中间的踏石。
 const crossings = [
   {
+    origin: 'grace_nokron_eternal_city', floor: 'm12_07_00_00', rise: -.348,
+    anchors: [['82a46003fbc2045eff5facac', '46a15103ea2f548d33bfb3e1']],
+    points: [[832.0273, -583.234, 1216.6516], [830.9205, -583.582, 1214.1718]],
+    cue: {title: '跳回碎石堆', label: '碎石堆',
+      detail: '站在石沿外的平地上，朝北偏东跳约 2.7 米，落到高约 0.3 米的碎石堆上。',
+      lost: '请退回亮线尽头，朝北偏东找石沿后方的碎石堆。'},
+  },
+  {
     origin: 'grace_liurnia_of_the_lakes_main_stillwater_cave', floor: 'm31_04_00_00', rise: -.098,
     anchors: [['19d4d496a2578b389b2ddf14', 'a3f918d7fa93f11364851349']],
     points: [[5.9134, 221.3671, -82.8551], [5.8934099, 221.4666711, -82.8850747],
