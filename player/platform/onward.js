@@ -50,7 +50,7 @@ function pickupPart(segment, tracks, catalog, sites, assets, junction) {
   const {routeId, origin, first, last} = segment;
   const track = tracks.get(routeId);
   const grace = catalog.grace(origin);
-  const site = sites.find(s => s.access.routeId === routeId) ?? grace;
+  const site = segment.exit ? catalog.grace(segment.exit) : sites.find(s => s.access.routeId === routeId) ?? grace;
   const trace = pickupSpan(track, first, last);
   const anchor = projectionAnchor(track.trace, {origin: grace, site});
   const parts = trace.parts.map(part => displayPart(part, assets));
@@ -120,6 +120,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
       if (prev && next && prev.routeId === next.routeId && prev.origin === next.origin &&
           prev.last === next.first && (prev.last - prev.first) * (next.last - next.first) > 0) {
         prev.last = next.last;
+        if (next.exit) prev.exit = next.exit;
       } else if (next) roads.push({segment: {...next}});
       else if (network.byId(road.id)) roads.push(road);
     }
