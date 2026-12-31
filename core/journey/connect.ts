@@ -3,12 +3,13 @@ import type {OpenEdition} from '../release/index.js';
 import type {Adjacent} from '../release/nearby.js';
 
 type Point = readonly [number, number, number];
+export type PickupGap = {reason: string; footholds?: readonly Point[]; mechanism?: {kind: string}};
 type Trace = {
   id: string;
   origin?: string;
   outlet?: {trace: Trace; evidence: Proof};
   parts: readonly {points: readonly Point[]; frame?: unknown}[];
-  receipt?: {crossMap?: boolean; bridgeStop?: unknown; approachOnly?: boolean};
+  receipt?: {crossMap?: boolean; bridgeStop?: unknown; approachOnly?: boolean; gaps?: readonly PickupGap[]};
   guide?: {steps: readonly (readonly unknown[])[]};
 };
 type Link = {forward: boolean; reverse: boolean; kind: string; meters: number; rise: number; offsetY?: number};

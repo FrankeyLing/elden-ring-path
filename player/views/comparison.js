@@ -112,6 +112,7 @@ const reasons = {
   'condition': '请确认游戏当前允许传送',
   'terrain': '请先核对当地地形',
   'seal': '请先核对当地封印',
+  waygate: '需在途中使用传送门，详见当地攻略',
   'missing-approach': '缺少完整前段，可以改看当地攻略',
   'no-transfer': '未找到可用传送',
   same: '已在当地出发赐福',

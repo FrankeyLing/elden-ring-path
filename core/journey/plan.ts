@@ -43,7 +43,7 @@ export function journeyCatalog(edition: Version, places: Places, graph: Network)
     const result = selection(target);
     if (!result) return;
     const {site} = result;
-    return {localOrigin: site.access.origin, endpoint: {nodeId: site.siteId, layer: site.position.layer}};
+    return {localOrigin: site.access.origin, ...(site.access.landing && {requiresPortal: true}), endpoint: {nodeId: site.siteId, layer: site.position.layer}};
   }
   function section(segment: SectionRef, target: JourneyQuery['target']): Section | undefined {
     const {routeId, sectionId, direction} = segment;
@@ -54,7 +54,7 @@ export function journeyCatalog(edition: Version, places: Places, graph: Network)
       const {source, site} = pickup;
       const from = grace(places, site.access.origin);
       const to = destination(target)!.endpoint;
-      return {kind: from.layer === to.layer ? 'walk' : 'transition', from, to, walkingMeters: site.access.meters,
+      return {kind: from.layer === to.layer && !site.access.landing ? 'walk' : 'transition', from, to, walkingMeters: site.access.meters,
         landmark: site.name, action: source.action, conditions: source.requirements, warnings: []};
     }
     const travel = sectionId === 'travel';
@@ -88,7 +88,7 @@ export function planPickup(query: JourneyQuery, edition: Version, places: Places
   const {site, source} = destination;
   const local = site.access.origin;
   const pickup = ref(site.access.routeId ?? 'here-' + site.siteId, 'pickup');
-  const assessment: Assessment = {reachable: site.access.level === 'recorded' ? null : true, claimable: null,
+  const assessment: Assessment = {reachable: site.access.level === 'recorded' || site.access.landing ? null : true, claimable: null,
     reasons: [...source.requirements, source.finish]};
   const accept = (answers: JourneyResult['answers']) => acceptJourney(current, {
     query: current, journeyId: [current.version.manifest, current.sequence, target.siteId].join('/'), answers,
@@ -98,6 +98,8 @@ export function planPickup(query: JourneyQuery, edition: Version, places: Places
   const pending = graph.pending(pickup.routeId, world, facts.fulfilled);
   const result = graph.solve({from: origin, to: local, facts, budget, preference}, world);
   function option(mode: 'walk' | 'travel') {
+    if (mode === 'walk' && site.access.landing)
+      return {state: 'incomplete' as const, target, reason: 'waygate', alternativeOrigin: local};
     if (pending) return {state: 'incomplete' as const, target, reason: pending, alternativeOrigin: local};
     const answer = result[mode];
     if (answer.state === 'available')

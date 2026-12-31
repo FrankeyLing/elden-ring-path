@@ -13,7 +13,7 @@ export type JourneyQuery = Readonly<{
 }>;
 export type SectionRef = Readonly<{routeId: string; sectionId: string; direction: 'forward' | 'reverse'}>;
 type Position = Readonly<{nodeId: string; layer: string}>;
-export type Destination = Readonly<{localOrigin: string; endpoint: Position}>;
+export type Destination = Readonly<{localOrigin: string; endpoint: Position; requiresPortal?: boolean}>;
 export type Section = Readonly<{
   from: Position;
   to: Position;
@@ -113,6 +113,7 @@ export function readReferences(refs: readonly SectionRef[], mode: Mode): readonl
 export function resolvePath(catalog: JourneyCatalog, target: Target, destination: Destination, mode: Mode,
                             origin: string, refs: readonly SectionRef[]) {
   check(label(origin) && (mode !== 'local' || origin === destination.localOrigin), 'origin');
+  check(mode !== 'walk' || !destination.requiresPortal, 'walk.waygate');
   let previous: Position | undefined;
   let walkingMeters = 0;
   let transfers = 0;

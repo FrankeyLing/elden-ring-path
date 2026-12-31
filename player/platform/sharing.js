@@ -14,8 +14,10 @@ export function sharePayload(journey, mode, routes) {
 // Resolve the original references before assessing the visitor's own conditions.
 // 先还原原路的有序引用，再按来访者自己的进度核对条件。
 export function openShare(text, routes, graph, facts) {
-  return restoreShare(text, routes, path => {
+  return restoreShare(text, routes, (path, target) => {
     const blockers = [];
+    if (routes.destination(target)?.requiresPortal)
+      blockers.push('途中需要使用传送门。抵达后请核对落脚处。');
     const seals = new Map(gateLabels());
     for (const {kind, from, to, ref} of path.sections) {
       if (kind === 'travel' && travelBlock(graph.rules, facts, from.nodeId, to.nodeId))

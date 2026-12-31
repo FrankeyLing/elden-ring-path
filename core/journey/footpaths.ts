@@ -9,11 +9,26 @@ import {createPlanner} from './solve.js';
 
 type Network = ReturnType<typeof graceNetwork>;
 type Terrain = Parameters<Network['walkingEdges']>[0];
-type Walk = {origin: string; sites: string[]; exit?: string};
+type Walk = {origin: string; sites: string[]; exit?: string; landing?: string};
 type Anchor = {node: string; before: string; after: string; branch: boolean};
 type Visit = {anchor: Anchor; index: number; meters: number; barriers: number};
 type Segment = {routeId: string; origin: string; first: number; last: number; exit?: string};
 type Road = Passage & {segment?: Segment};
+
+// A transfer can precede an independently walkable floor. Only its last grounded part is shared.
+// 传送后可以在同一层步行。只把最后一段经核对的地面接入该层路网。
+function localStart({trace, evidence, stops}: Track, walk: Walk) {
+  const last = evidence.parts.length - 1;
+  const first = stops.findIndex(stop => stop.part === last);
+  const floor = evidence.parts[last]!;
+  const link = evidence.links.at(-1);
+  check(!walk.exit && !trace.outlet && trace.origin === walk.origin && !trace.receipt?.approachOnly &&
+    trace.receipt?.crossMap && trace.receipt.gaps?.length === last && trace.receipt.gaps.at(-1)?.reason === 'portal' &&
+    link?.kind === 'portal' && link.forward && !link.reverse && first > 0 &&
+    evidence.canDepart && floor.reverse && floor.anchors[0] === walk.landing && floor.anchors.length > 1 &&
+    stops[first]!.key && stops.at(-1)!.key, 'unverified pickup landing');
+  return first;
+}
 
 // A shared prefix has no choice until its neighbours differ. Retain just the turn and the
 // offsets needed to recover every intermediate point, including actions between floors.
@@ -25,9 +40,12 @@ function junctions() {
     const {stops, evidence, trace: {id}} = track;
     check(evidence.links.every(link => link.forward), 'incomplete pickup walk');
     const visits: Visit[] = [];
+    const first = walk.landing ? localStart(track, walk) : 0;
+    check(first || !evidence.links.some(link => link.kind === 'portal'), 'waygate is not a footpath');
     let barriers = 0;
     for (const [index, stop] of stops.entries()) {
-      if (index && !reverseStep(track, index).allowed) barriers++;
+      if (index < first) continue;
+      if (index > first && !reverseStep(track, index).allowed) barriers++;
       const last = index === stops.length - 1;
       if (index && !last && !stop.key) continue;
       // Distinct approaches may carry distinct door rules. Only registered passages
@@ -35,11 +53,14 @@ function junctions() {
       // 不同入口可能受不同机关约束。跨入口须走已核准的通道，坐标相同也不直接接通。
       // A comparison across editions must locate the same fork even if pack order changes.
       // 两版分包顺序可能不同，断路复验须按同一处岔口定位。
-      const key = last && walk.exit ? walk.exit :
+      // Keep the landing distinct even when it shares a map projection with the approach.
+      // 即使投影位置重合，落地后的分区也不能连接传送前的步道。
+      const key = walk.landing ? '@' + JSON.stringify([walk.origin, walk.landing, stop.key, stop.position]) :
+        last && walk.exit ? walk.exit :
         (index || walk.exit === walk.origin) ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
       const prior = anchors.get(key);
       const anchor = prior ?? {node: key,
-        before: '', after: '', branch: !index};
+        before: '', after: '', branch: index === first};
       if (!prior) anchors.set(key, anchor);
       const previous = visits.at(-1)?.anchor;
       if (previous) {
@@ -259,8 +280,9 @@ async function buildPaths(edition: OpenEdition, network: Network,
       check(a.routeId, 'missing pickup walk');
       const terrain = network.requirements(a.routeId).terrain;
       if (terrain && terrain !== world) continue;
-      const walk = walks.get(a.routeId) ?? {origin: a.origin, sites: [] as string[]};
-      check(walk.origin === a.origin, 'mixed walking origins');
+      check(a.level === 'local' ? !!a.landing : a.landing === undefined, 'missing local landing');
+      const walk: Walk = walks.get(a.routeId) ?? {origin: a.origin, sites: [], ...(a.landing && {landing: a.landing})};
+      check(walk.origin === a.origin && walk.landing === a.landing, 'mixed walking origins');
       walk.sites.push(siteId);
       walks.set(a.routeId, walk);
     }
@@ -271,6 +293,12 @@ async function buildPaths(edition: OpenEdition, network: Network,
   // 单向落差下的岔路可能通向另一处赐福。只读取当前开放的路线，交接点须完全重合。
   const exits = new Map<string, Walk>();
   for (const [id, walk] of walks) {
+    if (walk.landing) {
+      const policy = network.requirements(id);
+      check(network.sharedPaths(walk.origin, id, id) && !policy.gates.length && !policy.terrain &&
+        !network.returnVia(id) && !network.mayDivert(id), 'invalid local outlet');
+      continue;
+    }
     for (const ref of network.returnVia(id) ?? []) {
       if (exits.has(ref)) continue;
       const road = network.byId(ref);
@@ -305,7 +333,8 @@ async function buildPaths(edition: OpenEdition, network: Network,
   const linked = new Set<string>();
   for (const [id, track] of siblings) {
     const origin = track.trace.origin!;
-    if (id.startsWith('grace-') || walks.has(id) || network.unavailable(origin, id)) continue;
+    if (id.startsWith('grace-') || walks.has(id) || network.unavailable(origin, id) ||
+        track.evidence.links.some(link => link.kind === 'portal')) continue;
     const terrain = network.requirements(id).terrain;
     if (terrain && world !== terrain) continue;
     add(track, {origin, sites: []});

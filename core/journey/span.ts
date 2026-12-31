@@ -1,4 +1,4 @@
-import {reverseStep, type Track} from './connect.js';
+import {reverseStep, type PickupGap, type Track} from './connect.js';
 import {check} from './contract.js';
 import {stoneReturn} from './stones.js';
 import {returnLeg, wallWarning} from './sections.js';
@@ -9,7 +9,7 @@ type Pickup = Track['trace'] & {
   origin: string;
   retrace?: {steps: readonly Cue[]};
   guide: {steps: readonly Cue[]; labels: readonly string[]; levels: readonly string[]; length: number; relief: number};
-  receipt: {gaps: readonly {reason: string; footholds?: readonly Point[]; mechanism?: {kind: string}}[]; crossMap?: boolean; approachOnly?: boolean};
+  receipt: {gaps: readonly PickupGap[]};
 };
 type Span = Pickup & {links: readonly Link[]; returning?: boolean};
 
