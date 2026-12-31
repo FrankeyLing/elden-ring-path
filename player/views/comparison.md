@@ -10,7 +10,7 @@ The planner supplies both options for the same pickup. `panel.js` passes the sel
 
 In the itinerary overview, solid lines follow recorded walking distances. A gold band reserves a fixed width for a written leg with unknown length. When both ends share a verified height reference, a dashed line shows the net change across that band. The angle does not represent slope. Each crossing uses the closest calibrated grace on either side. Drawing extra footholds does not add to the recorded length. Without a shared reference, the chart separates the measured stretches.
 
-行程概览按已知步行距离绘制实线。文字指引段没有里程记录，所以图中会为它留出固定宽度的金色区域。如果两端的高度能换算到同一基准，虚线就会连接两端，标出净高差。图中这段宽度固定，所以虚线的倾角不代表实际坡度。每段高差都以两侧最近的已校准赐福为准，图中补画的落脚点不重复计入里程。如果缺少共同的高度基准，图中就会分开绘制各段实线。
+行程概览按已知步行距离绘制实线。文字指引段没有里程记录，所以图中会为它留出固定宽度的金色区域。如果两端的高度能换算到同一基准，虚线就会连接两端，标出净高差。图中这段宽度固定，所以虚线的倾角不代表实际坡度。每段高差都以两侧最近的已校准赐福为准。连续跳跃时，图中会给各个落脚点留出间距，避免几次起落重叠成一条竖线。这些间距不计入步行里程。如果缺少共同的高度基准，图中就会分开绘制各段实线。
 
 The elevation chart follows the selected walk. Drag to preview a step, then release to center the map on it. Arrow keys move one step at a time. Selecting a map marker moves the chart cursor without confirming arrival.
 

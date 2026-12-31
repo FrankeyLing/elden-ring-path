@@ -90,14 +90,16 @@ export function planPickup(query: JourneyQuery, edition: Version, places: Places
   const {site, source} = destination;
   const local = site.access.origin;
   const pickup = ref(site.access.routeId ?? 'here-' + site.siteId, 'pickup');
-  const assessment: Assessment = {reachable: site.access.level === 'recorded' || site.access.landing ? null : true, claimable: null,
+  // A local guide may preview a sealed approach. Mark it reachable only after its conditions hold.
+  // 当地攻略可以预览未解锁的路线，通行条件满足后才能标成可达。
+  const pending = graph.pending(pickup.routeId, world, facts.fulfilled);
+  const assessment: Assessment = {reachable: pending || site.access.level === 'recorded' || site.access.landing ? null : true, claimable: null,
     reasons: [...source.requirements, source.finish]};
   const accept = (answers: JourneyResult['answers']) => acceptJourney(current, {
     query: current, journeyId: [current.version.manifest, current.sequence, target.siteId].join('/'), answers,
   }, journeyCatalog(edition, places, graph));
   if (!origin) return accept({local: {state: 'available', target, refs: [pickup], assessment}});
 
-  const pending = graph.pending(pickup.routeId, world, facts.fulfilled);
   const result = graph.solve({from: origin, to: local, facts, budget, preference}, world);
   function option(mode: 'walk' | 'travel') {
     if (mode === 'walk' && site.access.landing)

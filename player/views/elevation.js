@@ -25,15 +25,35 @@ export function elevationChart(data) {
   const {runs, meters, low, high, stops} = data;
   const gaps = data.gaps ?? [];
   const breaks = new Set(gaps.map(g => g.b.run));
-  const seams = runs.length - 1 - breaks.size;
-  const space = Math.min(6, 54 / Math.max(1, seams));
+  // Separate consecutive landings, but draw a shared landing and the next start at the same x.
+  // 连续落脚点要分开绘制。若下一段从同一落脚点开始，就共用图上的位置。
+  const offsets = new Map();
+  let extra = 0;
+  const starts = runs.map((run, index) => {
+    if (index && !breaks.has(index)) {
+      const a = runs[index - 1].at(-1), b = run[0];
+      if (!(a.foothold || b.foothold) || a.distance !== b.distance || a.height !== b.height) extra++;
+    }
+    const start = extra;
+    for (let i = 1; i < run.length; i++) {
+      const a = run[i - 1], b = run[i];
+      if ((a.foothold || b.foothold) && a.distance === b.distance) extra++;
+      if (extra > start) offsets.set(b, extra - start);
+    }
+    return start;
+  });
+  const space = Math.min(6, 54 / Math.max(1, extra));
   // Text occupies a visual break only. All measured spans share one scale.
   // 文字段只在图上留出间隔，所有已测路段共用同一里程比例。
-  const width = Math.min(meters ? 32 : 288, (meters ? 96 : 288) / Math.max(1, gaps.length));
-  const scale = meters ? (288 - seams * space - gaps.length * width) / meters : 0;
-  const left = [6];
-  for (let i = 1; i < runs.length; i++) left.push(left[i - 1] + (breaks.has(i) ? width : space));
-  const x = p => left[p.run] + scale * p.distance;
+  const measured = 288 - extra * space;
+  const width = Math.min(meters ? 32 : measured, (meters ? 96 : measured) / Math.max(1, gaps.length));
+  const scale = meters ? (measured - gaps.length * width) / meters : 0;
+  let margin = 6;
+  const left = starts.map((start, i) => {
+    if (breaks.has(i)) margin += width;
+    return margin + start * space;
+  });
+  const x = p => left[p.run] + scale * p.distance + (offsets.get(p) ?? 0) * space;
   const y = p => 34 - 46 * (p.height - (high + low) / 2) / Math.max(1, high - low);
   const marks = stops.flatMap((p, i) => p ? [{i, x: x(p), y: y(p)}] : []);
   const paths = runs.map(run => ({

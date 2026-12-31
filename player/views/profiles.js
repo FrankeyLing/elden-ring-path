@@ -29,6 +29,7 @@ function append(span, data, steps, reverse = false) {
     span.runs.push(ordered(row).map(p => {
       const point = {run, distance: span.meters + (reverse ? meters - p.distance : p.distance),
         height: span.rise + p.height - (reverse ? end : 0)};
+      if (p.foothold) point.foothold = true;
       points.set(p, point);
       return point;
     }));

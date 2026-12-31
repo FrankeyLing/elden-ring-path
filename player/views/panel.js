@@ -1,5 +1,5 @@
 import {bearing} from '../map/marks.js';
-import {confirmedGate, routeGrant, tripChecks} from '../platform/passages.js';
+import {beluratStairs, confirmedGate, routeGrant, tripChecks} from '../platform/passages.js';
 import {actions, button, itinerary, node, planes, row, title} from './elements.js';
 export * from './elements.js';
 import {nextButton, todo} from './continuation.js';
@@ -401,6 +401,17 @@ export function guide(page, detail, walk, active, progress, view, choose) {
   }
   const run = guidance(steps, progress.value('journey', site.siteId), view.frequency);
   const where = [site.area, planes[site.position.layer], grant.method].join('  /  ');
+  // A restored step must not resume the fall before the player has checked the staircase again.
+  // 恢复旧步骤时必须重新确认楼梯完好，才能继续下行指引。
+  const access = walk.plan.access?.local ?? walk.plan.access;
+  if (!detail.shared && access?.gates?.some(gate => gate.id === beluratStairs && !gate.open)) {
+    page.replaceChildren(...title(item.name, where, site.name));
+    prerequisites(page, access, site.access.meters);
+    page.append(button('更改出发赐福', 'graces', null, 'link'), node('h2', '从下层取物点继续探索'));
+    receipt(page, item, grant, reward, detail.recordId, progress);
+    nextButton(page, detail);
+    return;
+  }
   const compare = walk.plan.origin && !detail.shared;
   const localOnly = compare && walk.plan.mode === 'local';
   if (compare && active == null) {
@@ -441,7 +452,6 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) {
-      const access = walk.plan.access?.local ?? walk.plan.access;
       prerequisites(page, access, site.access.meters);
       if (site.sameSpot && access?.state === 'terrain')
         page.append(button('重新选择当地路线', 'item', item.id, 'link'));
