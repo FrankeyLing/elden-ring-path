@@ -1,5 +1,10 @@
 export const beluratStairs = 'belurat:first-stairs-intact';
 
+const crystalEnds = [
+  'grace_liurnia_of_the_lakes_main_east_gate_bridge_trestle',
+  'grace_liurnia_of_the_lakes_main_raya_lucaria_crystal_tunnel',
+];
+
 // A landing can break and a multiplayer barrier can return during the same cycle.
 // 石板可能塌陷，联机雾墙也可能重现。这些状态只在当前行程内有效。
 export const tripChecks = new Map([
@@ -7,7 +12,9 @@ export const tripChecks = new Map([
   ['frenzied-flame:floor-intact', [
     'grace_leyndell_royal_capital_subterranean_shunning_grounds_frenzied_flame_proscription',
   ]],
+  ['session:crystal-north', crystalEnds],
   ['session:solo-play', [
+    ...crystalEnds,
     'grace_volcano_manor_main_subterranean_inquisition_chamber',
     'grace_farum_dragon_temple_lift',
     'grace_mountaintops_main_cave_of_forlorn',
@@ -175,6 +182,11 @@ export function passagePrompt({id, label, open}) {
     receipt: '本周目已领取珍珠龙徽护符＋３。若领取记录有误，请在护符攻略中撤销。',
     action: open ? '撤销机关记录' : '确认已升起标本'
   };
+  if (id === 'session:crystal-north') {
+    const reminder = '请等漫步灵庙走到湖岸北边，再确认崖脚这段路已经让开。灵庙往回走时，请先停步。';
+    return {text: open ? '本次已确认漫步灵庙在北边。通过湖岸前请再看一眼灵庙的位置。' : reminder, reminder,
+      action: open ? '灵庙已折返或看不清 · 撤销确认' : '确认灵庙已向北走开'};
+  }
   if (id === 'session:solo-play') {
     const reminder = '请先结束多人联机，等雾墙消失后再通过。';
     return {text: open ? '本次行程已确认单人通行。' : reminder, reminder,

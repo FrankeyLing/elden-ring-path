@@ -56,8 +56,11 @@ function pickupPart(segment, tracks, catalog, sites, assets, junction) {
   // 从下层岔口绕回赐福时，截取的路段也沿用赐福的投影基准。
   const anchor = track.projectionAnchor ?? projectionAnchor(track.trace, {origin: grace, site});
   const parts = trace.parts.map(part => displayPart(part, assets));
+  // Keep the planner's exact interval even when the slice covers an entire pickup.
+  // 即使刚好走完整条取物路线，横轴也沿用规划器记录的起止里程差。
+  const guide = {...trace.guide, length: Math.abs(track.stops[last].distance - track.stops[first].distance)};
   return {origin: grace, arrival: last === 0 ? grace : site, section: {kind: 'walk', junction},
-    trace: {...trace, parts, projectionAnchor: anchor}};
+    trace: {...trace, guide, parts, projectionAnchor: anchor}};
 }
 
 // Use the destination's own instructions even when a neighbouring track ends at the same anchor.

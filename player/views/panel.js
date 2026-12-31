@@ -404,9 +404,10 @@ export function guide(page, detail, walk, active, progress, view, choose) {
   // A restored step must not resume the fall before the player has checked the staircase again.
   // 恢复旧步骤时必须重新确认楼梯完好，才能继续下行指引。
   const access = walk.plan.access?.local ?? walk.plan.access;
+  const pickupMeters = Math.round(walk.plan.pickupMeters ?? site.access.meters);
   if (!detail.shared && access?.gates?.some(gate => gate.id === beluratStairs && !gate.open)) {
     page.replaceChildren(...title(item.name, where, site.name));
-    prerequisites(page, access, site.access.meters);
+    prerequisites(page, access, pickupMeters);
     page.append(button('更改出发赐福', 'graces', null, 'link'), node('h2', '从下层取物点继续探索'));
     receipt(page, item, grant, reward, detail.recordId, progress);
     nextButton(page, detail);
@@ -452,11 +453,11 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) {
-      prerequisites(page, access, site.access.meters);
+      prerequisites(page, access, pickupMeters);
       if (site.sameSpot && access?.state === 'terrain')
         page.append(button('重新选择当地路线', 'item', item.id, 'link'));
     }
-    if (compare) approaches(page, walk.plan, {steps, opened, planes, progress, keys, pickupMeters: site.access.meters});
+    if (compare) approaches(page, walk.plan, {steps, opened, planes, progress, keys, pickupMeters});
     page.append(node('p', (localOnly ? '当地路段 · ' : '') + '从「' + start + '」出发  ·  ' + walk.plan.meters +
       ' 米  ·  ' + steps.length + ' 步', 'callout'));
     if (chart) page.append(chart);

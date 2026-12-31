@@ -206,7 +206,8 @@ export function itineraryOverlay(points, loaded = new Map()) {
 // The profile shares the map's surveyed footholds. A link carries the change in height
 // between frames, while its travel cost is independent of that height.
 // 高差图与地图共用实测落脚点。跨图时按连接记录换算高度，行程里程单独计算。
-export function elevationData(parts) {
+export function elevationData(parts, pickup) {
+  let pickupMeters;
   const runs = [], stops = [];
   let meters = 0, height = 0, low = Infinity, high = -Infinity;
   for (const {section, trace} of parts) {
@@ -218,6 +219,13 @@ export function elevationData(parts) {
     if (!trace) continue;
     const start = runs.length;
     const origin = trace.parts[0].points[0][1];
+    // Only a complete walking pickup can recover its fractional length. Reproduce
+    // the published total first so a shortened preview never replaces a surveyed distance.
+    // 完整取物步道按各段取整后必须能复现公布里程，以免用简化的预览线缩短行程。
+    let measured = pickup?.level === 'walk' && section.kind === 'walk' && section.ref?.sectionId === 'pickup' &&
+      section.ref.routeId === trace.id && pickup.routeId === trace.id && pickup.meters === section.walkingMeters &&
+      trace.guide?.length === pickup.meters && trace.receipt?.gaps?.length === trace.parts.length - 1;
+    let published = 0;
     let distance = 0, offset = Number.isFinite(origin) ? height - origin : NaN;
     const rows = trace.parts.map((part, i) => {
       const link = trace.links?.[i - 1];
@@ -225,11 +233,13 @@ export function elevationData(parts) {
         const before = trace.parts[i - 1].points.at(-1)[1], after = part.points[0][1];
         offset += [before, after, link.rise].every(Number.isFinite) ? before + link.rise - after : NaN;
         distance += link.meters ?? 0;
+        published += link.meters ?? 0;
       } else if (i && trace.receipt?.crossMap) {
         offset = NaN;
       }
+      const initial = distance;
       let run;
-      return drawingPoints(trace, i).map(([x, y, z], j, points) => {
+      const row = drawingPoints(trace, i).map(([x, y, z], j, points) => {
         // A link already includes the crossing. Extra footholds only draw its shape.
         // 衔接动作已经计入了这段里程，绘图补上的落脚点只用于显示起伏。
         if (j && j < part.points.length) {
@@ -237,6 +247,7 @@ export function elevationData(parts) {
           distance += Math.hypot(x - u, Number.isFinite(y) && Number.isFinite(v) ? y - v : 0, z - w);
         }
         if (!Number.isFinite(y) || !Number.isFinite(offset)) {
+          measured = false;
           run = null;
           return null;
         }
@@ -252,10 +263,14 @@ export function elevationData(parts) {
         run.push(point);
         return point;
       });
+      published += Math.round(distance - initial);
+      return row;
     });
-    // Use each guide's published length so the scale agrees at every intervening grace.
-    // 逐段对齐攻略的公布里程，避免在途经赐福处累积舍入误差。
-    const length = trace.guide?.length ?? distance;
+    // Grace routes retain their published scale, including any simplified ground segments.
+    // 赐福路线可能简化过地面轨迹，所以横轴沿用公布里程。
+    const exact = measured && published === pickup.meters;
+    if (exact) pickupMeters = distance;
+    const length = exact ? distance : trace.guide?.length ?? distance;
     for (const run of runs.slice(start)) for (const p of run)
       p.distance = meters + (distance ? length * p.distance / distance : 0);
     meters += length;
@@ -266,7 +281,7 @@ export function elevationData(parts) {
     } else stops.push(rows[0][0], rows.at(-1).at(-1));
   }
   if (!(meters > 0) || stops.filter(Boolean).length < 2) return;
-  return {runs, stops, meters, low, high};
+  return {runs, stops, meters, low, high, ...(pickupMeters != null && {pickupMeters})};
 }
 
 // A fork is one instruction with two references. Follow the incoming line up to
@@ -294,7 +309,12 @@ function joinSteps(part, steps, span, stops) {
 
 export function pathView(plan, detail) {
   const lines = [], steps = [], markers = [];
-  const elevation = elevationData(plan.parts);
+  const elevation = elevationData(plan.parts, detail.site?.access);
+  if (elevation?.pickupMeters != null) {
+    // Keep the original plan for sharing. Only the rendered copy follows the measured axis.
+    // 分享保留原行程，显示副本和高差图共用实测里程。
+    plan = {...plan, meters: Math.round(elevation.meters), pickupMeters: elevation.pickupMeters};
+  }
   for (const [span, {trace, origin, arrival, section}] of plan.parts.entries()) {
     if (section.kind === 'travel') {
       steps.push({title: '在地图上快速旅行', hint: section.action, label: arrival.name, crossing: true,
