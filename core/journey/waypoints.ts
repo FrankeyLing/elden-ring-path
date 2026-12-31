@@ -112,7 +112,21 @@ export function itineraryHints(book: WaypointBook | undefined, graces: Set<strin
   // Minimize uncovered sections first. The existing planner breaks ties by number of legs.
   // 先让缺少轨迹的段数最少，同分时由现有规划器选择段数更少的行程。
   return (walks: Passage[]) => {
-    const entries = [...edges.values(), ...walks.map(edge => ({...edge, cost: 0}))];
+    // Opposite instructions may share multiplayer walls with a surveyed walk. They never inherit its distance.
+    // 对向文字指引如果也经过联机雾墙，就沿用单人条件。步行里程仍只属于有实线的方向。
+    const references = new Map(edges);
+    for (const walk of walks) {
+      if (!walk.conditions?.length) continue;
+      const id = key(walk.to, walk.from);
+      const back = references.get(id);
+      if (!back) continue;
+      const step = instructions.get(id);
+      check(walk.conditions.length === 1 && walk.conditions[0] === 'session:solo-play' &&
+        step?.requires.length === 2 && !!step.trails?.before && !!step.trails.after &&
+        !switches.has(id), 'conditional return directions');
+      references.set(id, {...back, conditions: walk.conditions});
+    }
+    const entries = [...references.values(), ...walks.map(edge => ({...edge, cost: 0}))];
     const planner = createPlanner(entries, null);
     // A detour around a closed gate must be usable now, including every written step.
     // 绕过未开启的关卡时，各段文字走法都必须能直接执行。
