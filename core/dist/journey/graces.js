@@ -196,10 +196,16 @@ function buildNetwork(book, version, graces, policy, city, phase) {
     }
     // Validate every binding first. Filter both recorded edges and their authorized returns together.
     // 先核对全部轨迹与返程凭据，再按本周目状态筛选两个方向的路段。
+    // Keep only the origins of removed directions. A stale hint must never
+    // authorize the opposite direction or hide an unknown route.
+    // 仅记录本周目移除的方向及其起点，防止过时的提示掩盖未知路段或反向通行。
+    const removedOrigins = new Map();
     if (phase) {
         for (const [id, edge] of walks) {
             if (phase.allowed(edge))
                 continue;
+            if (!edge.reverseOf)
+                removedOrigins.set(id, edge.from);
             walks.delete(id);
             returns.delete(id);
             const destinations = outgoing.get(edge.from);
@@ -503,6 +509,7 @@ function buildNetwork(book, version, graces, policy, city, phase) {
         returnVia: (id) => returnsVia.get(id),
         walkingEdges: (world) => planners(world).entries.values(),
         byId: (id) => walks.get(id),
+        removedByCycle: (id, origin) => removedOrigins.get(id) === origin,
         returning: (id) => returns.get(id),
         starts: () => new Set(outgoing.keys()), destinations: (id) => new Set(outgoing.get(id)) };
 }

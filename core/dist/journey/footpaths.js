@@ -1,6 +1,6 @@
 import { checkCatalog } from '../catalog/schema.js';
 import { ResourceError } from '../release/index.js';
-import { pickupOutlet, readTrack, reverseStep, trailStop } from './connect.js';
+import { pickupOutlet, readTrack, reverseStep, trailStop, transitTracks } from './connect.js';
 import { check } from './contract.js';
 import { graceNetwork } from './graces.js';
 import { createPlanner } from './solve.js';
@@ -222,7 +222,33 @@ function sharedFork(pickup, trail, limit) {
         return fork;
     return;
 }
-async function buildPaths(edition, network, { layer, graces, sites, world, signal }, tracks) {
+// Consult only a grace leg already chosen for display. The original graph
+// must certify its entry, exit, direction and every condition before replacement.
+// 只读取本次行程本就会展示的赐福路段。换入近路之前，沿用原路网核查两端、方向和全部条件。
+export async function shorterCrossing(edition, network, edge, scope, permissions) {
+    if (edge.segment || edge.reverseOf || !edition.hasTransit?.(edge.id)
+        || edge.conditions?.some(k => !permissions.has(k)))
+        return;
+    const current = network.byId(edge.id);
+    if (!current || current.from !== edge.from || current.to !== edge.to || current.cost !== edge.cost
+        || current.conditions?.some(key => !permissions.has(key))
+        || ![...network.walkingEdges(scope.world)].includes(current))
+        return;
+    const siblings = await transitTracks(edition, edge.id, edge.from, scope.signal);
+    const tracks = new Map();
+    const graces = scope.graces.filter(g => g.id === edge.from || g.id === edge.to);
+    const paths = await buildPaths(edition, network, { ...scope, sites: [], graces }, tracks, siblings);
+    const path = paths.walk(edge.from, edge.to, permissions);
+    if (path.state !== 'available' || path.meters >= edge.cost ||
+        path.roads.some(road => !road.segment))
+        return;
+    const expected = new Set(current.conditions);
+    const actual = new Set(path.roads.flatMap(road => road.conditions ?? []));
+    if (actual.size !== expected.size || [...actual].some(key => !expected.has(key)))
+        return;
+    return { ...path, tracks };
+}
+async function buildPaths(edition, network, { layer, graces, sites, world, signal, nearby }, tracks, siblings = new Map()) {
     const endpoints = new Set(graces.filter(g => g.position?.layer === layer).map(g => g.id));
     check(endpoints.size, 'unknown walking layer');
     const edges = [...network.walkingEdges(world)].filter(e => endpoints.has(e.from) && endpoints.has(e.to));
@@ -263,9 +289,8 @@ async function buildPaths(edition, network, { layer, graces, sites, world, signa
     for (const [id, exit] of exits)
         walks.set(id, exit);
     const paths = junctions();
-    for await (const id of edition.routeOrder(walks.keys(), signal)) {
-        const walk = walks.get(id);
-        const track = await readTrack(edition, id, walk.origin, signal);
+    function add(track, walk) {
+        const id = track.trace.id;
         if (walk.exit)
             check(!track.evidence.canDepart, 'reversible grace outlet');
         paths.add(track, walk);
@@ -278,6 +303,38 @@ async function buildPaths(edition, network, { layer, graces, sites, world, signa
             paths.add(outlet, { origin: walk.origin, sites: [], exit: walk.origin });
             tracks?.set(outlet.trace.id, outlet);
         }
+    }
+    for await (const id of edition.routeOrder(walks.keys(), signal)) {
+        const walk = walks.get(id);
+        const track = await readTrack(edition, id, walk.origin, signal, nearby?.has(id) ? siblings : undefined);
+        add(track, walk);
+    }
+    // Packed siblings do not add destinations or authorize a passage. A grace exit
+    // must be bound to a present approach and belong to the active terrain.
+    // 附带支路不增加可选终点。赐福出口须有本次读到的取物路线作证，并符合当前地形。
+    const linked = new Set();
+    for (const [id, track] of siblings) {
+        const origin = track.trace.origin;
+        if (id.startsWith('grace-') || walks.has(id) || network.unavailable(origin, id))
+            continue;
+        const terrain = network.requirements(id).terrain;
+        if (terrain && world !== terrain)
+            continue;
+        add(track, { origin, sites: [] });
+        for (const ref of network.returnVia(id) ?? [])
+            linked.add(ref);
+    }
+    for (const [id, track] of siblings) {
+        if (!id.startsWith('grace-') || walks.has(id))
+            continue;
+        const origin = track.trace.origin;
+        check(origin && !track.evidence.canDepart, 'invalid outlet');
+        const road = network.byId(id);
+        if (!road && network.removedByCycle(id, origin))
+            continue;
+        check(road && !road.reverseOf && road.from === origin, 'invalid outlet');
+        if (linked.has(id) && edges.includes(road))
+            add(track, { origin: road.from, sites: [], exit: road.to });
     }
     signal?.throwIfAborted();
     for (const road of paths.roads(network))

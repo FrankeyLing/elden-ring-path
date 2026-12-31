@@ -34,10 +34,27 @@ function track(trace, evidence) {
     check(Number.isFinite(length), 'connection length');
     return { trace, evidence, stops, length };
 }
-export async function readTrack(edition, id, origin, signal) {
-    const route = await edition.route(id, origin, signal);
+export async function readTrack(edition, id, origin, signal, nearby) {
+    const siblings = nearby && [];
+    const route = await edition.route(id, origin, signal, siblings);
     const proof = await edition.connection(id, origin, signal);
+    if (nearby && siblings)
+        for (const row of siblings) {
+            const peer = track(row.trace, row.proof);
+            nearby.set(peer.trace.id, peer);
+        }
     return track(route, proof);
+}
+export async function transitTracks(edition, id, origin, signal) {
+    const rows = [];
+    await edition.route(id, origin, signal, rows);
+    const tracks = new Map();
+    for (const { trace, proof } of rows) {
+        const peer = track(trace, proof);
+        tracks.set(peer.trace.id, peer);
+    }
+    check(tracks.has(id), 'missing grace crossing');
+    return tracks;
 }
 // A local outlet begins at a fork below a drop and ends at the same grace.
 // It borrows the original map frame, never the right to reverse the pickup.

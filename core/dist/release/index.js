@@ -1,4 +1,5 @@
 import { check, digest, isDigest, object, parse, ResourceError, unpack, verify, } from './bytes.js';
+import { adjacentSize, readAdjacent } from './nearby.js';
 export { digest, isDigest, ResourceError, webSource } from './bytes.js';
 const readerVersion = 1;
 const fileLimit = 64 * 1024 * 1024;
@@ -174,7 +175,7 @@ export async function openEdition(source, expected, signal) {
         check(proof.routeId === id && isDigest(proof.digest) && proof.digest === entry.sha256, id);
         return structuredClone(proof);
     }
-    async function route(id, origin, signal) {
+    async function route(id, origin, signal, nearby) {
         const { entry } = await routeEntry(id, origin, signal);
         const { offset, unpacked } = entry;
         const pack = file(entry.pack, id);
@@ -182,10 +183,11 @@ export async function openEdition(source, expected, signal) {
         check(positive(unpacked, packLimit) && pack.size <= packLimit
             && typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0
             && offset + part.size <= unpacked, id);
+        const { extra, directory } = adjacentSize(entry.adjacent, packLimit - unpacked);
         const cached = packs.get(pack.sha256);
-        const content = cached?.content ?? await unpack(await read(pack, signal), unpacked);
+        const content = cached?.content ?? await unpack(await read(pack, signal), unpacked + extra);
         signal?.throwIfAborted();
-        check((!cached || cached.ref.size === pack.size) && content.length === unpacked, id);
+        check((!cached || cached.ref.size === pack.size) && content.length === unpacked + extra, id);
         const slice = content.subarray(offset, offset + part.size);
         await verify(slice, part, id);
         signal?.throwIfAborted();
@@ -193,9 +195,19 @@ export async function openEdition(source, expected, signal) {
         check(value.id === id && value.version === version.snapshotId && Array.isArray(value.parts)
             && value.parts.length > 0 && (value.origin === origin ||
             (value.origin === undefined && !id.startsWith('walk-') && !id.startsWith('grace-'))), id);
+        if (nearby && directory) {
+            const rows = await readAdjacent(content, directory, unpacked, id, origin, version.snapshotId, signal);
+            for (const row of rows)
+                nearby.push(row);
+        }
         if (!cached)
             packs.put(pack.sha256, { ref: pack, content }, content.byteLength);
         return value;
     }
-    return Object.freeze({ version, audience: expected.audience, resource, registry, route, connection, routeOrder });
+    const transit = data.transit ?? [];
+    check(Array.isArray(transit) && transit.every(k => typeof k === 'string' && /^grace-[a-z0-9_-]+$/.test(k)) &&
+        new Set(transit).size === transit.length, 'Invalid local grace crossings');
+    const crossings = new Set(transit);
+    const hasTransit = (id) => crossings.has(id);
+    return Object.freeze({ version, audience: expected.audience, resource, registry, route, connection, routeOrder, hasTransit });
 }
