@@ -52,7 +52,9 @@ function pickupPart(segment, tracks, catalog, sites, assets, junction) {
   const grace = catalog.grace(origin);
   const site = segment.exit ? catalog.grace(segment.exit) : sites.find(s => s.access.routeId === routeId) ?? grace;
   const trace = pickupSpan(track, first, last);
-  const anchor = projectionAnchor(track.trace, {origin: grace, site});
+  // From a lower fork, keep the grace as the map reference even for a clipped outlet.
+  // 从下层岔口绕回赐福时，截取的路段也沿用赐福的投影基准。
+  const anchor = track.projectionAnchor ?? projectionAnchor(track.trace, {origin: grace, site});
   const parts = trace.parts.map(part => displayPart(part, assets));
   return {origin: grace, arrival: last === 0 ? grace : site, section: {kind: 'walk', junction},
     trace: {...trace, parts, projectionAnchor: anchor}};

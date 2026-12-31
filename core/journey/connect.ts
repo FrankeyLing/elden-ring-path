@@ -4,6 +4,8 @@ import type {OpenEdition} from '../release/index.js';
 type Point = readonly [number, number, number];
 type Trace = {
   id: string;
+  origin?: string;
+  outlet?: {trace: Trace; evidence: Proof};
   parts: readonly {points: readonly Point[]; frame?: unknown}[];
   receipt?: {crossMap?: boolean; bridgeStop?: unknown; approachOnly?: boolean};
   guide?: {steps: readonly (readonly unknown[])[]};
@@ -17,7 +19,7 @@ type Proof = {
 };
 type Index = {part: number; point: number};
 type Stop = Index & {distance: number; position: Point; key: string | null};
-export type Track = {trace: Trace; evidence: Proof; stops: Stop[]; length: number};
+export type Track = {trace: Trace; evidence: Proof; stops: Stop[]; length: number; projectionAnchor?: Point};
 
 function distance(a: Point, b: Point) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -60,6 +62,25 @@ export async function readTrack(edition: Pick<OpenEdition, 'route' | 'connection
   const route = await edition.route(id, origin, signal);
   const proof = await edition.connection(id, origin, signal);
   return track(route as Trace, proof as Proof);
+}
+
+// A local outlet begins at a fork below a drop and ends at the same grace.
+// It borrows the original map frame, never the right to reverse the pickup.
+// 原路落差下方的岔口可以接回同一赐福。出口沿用原图坐标，但不授予原路折返许可。
+export function pickupOutlet(parent: Track) {
+  const outlet = parent.trace.outlet;
+  if (outlet === undefined) return;
+  const {trace, evidence} = outlet;
+  check(!trace.outlet && trace.id === parent.trace.id + '-exit' && label(trace.origin) &&
+    trace.origin === parent.trace.origin && !trace.receipt?.crossMap && !parent.trace.receipt?.crossMap &&
+    !trace.receipt?.approachOnly && !evidence.canDepart && trace.guide?.steps.length, 'invalid pickup outlet');
+  const exit = track(trace, evidence);
+  const aligned = (a: Stop, b: Stop) => a.key && a.key === b.key && a.position.every((n, i) => n === b.position[i]);
+  const grace = parent.stops[0]!;
+  check(exit.length > 0 && aligned(exit.stops.at(-1)!, grace) && !aligned(exit.stops[0]!, grace) &&
+    exit.stops[0]!.key && exit.stops.every(p => !p.key || parent.stops.some(stop => aligned(p, stop))),
+    'unbound pickup outlet');
+  return {...exit, projectionAnchor: grace.position};
 }
 
 export function reverseStep({evidence, stops}: Track, index: number) {

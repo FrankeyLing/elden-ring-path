@@ -1,7 +1,7 @@
 import {type Document, type Layer, type Site, checkCatalog} from '../catalog/schema.js';
 import {ResourceError, type OpenEdition} from '../release/index.js';
 import type {Trail} from './waypoints.js';
-import {readTrack, reverseStep, trailStop, type Track} from './connect.js';
+import {pickupOutlet, readTrack, reverseStep, trailStop, type Track} from './connect.js';
 import {check} from './contract.js';
 import {graceNetwork} from './graces.js';
 import type {Passage} from './passage.js';
@@ -36,7 +36,7 @@ function junctions() {
       // A comparison across editions must locate the same fork even if pack order changes.
       // 两版分包顺序可能不同，断路复验须按同一处岔口定位。
       const key = last && walk.exit ? walk.exit :
-        index ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
+        (index || walk.exit === walk.origin) ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
       const prior = anchors.get(key);
       const anchor = prior ?? {node: key,
         before: '', after: '', branch: !index};
@@ -60,9 +60,9 @@ function junctions() {
       network.checkThresholds(id, visits.at(-1)!.index + 1);
       function part(a: Visit, b: Visit) {
         const from = a.anchor.node, to = b.anchor.node;
-        // A grace walk already owns the full edge. Only its suffix can leave a pickup fork.
-        // 赐福之间已有完整路线。取物后从岔口接入时，只补上岔口之后的路段。
-        if (from === to || (walk.exit && !a.index)) return;
+        // A grace walk owns its full edge. A local outlet starts at the surveyed fork.
+        // 两处赐福间已有整条边。回到原赐福的出口从实测岔口起步。
+        if (from === to || (walk.exit && walk.exit !== walk.origin && !a.index)) return;
         const cost = Math.abs(b.meters - a.meters);
         const conditions = network.requirements(id, [a.index, b.index]).gates;
         const key = JSON.stringify([from, to, conditions]);
@@ -260,6 +260,14 @@ async function buildPaths(edition: OpenEdition, network: Network,
     if (walk.exit) check(!track.evidence.canDepart, 'reversible grace outlet');
     paths.add(track, walk);
     tracks?.set(id, track);
+    const outlet = pickupOutlet(track);
+    if (outlet) {
+      const guard = network.requirements(id);
+      check(track.trace.origin === walk.origin && !walk.exit && !guard.gates.length && !guard.terrain &&
+        !walks.has(outlet.trace.id), 'conflicting pickup outlet');
+      paths.add(outlet, {origin: walk.origin, sites: [], exit: walk.origin});
+      tracks?.set(outlet.trace.id, outlet);
+    }
   }
   signal?.throwIfAborted();
   for (const road of paths.roads(network)) edges.push(road);
