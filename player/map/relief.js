@@ -80,7 +80,21 @@ function covers(plate, {left, top, right, bottom, scale}) {
     scale / plate.scale > .83 && scale / plate.scale < 1.22;
 }
 
-export function createRelief(root, request, paint) {
+// One edition owns one index. A route can read the heights without starting the tile renderer.
+// 同一版地图共用地形索引。读取赐福高度时不必启动地形绘制。
+export function terrainIndex(request) {
+  let pending;
+  return () => pending ??= request('terrain', 'index').then(bytes => {
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (data.version !== 1 || !Array.isArray(data.tiles)) throw new Error('Unsupported terrain index');
+    return data;
+  }).catch(error => {
+    pending = undefined;
+    throw error;
+  });
+}
+
+export function createRelief(root, request, paint, readIndex = terrainIndex(request)) {
   if (!request || typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') return;
   const surface = document.createElement('canvas');
   surface.className = 'erm-etching';
@@ -105,7 +119,6 @@ export function createRelief(root, request, paint) {
   function destroy() {
     disabled = true;
     clearTimeout(debounce);
-    loading?.abort();
     cache?.destroy();
     cache = null;
     hide();
@@ -120,11 +133,8 @@ export function createRelief(root, request, paint) {
   }
   function prepare() {
     if (loading || performance.now() < retry) return;
-    loading = new AbortController();
-    request('terrain', 'index', loading.signal).then(bytes => {
+    loading = readIndex().then(data => {
       if (disabled) return;
-      const data = JSON.parse(new TextDecoder().decode(bytes));
-      if (data.version !== 1 || !Array.isArray(data.tiles)) throw new Error('Unsupported terrain index');
       cache = reliefCache(request, paint, display, destroy);
       doors = passages(data);
       index = data;

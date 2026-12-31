@@ -6,39 +6,65 @@ function shape(tag, attributes) {
   return element;
 }
 
-function readout(point) {
-  if (!point) return '此步无高程记录';
-  const delta = Math.round(point.height);
+function change(height) {
+  const delta = Math.round(height);
   const label = delta > 0 ? '升高' : delta < 0 ? '下降' : '高差';
-  return Math.round(point.distance) + ' 米 · ' + label + ' ' + Math.abs(delta) + ' 米';
+  return label + ' ' + Math.abs(delta) + ' 米';
+}
+
+function readout(point, gaps) {
+  if (!point) return '此步无高程记录';
+  const distance = Math.round(point.distance);
+  const label = gaps?.length ? (distance ? '实线 ' + distance + ' 米 · ' : '') : distance + ' 米 · ';
+  return label + change(point.height);
 }
 
 // A small gap separates both ends of a lift even when it costs zero walking meters.
 // 升降机不计步行里程时，也要在登梯处和落脚处之间留出空隙。
 export function elevationChart(data) {
   const {runs, meters, low, high, stops} = data;
-  const gaps = runs.length - 1;
-  const space = Math.min(6, 54 / Math.max(1, gaps));
-  const x = p => 6 + p.run * space + (288 - gaps * space) * p.distance / meters;
+  const gaps = data.gaps ?? [];
+  const breaks = new Set(gaps.map(g => g.b.run));
+  const seams = runs.length - 1 - breaks.size;
+  const space = Math.min(6, 54 / Math.max(1, seams));
+  // Text occupies a visual break only. All measured spans share one scale.
+  // 文字段只在图上留出间隔，所有已测路段共用同一里程比例。
+  const width = Math.min(meters ? 32 : 288, (meters ? 96 : 288) / Math.max(1, gaps.length));
+  const scale = meters ? (288 - seams * space - gaps.length * width) / meters : 0;
+  const left = [6];
+  for (let i = 1; i < runs.length; i++) left.push(left[i - 1] + (breaks.has(i) ? width : space));
+  const x = p => left[p.run] + scale * p.distance;
   const y = p => 34 - 46 * (p.height - (high + low) / 2) / Math.max(1, high - low);
   const marks = stops.flatMap((p, i) => p ? [{i, x: x(p), y: y(p)}] : []);
   const paths = runs.map(run => ({
     line: 'M' + run.map(p => x(p).toFixed(2) + ',' + y(p).toFixed(2)).join('L'),
     ends: (run.length === 1 ? run : [run[0], run.at(-1)]).map(p => ({cx: x(p), cy: y(p)})),
   }));
-  return {marks, paths};
+  const bands = gaps.map(({a, b, kind}) => ({
+    kind, x: x(a), width: x(b) - x(a), rise: b.height - a.height,
+    line: 'M' + x(a) + ' ' + y(a) + 'L' + x(b) + ' ' + y(b),
+  }));
+  return {marks, paths, bands};
 }
 
 export function elevation(walk, active, start, end, choose) {
   const {elevation: data, steps} = walk;
-  const {marks, paths} = elevationChart(data);
+  const {marks, paths, bands} = elevationChart(data);
   const box = node('section', '', 'elevation');
   const header = node('div'), value = node('span');
   header.append(node('strong', '沿途高差'), value);
   const chart = shape('svg', {viewBox: '0 0 300 68', preserveAspectRatio: 'none',
-    tabindex: 0, role: 'slider', 'aria-label': '沿途高差，按方向键选择步骤',
+    tabindex: 0, role: 'slider', 'aria-label': data.gaps ? '沿途高差，按方向键查看沿途位置' : '沿途高差，按方向键选择步骤',
     'aria-valuemin': 1, 'aria-valuemax': steps.length});
   chart.append(shape('path', {class: 'grid', d: 'M6 11H294M6 34H294M6 57H294'}));
+  for (const {kind, x, width, rise, line} of bands) {
+    const band = shape('rect', {class: 'profile-break', x, y: 4, width, height: 60, rx: 2});
+    const label = shape('title', {});
+    label.textContent = '两端' + change(rise) + '，中间路程未知';
+    band.append(label);
+    chart.append(band);
+    if (kind === 'directions') chart.append(shape('path', {class: 'profile-delta', d: line}));
+  }
   for (const {line, ends} of paths) {
     chart.append(shape('path', {class: 'fill', d: line + 'V64H' + ends[0].cx + 'Z'}),
       shape('path', {class: 'ridge', d: line}));
@@ -50,6 +76,11 @@ export function elevation(walk, active, start, end, choose) {
   const ends = node('div');
   ends.append(node('span', start), node('span', end));
   box.append(header, chart, ends);
+  if (bands.length) {
+    const simple = bands.length === 1 && bands[0].kind === 'directions';
+    const note = simple ? '文字指引段' + change(bands[0].rise) + '，里程未知' : '阴影处仅标两端高度，里程未知';
+    box.append(node('small', note, 'profile-note'));
+  }
 
   let index;
   function preview(i) {
@@ -60,13 +91,21 @@ export function elevation(walk, active, start, end, choose) {
       cursor.setAttribute('transform', 'translate(' + point.x + ' 0)');
       cursor.lastChild.setAttribute('cy', point.y);
     }
-    value.textContent = readout(data.stops[i]);
+    value.textContent = readout(data.stops[i], data.gaps);
     chart.setAttribute('aria-valuenow', i + 1);
-    chart.setAttribute('aria-valuetext', '第 ' + (i + 1) + ' 步，' + steps[i].title + '，' + value.textContent);
+    const prefix = data.gaps ? '' : '第 ' + (i + 1) + ' 步，';
+    chart.setAttribute('aria-valuetext', prefix + steps[i].title + '，' + value.textContent);
   }
   // Scrub locally. Committing once keeps the map, history and current step in sync.
   // 拖动时只预览，松手再切换步骤，让地图和历史记录跟随同一次操作。
-  const initial = active ?? marks[0].i;
+  let initial = active ?? (data.gaps ? marks.at(-1).i : marks[0].i);
+  function select(i) {
+    if (data.gaps) {
+      initial = i;
+      preview(i);
+    }
+    return choose(i);
+  }
   preview(initial);
   function seek(event) {
     const rect = chart.getBoundingClientRect();
@@ -87,7 +126,7 @@ export function elevation(walk, active, start, end, choose) {
     if (!chart.hasPointerCapture(event.pointerId)) return;
     seek(event);
     chart.releasePointerCapture(event.pointerId);
-    if (index !== active) choose(index);
+    if (index !== active) select(index);
   };
   chart.onkeydown = async event => {
     const next = {ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1,
@@ -96,8 +135,8 @@ export function elevation(walk, active, start, end, choose) {
     event.preventDefault();
     if (!steps[next] || next === active) return;
     const page = box.parentElement;
-    await choose(next);
-    page.querySelector('.elevation svg')?.focus();
+    await select(next);
+    if (!box.isConnected) page.querySelector('.elevation svg')?.focus();
   };
   return box;
 }

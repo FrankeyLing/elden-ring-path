@@ -49,6 +49,8 @@ export function grace(page, detail, origin, hint, progress, graces) {
     } else page.append(node('p', '这处赐福尚无可靠的地图位置。'));
   } else {
     page.replaceChildren(itinerary(origin, item, {edit: button('换起点', 'graces'), note: hint(item)}));
+    if (approach?.legs?.length || (approach?.preview?.length && !approach.waypoints))
+      page.append(node('div', '', 'profile-slot'));
     if (approach?.state === 'locked') {
       if (approach.waypoints) coverage(page, approach, origin, item, {progress});
       prerequisites(page, approach);

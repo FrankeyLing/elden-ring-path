@@ -230,7 +230,9 @@ export function elevationData(parts) {
       }
       let run;
       return drawingPoints(trace, i).map(([x, y, z], j, points) => {
-        if (j) {
+        // A link already includes the crossing. Extra footholds only draw its shape.
+        // 衔接动作已经计入了这段里程，绘图补上的落脚点只用于显示起伏。
+        if (j && j < part.points.length) {
           const [u, v, w] = points[j - 1];
           distance += Math.hypot(x - u, Number.isFinite(y) && Number.isFinite(v) ? y - v : 0, z - w);
         }
@@ -252,11 +254,15 @@ export function elevationData(parts) {
     });
     // Use each guide's published length so the scale agrees at every intervening grace.
     // 逐段对齐攻略的公布里程，避免在途经赐福处累积舍入误差。
-    const length = trace.guide.length ?? distance;
+    const length = trace.guide?.length ?? distance;
     for (const run of runs.slice(start)) for (const p of run)
       p.distance = meters + (distance ? length * p.distance / distance : 0);
     meters += length;
-    for (const [part, point] of trace.guide.steps) stops.push(rows[part][point]);
+    // A clipped approach has two surveyed endpoints and no independent step guide.
+    // 截取的衔接段没有独立攻略，高差图只标出两端的落脚点。
+    if (trace.guide) {
+      for (const [part, point] of trace.guide.steps) stops.push(rows[part][point]);
+    } else stops.push(rows[0][0], rows.at(-1).at(-1));
   }
   if (!(meters > 0) || stops.filter(Boolean).length < 2) return;
   return {runs, stops, meters, low, high};

@@ -112,6 +112,7 @@ const reasons = {
   'condition': '请确认游戏当前允许传送',
   'terrain': '请先核对当地地形',
   'seal': '请先核对当地封印',
+  waygate: '需在途中使用传送门，详见当地攻略',
   'missing-approach': '缺少完整前段，可以改看当地攻略',
   'no-transfer': '未找到可用传送',
   same: '已在当地出发赐福',
@@ -340,7 +341,7 @@ function waypoints(page, points, crossing, progress) {
     const key = node('div', '', 'passage-key');
     if (walks || mixed) key.append(node('span', '沿金色实线走', 'passage-walk'));
     if (instructions || mixed) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
-    block.append(key);
+    block.append(key, node('div', '', 'profile-slot'));
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     const switches = new Map();
     for (const point of legs) if (point.switch) switches.set(point.switch.flag, point.switch);

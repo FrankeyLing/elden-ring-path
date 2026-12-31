@@ -100,7 +100,8 @@ function approaches(start, end, directory, network) {
   const seen = new Set(sites.map(s => s.access.routeId));
   for (const site of directory.approaches(origin)) {
     const id = site.access.routeId;
-    if (site.access.level !== 'walk' || site.access.origin !== origin || site.position.layer !== start.position.layer ||
+    if ((site.access.level !== 'walk' && !site.access.landing) || site.access.landing !== start.access.landing ||
+        site.access.origin !== origin || site.position.layer !== start.position.layer ||
         seen.has(id) || network.unavailable(origin, id)) continue;
     if (!via?.has(id) && !(group ? group.has(id) : shared && network.mayDivert(id))) continue;
     seen.add(id);
@@ -127,6 +128,9 @@ export async function onward({edition, network, catalog, graces, directory, asse
   if (end.position?.layer !== layer) return stop('起点和终点不在同一位面。');
   if (destination === origin.id) return stop('你选的起点和终点是同一处。');
   if (site?.access.level === 'recorded') return stop('这处地点尚缺完整的步行轨迹。');
+  if (origin.site.access.landing !== site?.access.landing ||
+      (site?.access.landing && site.access.origin !== origin.site.access.origin))
+    return stop('这条路需要经过传送门。到达同一层后，可以在这一层的取物点之间步行。');
   const sites = approaches(origin.site, site, directory, network);
   const {world, opened} = selection;
   const required = new Set([origin.site, site].map(s => network.requirements(s?.access.routeId).terrain).filter(Boolean));

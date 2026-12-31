@@ -72,7 +72,7 @@ export function listPlaces(catalog, item, offset, selection, access, graph, filt
     throw Object.assign(new Error('Incomplete origin sweep'), {code: 'budget', examined: reach.examined});
   const costs = reach?.costs;
   const current = site => !graph.unavailable?.(site.access.origin, site.access.routeId);
-  const ready = site => current(site) && !graph.pending(site.access.routeId, world, facts.fulfilled);
+  const ready = site => current(site) && !site.access.landing && !graph.pending(site.access.routeId, world, facts.fulfilled);
   const terrainOf = site => graph.requirements(site.access.routeId).terrain;
   const batch = catalog.choicePage(item.id, filters, offset, 30, {
     groupScenes: true,

@@ -146,7 +146,9 @@ export function checkCatalog(data, snapshot, audience) {
             const a = site.access;
             valid(a && graces.has(a.origin) && Number.isFinite(a.meters) && a.meters >= 0 &&
                 (a.level === 'here' ? a.routeId === null && a.meters === 0 :
-                    ['walk', 'recorded'].includes(a.level) && id(a.routeId)), site.siteId + '.access');
+                    ['walk', 'recorded', 'local'].includes(a.level) && id(a.routeId)), site.siteId + '.access');
+            valid(a.level === 'local' ? typeof a.landing === 'string' && /^[0-9a-f]{24}$/.test(a.landing) :
+                a.landing === undefined, site.siteId + '.landing');
         }
         // A shared map position never grants a shared reward.
         // 同址只用于排列走法，领取关系由奖励记录单独核定。

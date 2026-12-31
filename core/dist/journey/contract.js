@@ -73,6 +73,7 @@ export function readReferences(refs, mode) {
 // 当前行程和原路预览都按相同顺序核对每个有方向的路段。
 export function resolvePath(catalog, target, destination, mode, origin, refs) {
     check(label(origin) && (mode !== 'local' || origin === destination.localOrigin), 'origin');
+    check(mode !== 'walk' || !destination.requiresPortal, 'walk.waygate');
     let previous;
     let walkingMeters = 0;
     let transfers = 0;

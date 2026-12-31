@@ -1,5 +1,5 @@
 import {createPlaces} from './places.js';
-import {createRelief} from './relief.js';
+import {createRelief, terrainIndex} from './relief.js';
 import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js?places';
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -35,7 +35,8 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
   let tap;
   const places = createPlaces(root, () => { overlay = undefined; paint(); });
   const pointers = new Map();
-  const relief = createRelief(root, request, paint);
+  const readIndex = terrainIndex(request);
+  const relief = createRelief(root, request, paint, readIndex);
 
   function visible(width = root.clientWidth, heightPx = root.clientHeight) {
     const right = Math.max(inset.left + 1, width - inset.right);
@@ -445,6 +446,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
   return Object.freeze({
     setPlane, fit, camera, restore, zoom, focusPlace,
     setWorld(state) { places.clear(); places.configure(state); },
+    async graceHeights() { return (await readIndex()).graces; },
     setRelief(context) { relief?.focus(context); },
     setPins(input) {
       features = pins(input);

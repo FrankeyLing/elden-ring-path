@@ -126,6 +126,7 @@ function preview(session, next, match) {
 function fallback(catalog, session) {
   const included = new Set(session.rows.flatMap(({target}) =>
     [target.itemId, catalog.atSite(target.itemId, target.siteId).todoId]));
+  if (!session.fromGrace && session.access?.landing) return [];
   const places = [];
   const recommended = new Set();
   for (const key of session.only ? [session.only.itemId] : session.todo) {
@@ -240,7 +241,9 @@ export function createConnections(edition, catalog, pickups, network) {
     const context = {key, siteId, fromGrace, only, source, access, origin: catalog.grace(origin), index: 0, rows: [],
       todo: new Set(input.todo), claims: new Set(input.claims), mechanisms: new Set(input.mechanisms)};
     const active = network.forCycle?.(context.mechanisms) ?? network;
-    context.visible = row => !active.unavailable?.(row.origin, row.routeId);
+    const landing = fromGrace ? undefined : access?.landing;
+    context.visible = row => row.landing === landing && (!landing || row.origin === origin) &&
+      !active.unavailable?.(row.origin, row.routeId);
     const target = only && pickups.get(only.siteId);
     let nearby = fromGrace || access?.routeId ? starts.get(origin) ?? [] : [];
     if (only) nearby = nearby.length && target?.routeId && target.origin === origin ? [[only.siteId, target]] : [];
@@ -252,7 +255,7 @@ export function createConnections(edition, catalog, pickups, network) {
     const partial = fromGrace ? undefined : [0, 0];
     const choices = fromGrace || ready(access, partial) ? nearby.filter(([, row]) => context.visible(row) && ready(row, partial)) : [];
     const queue = candidates(catalog, choices, source, context);
-    const restart = queue.filter(group => ready(group.access)).reduce((best, group) => !best || group.access.meters < best.access.meters ? group : best, null);
+    const restart = !landing && queue.filter(group => ready(group.access)).reduce((best, group) => !best || group.access.meters < best.access.meters ? group : best, null);
     return {...context, queue, restart};
   }
 
