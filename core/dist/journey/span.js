@@ -8,17 +8,40 @@ const step = { title: '跨到对面的落脚点', label: '短跨步',
 const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
 function returnCue(origin, link, [x, , z], [u, , v]) {
     const span = Math.hypot(u - x, v - z);
+    if (origin === 'grace_scadu_altus_moorth_ruins' && link.kind === 'stone_steps' && link.rise === -1.9394) {
+        return { title: '经踏石跳回下方岩坡', label: '踏石',
+            detail: '先向西跳约 1.2 米，落到中间的踏石上。站稳后向西北跳约 1.5 米，回到下方岩坡。',
+            lost: '请回到岩台边缘，找两条亮线之间的踏石。' };
+    }
     if (link.kind === 'stone_steps' && link.rise > 3 && span > 11) {
         return { title: '沿洞底向南上坡', label: '洞底缓坡',
             detail: '沿洞底向东南走约 2 米，右转后向南上坡约 10 米。',
             lost: '如果已经走到山崖上，请回到下方的洞口。' };
     }
     if (link.kind === 'switch_door') {
+        if (origin === 'grace_stormveil_secluded_cell')
+            return {
+                title: '穿过圣堂双扇门', label: '圣堂双扇门',
+                detail: '从圣堂穿过已经打开的双扇门，回到葛瑞克的战场。',
+                lost: '请先回到圣堂朝向战场的双扇门前。'
+            };
+        if (origin === 'grace_limgrave_main_waypoint_ruins_cellar')
+            return {
+                title: '离开宝物室', label: '宝物室门',
+                detail: '穿过已经打开的宝物室门，沿亮线回到地下室的赐福。',
+                lost: '请回到宝物室通往战场的门前。'
+            };
         return { title: '从毒沼穿过井底铁门', label: '井底铁门',
             detail: '确认铁门已经打开，穿过门洞，沿水道回到井梯下方。',
             lost: '请先回到毒沼一侧的铁门前。' };
     }
     if (link.kind === 'encounter_gate') {
+        if (origin === 'grace_stormveil_secluded_cell')
+            return {
+                title: '从战场返回深处小房间', label: '战场出口',
+                detail: '确认本周目已击败葛瑞克。等联机雾墙消失后，穿过门洞走回深处小房间。',
+                lost: '请回到战场内侧的亮线尽头。'
+            };
         return { title: '穿过战场入口', label: '战场入口',
             detail: '确认本周目已击败这处战场的首领。等联机雾墙消失后，从门洞中央走回战场。',
             lost: '请回到战场外的亮线尽头。' };
@@ -82,17 +105,34 @@ function returnLink(track, index, gap) {
     const span = Math.hypot(from[0] - to[0], from[2] - to[2]);
     // The second rock has a separate measured jump. The first transfer grants no permission here.
     // 第二处岩沿要单独核对跳跃方向和距离，不能沿用第一处的返程许可。
-    const ledge = link.kind === 'stone_steps' && link.rise > 0 && link.rise <= 1.2 && span > 2.5 && span <= 3;
-    const doorway = link.kind === 'stone_steps' && Math.abs(link.rise) <= .31 && span > 0 && span <= 2.1;
+    const single = link.kind === 'stone_steps' && (gap.footholds?.length ?? 0) <= 1 &&
+        Math.abs(to[1] - from[1] - link.rise) < .0001;
+    const ledge = single && link.rise > 0 && link.rise <= 1.2 && span > 2.5 && span <= 3;
+    const doorway = single && Math.abs(link.rise) <= .31 && span > 0 && span <= 2.1;
     const slope = link.kind === 'stone_steps' && link.rise < -3 && link.rise >= -3.5 &&
         span > 11 && span < 12 && caveSlope(gap, from, to);
     const arena = link.kind === 'encounter_gate' && Math.abs(link.rise) <= .2 && span > 0 && span <= 2.25;
+    // Each verified entrance has a distinct pair of landing anchors, even on identical cellar floors.
+    // 地下室的两份地形外观相同，门槛两侧的锚点仍要分开核对。
+    const anchored = (before, after) => evidence.parts[index].anchors.at(-1) === before && evidence.parts[index + 1].anchors[0] === after;
+    const floor = evidence.parts[index].floor;
+    const steppingStone = link.kind === 'stone_steps' && trace.origin === 'grace_scadu_altus_moorth_ruins' &&
+        link.rise === 1.9394 && floor === 'm61' && anchored('a498c5b9bf58a060f53a2950', '9e2c5773a15c35fdad7aca23') &&
+        gap.footholds?.length === 2 && [12505.059, 385.7212, 11206.997].every((n, i) => from[i] === n) &&
+        [12506.285, 386.61257664, 11206.18].every((n, i) => gap.footholds[0]?.[i] === n) &&
+        [12507.516, 387.6606, 11206.074].every((n, i) => to[i] === n && gap.footholds[1]?.[i] === n);
+    const church = trace.origin === 'grace_stormveil_secluded_cell' && floor === 'm10_00_00_00' &&
+        link.rise === 0 && Math.abs(span - .519) < .001 && anchored('415cf8a83aa3c75ec8fc2daa', 'b8cade924ba26194ad38fd99');
+    const cellar = trace.origin === 'grace_limgrave_main_waypoint_ruins_cellar' && floor === 'm60' &&
+        link.rise === .1103 && Math.abs(span - 1.692) < .001 &&
+        (anchored('096de9c73cdeab8c37212012', '07f76a30734a6b29b107d7b0') ||
+            anchored('7347a96c61225cb3debe2ccc', '4344cfec59e7033e87607220'));
+    const door = link.kind === 'switch_door' && gap.mechanism?.kind === 'door' && (church || cellar);
     const well = link.kind === 'switch_door' && gap.mechanism?.kind === 'wellDoor' &&
-        evidence.parts[index].floor === 'm20_00_00_00' && link.rise === 0 && Math.abs(span - 2) < .001 &&
-        evidence.parts[index].anchors.at(-1) === '9a71dce9e0f437666c4f2156' &&
-        evidence.parts[index + 1].anchors[0] === '213b666e8d140425b1c0da0a';
+        floor === 'm20_00_00_00' && link.rise === 0 && Math.abs(span - 2) < .001 &&
+        anchored('9a71dce9e0f437666c4f2156', '213b666e8d140425b1c0da0a');
     const action = vertical ? Math.abs(link.rise) > 2 :
-        ledge || doorway || slope || arena || well || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
+        steppingStone || ledge || doorway || slope || arena || door || well || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
