@@ -1,56 +1,14 @@
 import { reverseStep } from './connect.js';
 import { check } from './contract.js';
+import { stoneReturn } from './stones.js';
 import { returnLeg, wallWarning } from './sections.js';
 const boundary = { title: '沿路跨过交界处', label: '地块交界',
     detail: '核对两段亮线相接的位置，确认脚下有路再跨过交界处。', lost: '请退回交界处。' };
 const step = { title: '跨到对面的落脚点', label: '短跨步',
     detail: '沿亮线走到边缘，确认对面有落脚处后再跨过去。', lost: '请核对亮线两端的落脚点。' };
 const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
-// The outward survey and its return cue share one set of measured landings.
-// 两次跳跃的去程凭据和返程提示共用同一组实测落脚点。
-const crossings = [
-    {
-        origin: 'grace_liurnia_of_the_lakes_main_stillwater_cave', floor: 'm31_04_00_00', rise: -1.6411,
-        anchors: [['f83b8142bba078c936d46836', '7cc65f8b6e0712863ed135c0']],
-        points: [[-8.0324, 217.4042, -83.742], [-9.5258, 216.8409168, -84.30645], [-9.1748, 215.7631, -85.613]],
-        cue: { title: '经岩台跳回上层', label: '岩台',
-            detail: '向北偏西跳约 1.4 米，落到高约 1.1 米的岩台上。站稳后向东偏北跳约 1.6 米，回到上层。',
-            lost: '请回到亮线尽头，面朝北偏西，找到高约 1.1 米的岩台。' },
-    },
-    {
-        origin: 'grace_ancestral_woods', floor: 'm12_02_00_00', rise: -1.5906,
-        anchors: [['9df6834ba81cd006e2263e5d', 'dbf4424b80c75ba91e04f5f8']],
-        points: [[1059.0246, -610.8723, 1463.786], [1060.0866, -611.2715774, 1462.70765], [1061.8681, -612.4629, 1462.5176]],
-        cue: { title: '经石梁跳回高处', label: '石梁',
-            detail: '向西跳约 1.8 米，落到高约 1.2 米的石梁上。站稳后向西北跳约 1.5 米，回到上方石梁。',
-            lost: '请回到下方石梁的亮线尽头，面向西侧找到中间的石梁。' },
-    },
-    {
-        origin: 'grace_scadu_altus_main_scadu_altus_west', floor: 'm61', rise: -1.3318,
-        anchors: [['b3205af595be112dbe3b72c6', '83aed83557958bfa7859ee50'],
-            ['28eebfb30538e0a8e1e76356', '377a8c58d1e4d6c9a0b955f5']],
-        points: [[12279.776, 386.3956, 11620.806], [12281.1577, 386.2183687, 11619.95525], [12281.049, 385.0638, 11618.0108]],
-        cue: { title: '经踏石跳回上方岩沿', label: '踏石',
-            detail: '从岩坡向北跳约 1.9 米，登上高约 1.2 米的踏石。站稳后向西偏北跳约 1.6 米，回到上方岩沿。',
-            lost: '请先回到岩坡北侧的亮线尽头，找到两段亮线之间的踏石。' },
-    },
-    {
-        origin: 'grace_scadu_altus_moorth_ruins', floor: 'm61', rise: 1.9394,
-        anchors: [['a498c5b9bf58a060f53a2950', '9e2c5773a15c35fdad7aca23']],
-        points: [[12505.059, 385.7212, 11206.997], [12506.285, 386.61257664, 11206.18], [12507.516, 387.6606, 11206.074]],
-        cue: { title: '经踏石跳回下方岩坡', label: '踏石',
-            detail: '先向西跳约 1.2 米，落到中间的踏石上。站稳后向西北跳约 1.5 米，回到下方岩坡。',
-            lost: '请回到岩台边缘，找两条亮线之间的踏石。' },
-    },
-];
-function crossing(origin, rise) {
-    return crossings.find(row => row.origin === origin && row.rise === rise);
-}
 function returnCue(origin, link, [x, , z], [u, , v]) {
     const span = Math.hypot(u - x, v - z);
-    const stone = link.kind === 'stone_steps' && crossing(origin, -link.rise);
-    if (stone)
-        return stone.cue;
     if (link.kind === 'stone_steps' && link.rise > 3 && span > 11) {
         return { title: '沿洞底向南上坡', label: '洞底缓坡',
             detail: '沿洞底向东南走约 2 米，右转后向南上坡约 10 米。',
@@ -132,7 +90,7 @@ function caveSlope(gap, from, to) {
 }
 // A reverse transfer starts at the opposite landing, in the opposite height frame.
 // 反向过界时从另一侧落脚点出发，实际高差和地图高度基准差都要反号。
-function returnLink(track, index, gap) {
+function returnTransfer(track, index, gap) {
     const { trace, evidence } = track;
     const link = evidence.links[index];
     // A reviewed climb and a short step have different height limits in the same local frame.
@@ -154,15 +112,7 @@ function returnLink(track, index, gap) {
     // 地下室的两份地形外观相同，门槛两侧的锚点仍要分开核对。
     const anchored = (before, after) => evidence.parts[index].anchors.at(-1) === before && evidence.parts[index + 1].anchors[0] === after;
     const floor = evidence.parts[index].floor;
-    // The same rock appears in two terrain records. Anchors must match within a single record.
-    // 同一块踏石有两份地形记录，起落点必须来自同一份记录。
-    const onStone = (start, middle, end) => gap.footholds?.length === 2 && start.every((n, i) => from[i] === n) &&
-        middle.every((n, i) => gap.footholds[0]?.[i] === n) &&
-        end.every((n, i) => to[i] === n && gap.footholds[1]?.[i] === n);
-    const stone = link.kind === 'stone_steps' && crossing(trace.origin, link.rise);
-    const steppingStone = stone && floor === stone.floor &&
-        stone.anchors.some(([before, after]) => anchored(before, after)) &&
-        onStone(stone.points[0], stone.points[1], stone.points[2]);
+    const stone = link.kind === 'stone_steps' && stoneReturn(track, index, gap.footholds);
     const church = trace.origin === 'grace_stormveil_secluded_cell' && floor === 'm10_00_00_00' &&
         link.rise === 0 && Math.abs(span - .519) < .001 && anchored('415cf8a83aa3c75ec8fc2daa', 'b8cade924ba26194ad38fd99');
     const cellar = trace.origin === 'grace_limgrave_main_waypoint_ruins_cellar' && floor === 'm60' &&
@@ -174,13 +124,14 @@ function returnLink(track, index, gap) {
         floor === 'm20_00_00_00' && link.rise === 0 && Math.abs(span - 2) < .001 &&
         anchored('9a71dce9e0f437666c4f2156', '213b666e8d140425b1c0da0a');
     const action = vertical ? Math.abs(link.rise) > 2 :
-        steppingStone || ledge || doorway || slope || arena || door || well || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
+        stone || ledge || doorway || slope || arena || door || well || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
     check(link.forward && link.reverse && (link.kind === 'map_edge' || local), 'pickup return crossing');
-    return { ...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
+    const back = { ...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
         ...(link.offsetY === undefined ? {} : { offsetY: -link.offsetY }) };
+    return { link: back, turn: stone || returnCue(trace.origin, back, to, from) };
 }
 function instructions(stops, point, next) {
     const start = stops[point], end = stops[next];
@@ -300,8 +251,9 @@ export function pickupSpan(track, first, last) {
         rows.at(-1).push(stop);
     }
     const parts = rows.map(row => ({ ...trace.parts[row[0].part], points: row.map(s => s.position) }));
-    const travel = reverse ? links.map((_, i) => returnLink(track, b - 1 - i, gaps.at(-1 - i))) : links;
-    const turns = reverse ? travel.map((link, i) => returnCue(trace.origin, link, parts[i].points.at(-1), parts[i + 1].points[0])) : undefined;
+    const transfers = reverse ? links.map((_, i) => returnTransfer(track, b - 1 - i, gaps.at(-1 - i))) : undefined;
+    const travel = transfers?.map(t => t.link) ?? links;
+    const turns = transfers?.map(t => t.turn);
     const receipt = { start: stops[first].position, end: stops[last].position,
         ...(trace.receipt.crossMap ? { crossMap: true } : {}),
         gaps: turns ? turns.map((turn, i) => {
