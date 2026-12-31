@@ -26,7 +26,8 @@ function junctions() {
             // 不同入口可能受不同机关约束。跨入口须走已核准的通道，坐标相同也不直接接通。
             // A comparison across editions must locate the same fork even if pack order changes.
             // 两版分包顺序可能不同，断路复验须按同一处岔口定位。
-            const key = index ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
+            const key = last && walk.exit ? walk.exit :
+                index ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
             const prior = anchors.get(key);
             const anchor = prior ?? { node: key,
                 before: '', after: '', branch: !index };
@@ -53,7 +54,9 @@ function junctions() {
             network.checkThresholds(id, visits.at(-1).index + 1);
             function part(a, b) {
                 const from = a.anchor.node, to = b.anchor.node;
-                if (from === to)
+                // A grace walk already owns the full edge. Only its suffix can leave a pickup fork.
+                // 赐福之间已有完整路线。取物后从岔口接入时，只补上岔口之后的路段。
+                if (from === to || (walk.exit && !a.index))
                     return;
                 const cost = Math.abs(b.meters - a.meters);
                 const conditions = network.requirements(id, [a.index, b.index]).gates;
@@ -63,7 +66,8 @@ function junctions() {
                 if (prior && (prior.cost < cost || (prior.cost === cost && prior.id <= name)))
                     return;
                 best.set(key, { id: name, from, to, cost, risk: 0, conditions,
-                    segment: { routeId: id, origin: walk.origin, first: a.index, last: b.index } });
+                    segment: { routeId: id, origin: walk.origin, first: a.index, last: b.index,
+                        ...(walk.exit && to === walk.exit ? { exit: walk.exit } : {}) } });
             }
             let start = visits[0];
             for (const end of visits) {
@@ -242,10 +246,28 @@ async function buildPaths(edition, network, { layer, graces, sites, world, signa
         }
         endpoints.add(siteId);
     }
+    // The detour index may point to a surveyed grace walk below a one-way drop.
+    // Reuse the active edge and require an exact shared stop before making a turn.
+    // 单向落差下的岔路可能通向另一处赐福。只读取当前开放的路线，交接点须完全重合。
+    const exits = new Map();
+    for (const [id, walk] of walks) {
+        for (const ref of network.returnVia(id) ?? []) {
+            if (exits.has(ref))
+                continue;
+            const road = network.byId(ref);
+            if (!road || road.from !== walk.origin || !edges.includes(road))
+                continue;
+            exits.set(ref, { origin: walk.origin, sites: [], exit: road.to });
+        }
+    }
+    for (const [id, exit] of exits)
+        walks.set(id, exit);
     const paths = junctions();
     for await (const id of edition.routeOrder(walks.keys(), signal)) {
         const walk = walks.get(id);
         const track = await readTrack(edition, id, walk.origin, signal);
+        if (walk.exit)
+            check(!track.evidence.canDepart, 'reversible grace outlet');
         paths.add(track, walk);
         tracks?.set(id, track);
     }

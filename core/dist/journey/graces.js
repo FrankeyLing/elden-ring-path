@@ -23,6 +23,30 @@ function restrictions(source, book, known) {
     return { version: source.rulesVersion, rule: source.rule, graces: group(source.graces),
         noDeparture: group(source.noDeparture), noArrival: group(source.noArrival) };
 }
+// Each endpoint contributes a list of candidate tracks. The normal planner still
+// checks the direction, conditions and exact ground anchor at every turn.
+// 两端各提供一份候选路线。规划器仍逐段核对方向、门禁和转向处的地面锚点。
+function sharedPaths(groups, graces) {
+    const index = new Map();
+    check(groups === undefined || (groups && typeof groups === 'object' && !Array.isArray(groups)), 'shared walks');
+    for (const [origin, entry] of Object.entries(groups ?? {})) {
+        check(entry && typeof entry === 'object' && !Array.isArray(entry), 'shared group');
+        const { keys, paths } = entry;
+        check(graces.has(origin) && Array.isArray(keys) && keys.length && keys.every(label)
+            && new Set(keys).size === keys.length && Array.isArray(paths) && paths.length === keys.length, 'shared group');
+        const group = new Map();
+        for (const [i, refs] of paths.entries()) {
+            check(Array.isArray(refs) && refs.every((n, j) => Number.isSafeInteger(n) && n >= 0 && n < keys.length
+                && n !== i && (!j || n > refs[j - 1])), 'shared path');
+            group.set(keys[i], refs.map(n => keys[n]));
+        }
+        index.set(origin, group);
+    }
+    return (origin, start, end) => {
+        const group = index.get(origin), a = group?.get(start), b = group?.get(end);
+        return a && b ? new Set([...a, ...b]) : undefined;
+    };
+}
 // A saved gate can predate the transition. Keep the record but give the completed change priority.
 // 开门记录可能早于灰城转场。保留原记录，按已完成的转场确定当前王城。
 function capitalPhases(book, graces) {
@@ -72,7 +96,8 @@ function capitalPhases(book, graces) {
 export function graceNetwork(book, version, ids, policy) {
     const graces = new Set(ids);
     const city = capitalPhases(book.waypoints, graces);
-    const create = (phase) => ({ ...buildNetwork(book, version, graces, policy, city, phase), forCycle });
+    const paths = sharedPaths(book.restrictions?.sharedPaths, graces);
+    const create = (phase) => ({ ...buildNetwork(book, version, graces, policy, city, phase), sharedPaths: paths, forCycle });
     const original = create();
     let active;
     // Retain the historical index for shared links and at most one confirmed cycle.
