@@ -11,12 +11,26 @@ type Pickup = Track['trace'] & {
 };
 type Span = Pickup & {links: readonly Link[]; returning?: boolean};
 
-const boundary = '核对两段亮线相接的位置，确认脚下有路再跨过交界处。';
+const boundary = {title: '沿路跨过交界处', label: '地块交界',
+  detail: '核对两段亮线相接的位置，确认脚下有路再跨过交界处。', lost: '请退回交界处。'};
+const step = {title: '跨到对面的落脚点', label: '短跨步',
+  detail: '沿亮线走到边缘，确认对面有落脚处后再跨过去。', lost: '请核对亮线两端的落脚点。'};
+
+function returnCue(link: Link) {
+  return link.kind === 'native_transfer' ? step : boundary;
+}
 
 // A reverse transfer starts at the opposite landing, in the opposite height frame.
 // 反向过界时从另一侧落脚点出发，实际高差和地图高度基准差都要反号。
-function returnLink(link: Link): Link {
-  check(link.kind === 'map_edge' && link.reverse, 'pickup return crossing');
+function returnLink(track: Track, index: number): Link {
+  const {trace, evidence} = track;
+  const link = evidence.links[index]!;
+  // A surveyed step uses one floor and one coordinate frame. A drop cannot borrow its return.
+  // 已核准的短跨步两侧须共用楼层和坐标系。单向落差不能沿用跨步的返程许可。
+  const local = link.kind === 'native_transfer' && link.offsetY === undefined && link.meters === 0 &&
+    Math.abs(link.rise) <= 1 && !trace.receipt?.crossMap && !trace.parts[index]!.frame &&
+    !trace.parts[index + 1]!.frame && evidence.parts[index]!.floor === evidence.parts[index + 1]!.floor;
+  check(link.forward && link.reverse && (link.kind === 'map_edge' || local), 'pickup return crossing');
   return {...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
     ...(link.offsetY === undefined ? {} : {offsetY: -link.offsetY})};
 }
@@ -70,8 +84,9 @@ function clippedGuide(trace: Pickup, rows: Track['stops'][], links: readonly Lin
       if (!levels.includes(name)) levels.push(name);
       const level = levels.indexOf(name);
       if (point === last && crossing && reverse) {
-        steps.push([part, point, level, '沿路跨过交界处', boundary, '沿下一段亮线前进。', '请退回交界处。', '衔接']);
-        labels.push('地块交界');
+        const turn = returnCue(links[part]!);
+        steps.push([part, point, level, turn.title, turn.detail, '沿下一段亮线前进。', turn.lost, '衔接']);
+        labels.push(turn.label);
       } else if (cue) {
         const [, , , title, hint, next, lost, marker] = cue;
         if (marker === '衔接') {
@@ -126,10 +141,10 @@ export function pickupSpan(track: Track, first: number, last: number): Span {
     rows.at(-1)!.push(stop);
   }
   const parts = rows.map(row => ({...trace.parts[row[0]!.part]!, points: row.map(s => s.position)}));
-  const travel = reverse ? links.reverse().map(returnLink) : links;
+  const travel = reverse ? links.map((_, i) => returnLink(track, b - 1 - i)) : links;
   const receipt = {start: stops[first]!.position, end: stops[last]!.position,
     ...(trace.receipt.crossMap ? {crossMap: true} : {}),
-    gaps: reverse ? travel.map(link => ({reason: link.kind, detail: boundary})) : gaps};
+    gaps: reverse ? travel.map(link => ({reason: link.kind, detail: returnCue(link).detail})) : gaps};
   return {id: trace.id, origin: trace.origin, parts, receipt, links: travel,
     guide: clippedGuide(trace, rows, travel, reverse)};
 }
