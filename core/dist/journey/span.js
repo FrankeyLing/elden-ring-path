@@ -145,10 +145,29 @@ function instructions(stops, point, next) {
     const hint = (meters ? '沿亮线走约 ' + meters + ' 米' : '走到下一处标记') + slope + '。';
     return [title, hint, '抵达标记后核对下一段亮线。', '请退回上一处标记，核对高度和箭头。'];
 }
+// Both guides must mark the same complete interval. Never inherit a landmark after turning away early.
+// 去返两份指引都须标出同一段路。玩家提前转弯时不沿用原路线的地标提示。
+function landmark(track, trace, cue, stops, reverse) {
+    const back = trace.retrace?.steps;
+    if (!back || trace.parts.length !== 1 || !track.evidence.canDepart || !track.evidence.parts[0]?.reverse)
+        return;
+    const next = trace.guide.steps[trace.guide.steps.indexOf(cue) + 1];
+    if (!next || next[0] !== 0 || next[1] <= cue[1])
+        return;
+    const last = track.stops.length - 1;
+    const peer = back.findIndex(step => step[0] === 0 && step[1] === last - next[1] && step[7] === '沿途地标');
+    if (peer < 0 || back[peer + 1]?.[0] !== 0 || back[peer + 1]?.[1] !== last - cue[1])
+        return;
+    const at = reverse ? stops[0].point - next[1] : cue[1] - stops[0].point;
+    const end = at + next[1] - cue[1];
+    if (!stops[at]?.key || !stops[end]?.key || stops.slice(at + 1, end).some(s => s.key))
+        return;
+    return { at, words: reverse ? back[peer] : cue };
+}
 // A fork changes the meaning of the old destination, turn numbers and pickup text.
 // Retain measured waypoints and actions only on edges that are actually traversed.
 // 从岔口转向后，原终点、步骤编号和领取提示都可能失效。仅保留沿途标记及本次经过的动作。
-function clippedGuide(trace, rows, links, turns) {
+function clippedGuide(track, trace, rows, links, turns) {
     const reverse = !!turns;
     const steps = [], labels = [], levels = [];
     let low = Infinity, high = -Infinity, offset = 0;
@@ -174,6 +193,11 @@ function clippedGuide(trace, rows, links, turns) {
             const point = reverse ? start.point - cue[1] - Number(action) : cue[1] - start.point;
             if (point < 0 || point > last || (action && point === last))
                 continue;
+            if (marker === '沿途地标') {
+                const segment = landmark(track, trace, cue, stops, reverse);
+                if (segment)
+                    actions.set(segment.at, segment.words);
+            }
             marks.add(point);
             terrain.set(point, trace.guide.levels[cue[2]].replace(/^第 \d+ 段·/, ''));
             if (action || (!reverse && marker === '衔接' && crossing))
@@ -193,7 +217,7 @@ function clippedGuide(trace, rows, links, turns) {
             }
             else if (cue) {
                 const [, , , title, hint, next, lost, marker] = cue;
-                if (marker === '衔接') {
+                if (marker === '衔接' || marker === '沿途地标') {
                     steps.push([part, point, level, title, hint, next, lost, marker]);
                 }
                 else {
@@ -202,7 +226,7 @@ function clippedGuide(trace, rows, links, turns) {
                     steps.push([part, point, level, reverse && wall ? '检查隐藏墙' : title, reverse ? back : hint,
                         '通过后沿亮线前进。', '请核对通道入口的位置。', marker]);
                 }
-                labels.push(marker === '衔接' ? title : marker);
+                labels.push(marker === '衔接' || marker === '沿途地标' ? title : marker);
             }
             else if (point === last) {
                 check(!crossing, 'missing pickup crossing');
@@ -266,5 +290,5 @@ export function pickupSpan(track, first, last) {
             return { reason: gap.reason, detail: turn.detail, ...(back && { footholds: back }) };
         }) : gaps };
     return { id: trace.id, origin: trace.origin, parts, receipt, links: travel,
-        guide: clippedGuide(trace, rows, travel, turns) };
+        guide: clippedGuide(track, trace, rows, travel, turns) };
 }
