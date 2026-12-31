@@ -1,6 +1,9 @@
+export const beluratStairs = 'belurat:first-stairs-intact';
+
 // A landing can break and a multiplayer barrier can return during the same cycle.
 // 石板可能塌陷，联机雾墙也可能重现。这些状态只在当前行程内有效。
 export const tripChecks = new Map([
+  [beluratStairs, ['grace_shadow_realm_belurat_gaol']],
   ['frenzied-flame:floor-intact', [
     'grace_leyndell_royal_capital_subterranean_shunning_grounds_frenzied_flame_proscription',
   ]],
@@ -217,6 +220,11 @@ export function passagePrompt({id, label, open}) {
     const reminder = '请确认大教堂暗道内的封印已消失。如果封印挡路，请先在王城击败赐福王蒙葛特。';
     return {text: open ? '大教堂的暗道已经解封。' : reminder, reminder,
       action: open ? '暗道已解封 · 撤销' : '确认蒙葛特封印已解除'};
+  }
+  if (id === beluratStairs) {
+    const reminder = '请先确认贝瑞特监牢第一处楼梯完好。台阶会在脚下坍塌，你会落到约 12 米下方。请先补足生命值。如果楼梯已经坍塌，请停在断口。';
+    return {text: open ? '本次已确认楼梯完好。落地后无法原路返回。' : reminder, reminder,
+      action: open ? '楼梯已塌或看不清 · 撤销确认' : '本次确认楼梯完好'};
   }
   if (id === 'frenzied-flame:floor-intact') {
     const reminder = '这条路要先落在井底的石板上。请在井沿确认石板完整。如果石板已塌陷，请停在井沿。';

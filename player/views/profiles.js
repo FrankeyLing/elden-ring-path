@@ -4,8 +4,7 @@ import {heightFrame} from './height-frame.js';
 function reference(place, heights) {
   const [floor, y] = heights?.[place.id] ?? [];
   if (typeof floor !== 'string' || !floor || !Number.isFinite(y)) return;
-  const {group, offset} = heightFrame(floor);
-  return {group, height: y + offset};
+  return {floor, height: y};
 }
 
 function mark(place) {
@@ -29,6 +28,7 @@ function append(span, data, steps, reverse = false) {
     span.runs.push(ordered(row).map(p => {
       const point = {run, distance: span.meters + (reverse ? meters - p.distance : p.distance),
         height: span.rise + p.height - (reverse ? end : 0)};
+      if (p.foothold) point.foothold = true;
       points.set(p, point);
       return point;
     }));
@@ -46,7 +46,10 @@ function join(chart, span) {
   const a = chart.runs.at(-1).at(-1);
   // Use the nearest anchor on each side so a previous crossing cannot alter this drop.
   // 用缺口两侧最近的赐福校准，避免把上一次跨场景的换算误差计入这次落差。
-  const delta = span.entry.base - chart.exit.base;
+  const exit = heightFrame(chart.exit.floor, span.entry.floor);
+  const entry = heightFrame(span.entry.floor, chart.exit.floor);
+  if (exit.group !== entry.group) return false;
+  const delta = span.entry.base + entry.offset - (chart.exit.base + exit.offset);
   const start = chart.runs.length;
   for (const run of span.runs) for (const p of run) {
     p.run += start;
@@ -59,7 +62,8 @@ function join(chart, span) {
   chart.stops.push(...span.stops);
   chart.meters += span.meters;
   chart.last = span.last;
-  chart.exit = {group: span.exit.group, base: span.exit.base - delta};
+  chart.exit = {floor: span.exit.floor, base: span.exit.base - delta};
+  return true;
 }
 
 // Index previews by the original edge object. A failed read must leave a gap
@@ -74,7 +78,7 @@ export function itineraryProfiles(points, loaded, heights) {
     span.last = place;
     const ref = reference(place, heights);
     if (ref) {
-      span.exit = {group: ref.group, base: ref.height - span.rise};
+      span.exit = {floor: ref.floor, base: ref.height - span.rise};
       span.entry ??= span.exit;
     }
   }
@@ -88,8 +92,7 @@ export function itineraryProfiles(points, loaded, heights) {
     }
     if (span.runs.length) {
       const previous = charts.at(-1);
-      if (span.entry && previous?.exit?.group === span.entry.group) join(previous, span);
-      else charts.push({...span, gaps: []});
+      if (!previous?.exit || !span.entry || !join(previous, span)) charts.push({...span, gaps: []});
     }
     if (next) {
       span = stretch(next);

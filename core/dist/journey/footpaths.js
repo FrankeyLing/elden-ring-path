@@ -158,7 +158,7 @@ export async function selectedFootpaths(edition, network, scope) {
         if (!ref.join || ref.throughText || roads.some(road => road.conditions?.some(missing)))
             return;
         const prefix = ref.prefix;
-        if (prefix ? side !== 'after' || prefix.part !== 0 || ref.part <= 0 : ref.part !== 0)
+        if (prefix ? prefix.part !== 0 || ref.part <= 0 : ref.part !== 0)
             return;
         const spans = roads.filter(road => road.segment || network.byId(road.id));
         const segment = spans[0]?.segment;
@@ -184,7 +184,9 @@ export async function selectedFootpaths(edition, network, scope) {
         if (!trail)
             return;
         const ground = prefix ? await approachTrack(prefix.routeId, origin) : trail;
-        if (!ground || (prefix && !extendsGround(trail, ground, prefix.point)))
+        if (!ground)
+            return;
+        if (prefix && !(leaving ? descendsFrom(trail, ground, ref) : extendsGround(trail, ground, prefix.point)))
             return;
         if (prefix)
             trailStop(ground, prefix, true);
@@ -225,6 +227,32 @@ function extendsGround({ trace, evidence, stops }, ground, point) {
         })
         && ground.stops.every((p, i) => p.key === stops[i].key
             && p.position.every((v, j) => v === stops[i].position[j]));
+}
+// Check the whole shared street before using any fork. The takeoff and every subsequent
+// foothold belong to one forward action and cannot receive a pickup.
+// 先核对整段共用街道。起跳点和后续落脚点属于同一单向动作，均不能作为取物岔口。
+function descendsFrom({ trace, evidence, stops }, ground, ref) {
+    const count = ref.prefix.point + 1;
+    const [upper, lower] = evidence.parts, [link] = evidence.links;
+    const gaps = trace.receipt?.gaps;
+    const action = trace.guide?.steps.filter(step => step[7]);
+    if (!upper || !lower || !link || evidence.links.length !== 1 || evidence.canDepart ||
+        !upper.reverse || !lower.reverse || upper.floor !== lower.floor ||
+        upper.floor !== ground.evidence.parts[0].floor || upper.anchors.length !== count + 1 ||
+        ref.part !== 1 || ref.point !== 1 || lower.anchors.length !== 2 ||
+        link.kind !== 'stone_steps' || !link.forward || link.reverse || link.meters !== 0 ||
+        link.rise >= 0 || link.offsetY !== undefined || trace.parts.some(part => part.frame) ||
+        trace.receipt?.crossMap || trace.receipt?.approachOnly || trace.receipt?.bridgeStop ||
+        gaps?.length !== 1 || gaps[0].reason !== link.kind || action?.length !== 1 ||
+        action[0][0] !== 0 || action[0][1] !== count || action[0][2] !== 0 || action[0][7] !== '衔接')
+        return false;
+    const footholds = gaps[0].footholds;
+    const target = stops.at(-1);
+    if (!footholds?.length || !footholds.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))
+        || !footholds.at(-1).every((v, i) => v === target.position[i])
+        || target.key !== stops.at(-2).key || target.distance !== stops.at(-2).distance)
+        return false;
+    return ground.stops.length >= count && ground.stops.slice(0, count).every((p, i) => p.key === stops[i].key && p.position.every((v, j) => v === stops[i].position[j]));
 }
 // A later crossing is not a shared approach. Stop at the first unmatched ground anchor.
 // 途中再次相交不能算作共用的起步段。遇到首个不一致的地面锚点就停止。

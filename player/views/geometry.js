@@ -248,6 +248,7 @@ export function elevationData(parts) {
         low = Math.min(low, height);
         high = Math.max(high, height);
         const point = {distance, height, run: runs.length - 1};
+        if (j >= part.points.length) point.foothold = true;
         run.push(point);
         return point;
       });

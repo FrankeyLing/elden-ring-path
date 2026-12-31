@@ -14,7 +14,8 @@ function validateTrails(trails, bothLocated) {
         const extended = Object.hasOwn(trail, 'prefix');
         if (extended) {
             const prefix = trail.prefix;
-            check(side === 'after' && trail.join === true && trail.part > 0 && prefix && validMark(prefix)
+            const span = side === 'after' ? trail.part > 0 : trail.part === 1 && trail.point === 1;
+            check(span && trail.join === true && prefix && validMark(prefix)
                 && prefix.part === 0 && prefix.routeId !== trail.routeId && Object.keys(prefix).length === 5, 'join prefix');
         }
         if (Object.hasOwn(trail, 'join')) {

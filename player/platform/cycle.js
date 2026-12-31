@@ -1,7 +1,7 @@
 import {validAnchor} from '../views/landmarks.js';
 import * as journey from '../../core/dist/journey/index.js';
 import * as progress from '../../core/dist/progress/index.js';
-import {tripChecks} from './passages.js';
+import {beluratStairs, tripChecks} from './passages.js';
 import {library} from './library.js';
 
 const activeKey = 'lands-between:cycle';
@@ -139,6 +139,9 @@ export async function cycle({items, names, forms = [], graces, claims, switches 
       else confirmed.delete(id);
       return {status: 'temporary'};
     }
+    // Collecting the reward ends the descent. Repeating it needs a fresh check at the stair.
+    // 取物后本次下行结束。再次出发时必须重新确认楼梯完好。
+    if (kind === 'claim' && next) confirmed.delete(beluratStairs);
     if (kind === 'grace' && next) arrive([id]);
     const changes = kind === 'claim' ? awards.edits(id, next) : [{kind, id, value: next}];
     const edit = {...stamp(), correctMausoleum, changes};
