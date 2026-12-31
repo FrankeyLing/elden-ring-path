@@ -13,6 +13,11 @@ function returnCue(origin, link, [x, , z], [u, , v]) {
             detail: '沿洞底向东南走约 2 米，右转后向南上坡约 10 米。',
             lost: '如果已经走到山崖上，请回到下方的洞口。' };
     }
+    if (link.kind === 'switch_door') {
+        return { title: '从毒沼穿过井底铁门', label: '井底铁门',
+            detail: '确认铁门已经打开，穿过门洞，沿水道回到井梯下方。',
+            lost: '请先回到毒沼一侧的铁门前。' };
+    }
     if (link.kind === 'encounter_gate') {
         return { title: '穿过战场入口', label: '战场入口',
             detail: '确认本周目已击败这处战场的首领。等联机雾墙消失后，从门洞中央走回战场。',
@@ -82,8 +87,12 @@ function returnLink(track, index, gap) {
     const slope = link.kind === 'stone_steps' && link.rise < -3 && link.rise >= -3.5 &&
         span > 11 && span < 12 && caveSlope(gap, from, to);
     const arena = link.kind === 'encounter_gate' && Math.abs(link.rise) <= .2 && span > 0 && span <= 2.25;
+    const well = link.kind === 'switch_door' && gap.mechanism?.kind === 'wellDoor' &&
+        evidence.parts[index].floor === 'm20_00_00_00' && link.rise === 0 && Math.abs(span - 2) < .001 &&
+        evidence.parts[index].anchors.at(-1) === '9a71dce9e0f437666c4f2156' &&
+        evidence.parts[index + 1].anchors[0] === '213b666e8d140425b1c0da0a';
     const action = vertical ? Math.abs(link.rise) > 2 :
-        ledge || doorway || slope || arena || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
+        ledge || doorway || slope || arena || well || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
