@@ -15,7 +15,7 @@ export function reliefCache(request, paint, display, disable) {
       used += tile.size;
     } else {
       busy = false;
-      if (job?.id === data.id) display(job, data.bitmap);
+      if (job?.id === data.id) display({...job, tinted: data.tinted}, data.bitmap);
       else data.bitmap.close();
     }
     paint();

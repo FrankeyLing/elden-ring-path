@@ -1,3 +1,5 @@
+import {decodeGrid, localInk, wash} from './hypsometry.js';
+
 // Only the drawing worker holds the decoded contours. Never feed a simplified ring to navigation.
 // 只有绘图线程保留解码后的轮廓，简化过的闭环不参与寻路。
 const sheets = new Map();
@@ -183,21 +185,31 @@ function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = fal
     }
   }
   bands.sort((a, b) => Number(a.active) - Number(b.active) || a.level - b.level);
-  for (const {level, rank, surface, contours, tile, active} of bands) {
+  const paint = !indoor && localInk(view, bands);
+  for (const {level, rank, surface, contours, tile, active, grid, bounds} of bands) {
     const [x, y] = tile.point;
+    if (bounds && (x + bounds[2] < left - 2 / scale || y - bounds[1] < top - 2 / scale ||
+      x + bounds[0] > left + (width + 2) / scale || y - bounds[3] > top + (height + 2) / scale)) continue;
     ink.setTransform(scale, 0, 0, -scale, (x - left) * scale, (y - top) * scale);
     const pigment = indoor ? style.floors(rank) : landscape(level);
     // Keep a solid floor beneath the selected level, even when the levels do not overlap.
     // 先画其他楼层独有的地面，再用当前楼层覆盖重叠处。
-    ink.fillStyle = active ? pigment.lit : pigment.shade;
+    const illuminated = paint && active;
+    ink.fillStyle = illuminated && grid ? wash(ink, grid, paint) :
+      illuminated ? paint(level + bandHeight / 2).lit : active ? pigment.lit : pigment.shade;
     ink.globalAlpha = 1;
     ink.fill(surface, 'evenodd');
-    ink.lineWidth = pen / scale;
     ink.lineJoin = ink.lineCap = 'round';
-    ink.strokeStyle = style.line;
-    ink.globalAlpha = active ? .54 : .26;
-    ink.stroke(contours);
+    for (const [altitude, strokes] of contours) {
+      const measured = paint && active && altitude != null;
+      const major = measured && altitude % 10 === 0;
+      ink.strokeStyle = measured ? paint(altitude).line : style.line;
+      ink.globalAlpha = !active ? .26 : major ? .74 : .54;
+      ink.lineWidth = pen * (major ? 1.35 : 1) / scale;
+      ink.stroke(strokes);
+    }
     if (indoor && active) {
+      ink.lineWidth = pen / scale;
       ink.strokeStyle = style.rim;
       ink.globalAlpha = .65;
       ink.stroke(surface);
@@ -205,6 +217,7 @@ function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = fal
   }
   if (!indoor && tiles.length > 1) closeJoins(ink, view, tiles);
   silhouette(ctx, ground, style, pen, view);
+  return Boolean(paint);
 }
 
 // A cutaway exposes real contours only. Never stretch either landing to fill a gap.
@@ -307,7 +320,7 @@ function paint(view) {
   const rooms = tiles.filter(t => t.kind === 'scene' && t.id !== foreground);
   const style = cool ? survey : paper;
   const canvas = new OffscreenCanvas(width, height), ctx = inkFor(canvas, view);
-  drawGround(ctx, view, fields, paper, false, indoor ? undefined : low, indoor ? undefined : high);
+  const tinted = drawGround(ctx, view, fields, paper, false, indoor ? undefined : low, indoor ? undefined : high);
 
   // Source-atop limits each doorway to existing outdoor pixels. Behind that composite,
   // destination-over fills every uncovered room, including courtyards and distant floors.
@@ -324,23 +337,46 @@ function paint(view) {
   ctx.globalAlpha = .65;
   ctx.fillStyle = ctx.createPattern(texture, 'repeat');
   ctx.fillRect(0, 0, width, height);
-  return canvas.transferToImageBitmap();
+  return {bitmap: canvas.transferToImageBitmap(), tinted};
+}
+
+// Batch equal-height strokes and cull by their full extent, including open contours.
+// 合并同高线条。绘制前按完整边界裁除视野外的地面，边界包括未闭合的等高线。
+function sheet([level, rings, lines], data, rank) {
+  const [samples, heights] = data ?? [];
+  const groups = new Map();
+  let bounds;
+  if (data) {
+    bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const rows of [rings, lines]) for (const row of rows) for (const [x, z] of row) {
+      bounds[0] = Math.min(bounds[0], x);
+      bounds[1] = Math.min(bounds[1], z);
+      bounds[2] = Math.max(bounds[2], x);
+      bounds[3] = Math.max(bounds[3], z);
+    }
+  }
+  lines.forEach((line, index) => {
+    const height = heights?.[index];
+    if (!groups.has(height)) groups.set(height, []);
+    groups.get(height).push(line);
+  });
+  const contours = Array.from(groups, ([height, rows]) => [height, path(rows, false)]);
+  return {level, rank, plain: flatCell(rings, lines), surface: path(rings, true), contours,
+    bounds, grid: samples && decodeGrid(samples, level, bounds)};
 }
 
 self.onmessage = ({data}) => {
   if (data.release) {
     sheets.delete(data.release);
   } else if (data.bytes) {
-    const {layers} = JSON.parse(new TextDecoder().decode(data.bytes));
+    const {layers, relief} = JSON.parse(new TextDecoder().decode(data.bytes));
     // Use the complete, ordered sheet even for a single floor or a doorway cutaway.
     // 选中单层或透过入口查看时，依旧按完整场景的高度顺序取色。
-    sheets.set(data.key, layers.map(([level, rings, lines], index) => ({
-      level, rank: layers.length === 1 ? .5 : index / (layers.length - 1),
-      plain: flatCell(rings, lines), surface: path(rings, true), contours: path(lines, false),
-    })));
+    sheets.set(data.key, layers.map((row, i) => sheet(row, relief?.[i],
+      layers.length === 1 ? .5 : i / (layers.length - 1))));
     self.postMessage({ready: data.key});
   } else {
-    const bitmap = paint(data);
-    self.postMessage({bitmap, id: data.id}, [bitmap]);
+    const {bitmap, tinted} = paint(data);
+    self.postMessage({bitmap, tinted, id: data.id}, [bitmap]);
   }
 };

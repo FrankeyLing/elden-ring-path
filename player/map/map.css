@@ -256,6 +256,27 @@
   touch-action: none;
 }
 .erm-relief label:focus-within, .erm-relief select:focus-visible { outline: 2px solid #fff1ce; }
+.erm-tints {
+  position: absolute;
+  bottom: calc(var(--erm-bottom) + 22px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 176px;
+  height: 28px;
+  color: #ffebc0;
+  background: #16221fef;
+  border: 1px solid #d1b57a9c;
+  border-radius: 5px;
+  box-shadow: 0 2px 6px #20170933;
+  font: 12px/1 system-ui, sans-serif;
+  pointer-events: none;
+}
+.erm-tints i { width: 51px; height: 7px; border-radius: 2px; }
+.erm-tints span { padding-left: 8px; border-left: 1px solid #ccb78b75; }
+.erm-tints[hidden], .erm-map[data-short] .erm-tints { display: none; }
 .erm-ruler {
   position: absolute;
   bottom: calc(var(--erm-bottom) + 28px);
