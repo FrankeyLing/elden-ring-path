@@ -90,13 +90,20 @@ function finishPickup(legs, site, arrival) {
 function approaches(start, end, directory, network) {
   const sites = end ? [start, end] : [start];
   const {origin, routeId} = start.access;
-  if (end && routeId === end.access.routeId) return sites;
+  if (end && routeId === end.access.routeId) return {sites};
   const sameOrigin = end && origin === end.access.origin;
   const group = sameOrigin ? network.sharedPaths?.(origin, routeId, end.access.routeId) : undefined;
+  // Reuse branches already packed with both approaches. A shared index or a local
+  // landing keeps its own scope. Only trips across origins can need transit data.
+  // 复用两端分包内已有的支路。共用索引和当地落点沿用各自的范围，跨赐福才查中途通道。
+  const across = end && !sameOrigin;
+  const packed = across || (!group && start.access.level === 'walk' && end?.access.level === 'walk');
+  const nearby = packed ? new Set([routeId, end.access.routeId]) : undefined;
+  const scope = {sites, nearby, across};
   const shared = sameOrigin && !group &&
     sites.some(site => site.access.level === 'walk' && network.mayDivert(site.access.routeId));
   const via = network.returnVia(routeId);
-  if (!group && !shared && !via) return sites;
+  if (!group && !shared && !via) return scope;
   const seen = new Set(sites.map(s => s.access.routeId));
   for (const site of directory.approaches(origin)) {
     const id = site.access.routeId;
@@ -107,7 +114,7 @@ function approaches(start, end, directory, network) {
     seen.add(id);
     sites.push(site);
   }
-  return sites;
+  return scope;
 }
 
 export async function onward({edition, network, catalog, graces, directory, assets, graceWalk}, detail, selection, signal) {
@@ -137,13 +144,11 @@ export async function onward({edition, network, catalog, graces, directory, asse
   if (origin.site.access.landing !== site?.access.landing ||
       (site?.access.landing && site.access.origin !== origin.site.access.origin))
     return stop('这条路需要经过传送门。到达同一层后，可以在这一层的取物点之间步行。');
-  const sites = approaches(origin.site, site, directory, network);
+  const {sites, nearby, across} = approaches(origin.site, site, directory, network);
   const {world, opened} = selection;
   const required = new Set([origin.site, site].map(s => network.requirements(s?.access.routeId).terrain).filter(Boolean));
   if (required.size > 1) return stop('这两处地点分属陨石坑出现前后的地形。');
   const [terrain] = required;
-  const nearby = site && site.access.origin !== origin.site.access.origin
-    ? new Set([origin.site.access.routeId, site.access.routeId]) : undefined;
   const {walk, tracks, meetTrail} = await selectedFootpaths(edition, network, {
     layer, graces, sites, world: terrain ?? world, signal, nearby,
   });
@@ -155,7 +160,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
   }
   if (nearby) {
     includePeers(origin.site.access.origin);
-    includePeers(site.access.origin);
+    if (across) includePeers(site.access.origin);
   }
   const permissions = new Set(opened);
 
@@ -250,7 +255,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
   const chooseTerrain = meters => ({...base, state: 'terrain', costs: {[terrain]: meters}});
   const path = inspect(origin.id, destination);
   if (path && !path.locked) {
-    if (nearby && !needsTerrain) await shorten(path);
+    if (across && !needsTerrain) await shorten(path);
     const meters = Math.round(path.meters);
     if (needsTerrain) return chooseTerrain(meters);
     const parts = legs(path);
