@@ -63,10 +63,21 @@ for (const [group, offset, floors] of [
   for (const floor of floors) frames.set(floor, frame);
 }
 
+// The manor uses a different datum at the eastern cave than at the main gate.
+// 火山官邸东侧山洞和正门的高度基准不同，只能按相邻地块选用各自的换算值。
+const manorExits = new Map([
+  ['m60_36_53_00', 978.952],
+  ['m60_36_54_00', 978.952],
+  ['m60_37_52_00', 978.823],
+]);
+
 // Add the offset to the local height in metres. Keep unverified scenes in their own frame.
 // 当地高度加上偏移量就是同组高度，单位为米。缺少校准的场景只在本场景内比较。
-export function heightFrame(floor) {
+export function heightFrame(floor, neighbor) {
   if (typeof floor !== 'string' || !floor) return;
+  if (floor === 'm16_00_00_00' && manorExits.has(neighbor)) {
+    return {group: 'm60', offset: manorExits.get(neighbor)};
+  }
   const field = /^(m6[01])_\d\d_\d\d_(?:00|10)$/.exec(floor);
   return frames.get(floor) ?? {group: field?.[1] ?? floor, offset: 0};
 }
