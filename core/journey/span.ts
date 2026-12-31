@@ -16,7 +16,22 @@ const boundary = {title: '沿路跨过交界处', label: '地块交界',
 const step = {title: '跨到对面的落脚点', label: '短跨步',
   detail: '沿亮线走到边缘，确认对面有落脚处后再跨过去。', lost: '请核对亮线两端的落脚点。'};
 
+const lift = (link: Link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
+
 function returnCue(link: Link) {
+  if (link.kind === 'ladder') {
+    const up = link.rise > 0;
+    const start = up ? '梯底' : '梯顶';
+    return {title: up ? '沿梯子向上爬' : '沿梯子向下爬', label: '梯子',
+      detail: '在' + start + '正对梯子站好。出现攀爬提示后，' + (up ? '向上爬到梯顶。' : '向下爬到梯底。'),
+      lost: '请回到' + start + '，核对攀爬提示。'};
+  }
+  if (lift(link)) {
+    const level = link.rise > 0 ? '上层' : '下层';
+    return {title: '乘升降机到' + level, label: '升降机',
+      detail: '如果平台不在本层，请先用井口旁的拉杆召回平台。等平台停稳后再乘到' + level + '。',
+      lost: '请回到井口，核对楼层和升降机的位置。'};
+  }
   return link.kind === 'native_transfer' ? step : boundary;
 }
 
@@ -25,10 +40,12 @@ function returnCue(link: Link) {
 function returnLink(track: Track, index: number): Link {
   const {trace, evidence} = track;
   const link = evidence.links[index]!;
-  // A surveyed step uses one floor and one coordinate frame. A drop cannot borrow its return.
-  // 已核准的短跨步两侧须共用楼层和坐标系。单向落差不能沿用跨步的返程许可。
-  const local = link.kind === 'native_transfer' && link.offsetY === undefined && link.meters === 0 &&
-    Math.abs(link.rise) <= 1 && !trace.receipt?.crossMap && !trace.parts[index]!.frame &&
+  // A reviewed climb and a short step have different height limits in the same local frame.
+  // 同一坐标系内，攀爬与短跨步的高度范围不同。
+  const vertical = lift(link) || link.kind === 'ladder';
+  const action = vertical ? Math.abs(link.rise) > 2 : link.kind === 'native_transfer' && Math.abs(link.rise) <= 1;
+  const local = action && link.offsetY === undefined && link.meters === 0 &&
+    !trace.receipt?.crossMap && !trace.parts[index]!.frame &&
     !trace.parts[index + 1]!.frame && evidence.parts[index]!.floor === evidence.parts[index + 1]!.floor;
   check(link.forward && link.reverse && (link.kind === 'map_edge' || local), 'pickup return crossing');
   return {...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
