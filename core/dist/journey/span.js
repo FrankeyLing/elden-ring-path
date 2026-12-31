@@ -8,6 +8,11 @@ const step = { title: '跨到对面的落脚点', label: '短跨步',
 const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
 function returnCue(origin, link, [x, , z], [u, , v]) {
     const span = Math.hypot(u - x, v - z);
+    if (link.kind === 'encounter_gate') {
+        return { title: '穿过战场入口', label: '战场入口',
+            detail: '确认本周目已击败这处战场的首领。等联机雾墙消失后，从门洞中央走回战场。',
+            lost: '请回到战场外的亮线尽头。' };
+    }
     if (link.kind === 'stone_steps' || (link.kind === 'native_transfer' && span > 2.5 && link.rise < 0)) {
         const bearing = Math.round(Math.atan2(v - z, u - x) * 8 / Math.PI);
         const compass = ['东', '东偏北', '东北', '北偏东', '北', '北偏西', '西北', '西偏北',
@@ -56,8 +61,9 @@ function returnLink(track, index) {
     // 第二处岩沿要单独核对跳跃方向和距离，不能沿用第一处的返程许可。
     const ledge = link.kind === 'stone_steps' && link.rise > 0 && link.rise <= 1.2 && span > 2.5 && span <= 3;
     const doorway = link.kind === 'stone_steps' && Math.abs(link.rise) <= .31 && span > 0 && span <= 2.1;
+    const arena = link.kind === 'encounter_gate' && Math.abs(link.rise) <= .2 && span > 0 && span <= 2.25;
     const action = vertical ? Math.abs(link.rise) > 2 :
-        ledge || doorway || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
+        ledge || doorway || arena || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
