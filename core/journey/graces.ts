@@ -17,6 +17,7 @@ type WalkBook = Readonly<{
     returns?: Record<string, number>;
     thresholds?: Record<string, Threshold[]>;
     oneWay?: string[];
+    returnVia?: Record<string, string[]>;
   };
   snapshotId: string;
   rulesVersion: string;
@@ -144,6 +145,14 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
   check(!oneWay || (Array.isArray(oneWay) && oneWay.every(label) && new Set(oneWay).size === oneWay.length),
     'one-way pickup walks');
   const diversions = new Set(oneWay ?? locks.keys());
+  const returnsVia = new Map<string, ReadonlySet<string>>();
+  const via = book.restrictions?.returnVia;
+  check(via === undefined || (oneWay && via && typeof via === 'object' && !Array.isArray(via)), 'pickup detour index');
+  for (const [start, paths] of Object.entries(via ?? {})) {
+    check(diversions.has(start) && Array.isArray(paths) && paths.length > 0 &&
+      paths.every(id => label(id) && id !== start) && new Set(paths).size === paths.length, 'pickup detours');
+    returnsVia.set(start, new Set(paths));
+  }
   const thresholds = new Map(Object.entries(book.restrictions?.thresholds ?? {}));
   const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
   const known = new Map(gateLabels());
@@ -474,6 +483,7 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
   const switches = (book.waypoints?.switches ?? []).map(({flag, claim}) => ({flag, claim}));
   return {switches, unavailable, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
     mayDivert: (id: string) => thresholds.has(id) || diversions.has(id),
+    returnVia: (id: string) => returnsVia.get(id),
     walkingEdges: (world?: Terrain) => planners(world).entries.values(),
     byId: (id: string) => walks.get(id),
     returning: (id: string) => returns.get(id),
