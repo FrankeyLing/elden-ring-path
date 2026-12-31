@@ -10,6 +10,14 @@ const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift'
 // 两次跳跃的去程凭据和返程提示共用同一组实测落脚点。
 const crossings = [
     {
+        origin: 'grace_liurnia_of_the_lakes_main_stillwater_cave', floor: 'm31_04_00_00', rise: -1.6411,
+        anchors: [['f83b8142bba078c936d46836', '7cc65f8b6e0712863ed135c0']],
+        points: [[-8.0324, 217.4042, -83.742], [-9.5258, 216.8409168, -84.30645], [-9.1748, 215.7631, -85.613]],
+        cue: { title: '经岩台跳回上层', label: '岩台',
+            detail: '向北偏西跳约 1.4 米，落到高约 1.1 米的岩台上。站稳后向东偏北跳约 1.6 米，回到上层。',
+            lost: '请回到亮线尽头，面朝北偏西，找到高约 1.1 米的岩台。' },
+    },
+    {
         origin: 'grace_ancestral_woods', floor: 'm12_02_00_00', rise: -1.5906,
         anchors: [['9df6834ba81cd006e2263e5d', 'dbf4424b80c75ba91e04f5f8']],
         points: [[1059.0246, -610.8723, 1463.786], [1060.0866, -611.2715774, 1462.70765], [1061.8681, -612.4629, 1462.5176]],
