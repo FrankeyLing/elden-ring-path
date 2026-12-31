@@ -199,9 +199,13 @@ function option(mode, label, plan, notices) {
     const local = result.path.sections.at(-1).from;
     if (local.name && local.nodeId !== plan.origin.id) card.append(node('small', '经「' + local.name + '」'));
   }
-  const {walkingMeters, transfers} = result.path;
+  const {sections, walkingMeters, transfers} = result.path;
+  const last = sections.at(-1);
+  const measured = plan.pickupMeters != null && last.ref?.sectionId === 'pickup' &&
+    last.ref.routeId === plan.parts.at(-1).trace?.id;
+  const meters = measured ? Math.round(walkingMeters - last.walkingMeters + plan.pickupMeters) : walkingMeters;
   const cost = node('span', '', 'cost');
-  cost.append(node('span', '步行 ' + walkingMeters + ' 米'), node('span', '传送 ' + transfers + ' 次'));
+  cost.append(node('span', '步行 ' + meters + ' 米'), node('span', '传送 ' + transfers + ' 次'));
   card.append(cost);
   return card;
 }
