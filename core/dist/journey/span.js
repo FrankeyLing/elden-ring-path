@@ -1,11 +1,40 @@
 import { reverseStep } from './connect.js';
 import { check } from './contract.js';
 import { returnLeg, wallWarning } from './sections.js';
-const boundary = '核对两段亮线相接的位置，确认脚下有路再跨过交界处。';
+const boundary = { title: '沿路跨过交界处', label: '地块交界',
+    detail: '核对两段亮线相接的位置，确认脚下有路再跨过交界处。', lost: '请退回交界处。' };
+const step = { title: '跨到对面的落脚点', label: '短跨步',
+    detail: '沿亮线走到边缘，确认对面有落脚处后再跨过去。', lost: '请核对亮线两端的落脚点。' };
+const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
+function returnCue(link) {
+    if (link.kind === 'ladder') {
+        const up = link.rise > 0;
+        const start = up ? '梯底' : '梯顶';
+        return { title: up ? '沿梯子向上爬' : '沿梯子向下爬', label: '梯子',
+            detail: '在' + start + '正对梯子站好。出现攀爬提示后，' + (up ? '向上爬到梯顶。' : '向下爬到梯底。'),
+            lost: '请回到' + start + '，核对攀爬提示。' };
+    }
+    if (lift(link)) {
+        const level = link.rise > 0 ? '上层' : '下层';
+        return { title: '乘升降机到' + level, label: '升降机',
+            detail: '如果平台不在本层，请先用井口旁的拉杆召回平台。等平台停稳后再乘到' + level + '。',
+            lost: '请回到井口，核对楼层和升降机的位置。' };
+    }
+    return link.kind === 'native_transfer' ? step : boundary;
+}
 // A reverse transfer starts at the opposite landing, in the opposite height frame.
 // 反向过界时从另一侧落脚点出发，实际高差和地图高度基准差都要反号。
-function returnLink(link) {
-    check(link.kind === 'map_edge' && link.reverse, 'pickup return crossing');
+function returnLink(track, index) {
+    const { trace, evidence } = track;
+    const link = evidence.links[index];
+    // A reviewed climb and a short step have different height limits in the same local frame.
+    // 同一坐标系内，攀爬与短跨步的高度范围不同。
+    const vertical = lift(link) || link.kind === 'ladder';
+    const action = vertical ? Math.abs(link.rise) > 2 : link.kind === 'native_transfer' && Math.abs(link.rise) <= 1;
+    const local = action && link.offsetY === undefined && link.meters === 0 &&
+        !trace.receipt?.crossMap && !trace.parts[index].frame &&
+        !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
+    check(link.forward && link.reverse && (link.kind === 'map_edge' || local), 'pickup return crossing');
     return { ...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
         ...(link.offsetY === undefined ? {} : { offsetY: -link.offsetY }) };
 }
@@ -62,8 +91,9 @@ function clippedGuide(trace, rows, links, reverse) {
                 levels.push(name);
             const level = levels.indexOf(name);
             if (point === last && crossing && reverse) {
-                steps.push([part, point, level, '沿路跨过交界处', boundary, '沿下一段亮线前进。', '请退回交界处。', '衔接']);
-                labels.push('地块交界');
+                const turn = returnCue(links[part]);
+                steps.push([part, point, level, turn.title, turn.detail, '沿下一段亮线前进。', turn.lost, '衔接']);
+                labels.push(turn.label);
             }
             else if (cue) {
                 const [, , , title, hint, next, lost, marker] = cue;
@@ -125,10 +155,10 @@ export function pickupSpan(track, first, last) {
         rows.at(-1).push(stop);
     }
     const parts = rows.map(row => ({ ...trace.parts[row[0].part], points: row.map(s => s.position) }));
-    const travel = reverse ? links.reverse().map(returnLink) : links;
+    const travel = reverse ? links.map((_, i) => returnLink(track, b - 1 - i)) : links;
     const receipt = { start: stops[first].position, end: stops[last].position,
         ...(trace.receipt.crossMap ? { crossMap: true } : {}),
-        gaps: reverse ? travel.map(link => ({ reason: link.kind, detail: boundary })) : gaps };
+        gaps: reverse ? travel.map(link => ({ reason: link.kind, detail: returnCue(link).detail })) : gaps };
     return { id: trace.id, origin: trace.origin, parts, receipt, links: travel,
         guide: clippedGuide(trace, rows, travel, reverse) };
 }

@@ -102,6 +102,14 @@ function buildNetwork(book, version, graces, policy, city, phase) {
     const oneWay = book.restrictions?.oneWay;
     check(!oneWay || (Array.isArray(oneWay) && oneWay.every(label) && new Set(oneWay).size === oneWay.length), 'one-way pickup walks');
     const diversions = new Set(oneWay ?? locks.keys());
+    const returnsVia = new Map();
+    const via = book.restrictions?.returnVia;
+    check(via === undefined || (oneWay && via && typeof via === 'object' && !Array.isArray(via)), 'pickup detour index');
+    for (const [start, paths] of Object.entries(via ?? {})) {
+        check(diversions.has(start) && Array.isArray(paths) && paths.length > 0 &&
+            paths.every(id => label(id) && id !== start) && new Set(paths).size === paths.length, 'pickup detours');
+        returnsVia.set(start, new Set(paths));
+    }
     const thresholds = new Map(Object.entries(book.restrictions?.thresholds ?? {}));
     const terrain = new Map(Object.entries(book.restrictions?.terrain ?? {}));
     const known = new Map(gateLabels());
@@ -465,6 +473,7 @@ function buildNetwork(book, version, graces, policy, city, phase) {
     const switches = (book.waypoints?.switches ?? []).map(({ flag, claim }) => ({ flag, claim }));
     return { switches, unavailable, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
         mayDivert: (id) => thresholds.has(id) || diversions.has(id),
+        returnVia: (id) => returnsVia.get(id),
         walkingEdges: (world) => planners(world).entries.values(),
         byId: (id) => walks.get(id),
         returning: (id) => returns.get(id),

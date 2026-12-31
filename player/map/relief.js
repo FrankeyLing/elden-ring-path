@@ -1,4 +1,5 @@
 import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, visibleSheets} from './sheets.js';
+import {meadow} from './hypsometry.js';
 import {rulerLeft} from './marks.js';
 import {crossesDoorway, doorwayView, passages} from './passages.js';
 import {reliefCache} from './relief-cache.js';
@@ -20,17 +21,26 @@ function controls(root, surface, change) {
     surface.style.transition = 'none';
     percent.textContent = range.value + '%';
     range.setAttribute('aria-valuetext', percent.textContent);
+    legend.style.visibility = range.valueAsNumber === 100 ? 'hidden' : '';
     surface.style.setProperty('--erm-ink', (100 - range.valueAsNumber) / 100);
   };
   const ruler = document.createElement('div');
   ruler.className = 'erm-ruler';
   ruler.hidden = true;
-  root.append(bar, ruler);
+  const legend = document.createElement('div');
+  legend.className = 'erm-tints';
+  legend.hidden = true;
+  legend.innerHTML = '低<i style="background:linear-gradient(90deg,' +
+    meadow.map(c => 'rgb(' + c + ')').join(',') + ')"></i>高<span>等高距 2 米</span>';
+  root.append(bar, ruler, legend);
+  let field = false;
   let previous, rulerWidth;
   level.onchange = () => change(level.value);
   style.onchange = () => change();
   return {
-    update(options, current, indoor, scale, enabled) {
+    update(options, current, indoor, scale, enabled, tinted) {
+      field = enabled && tinted;
+      if (!field) legend.hidden = true;
       bar.hidden = !enabled;
       style.hidden = !indoor;
       level.hidden = options.length <= 1;
@@ -50,12 +60,18 @@ function controls(root, surface, change) {
       return indoor && style.value === 'survey';
     },
     placeRuler(bounds, occupied, segments) {
-      if (ruler.hidden) return;
-      const left = rulerLeft(bounds, rulerWidth, occupied, segments);
-      ruler.hidden = left === undefined;
+      if (ruler.hidden) { legend.hidden = true; return; }
+      // Keep the key beside the scale only when both fit clear of the route and its markers.
+      // 图例与比例尺一起避让路线和标记。空间不足时只保留比例尺。
+      const extra = 188;
+      const start = field ? rulerLeft(bounds, rulerWidth + extra, occupied, segments, 17) : undefined;
+      const left = start == null ? rulerLeft(bounds, rulerWidth, occupied, segments) : start + extra;
+      ruler.hidden = left == null;
       if (!ruler.hidden) ruler.style.left = left + 'px';
+      legend.hidden = start == null;
+      if (!legend.hidden) legend.style.left = start + 'px';
     },
-    hide() { bar.hidden = ruler.hidden = true; },
+    hide() { bar.hidden = ruler.hidden = legend.hidden = true; },
   };
 }
 
@@ -154,7 +170,8 @@ export function createRelief(root, request, paint) {
     const tiles = cache.visible(nearby, opacity === 0);
     const ready = tiles.length > 0;
     const windows = doorwayView(tiles, pins, bounds, selected);
-    const cool = tool.update(options, selected.id, nearby.some(t => t.kind === 'scene'), scale, opacity > .12 && ready);
+    const cool = tool.update(options, selected.id, nearby.some(t => t.kind === 'scene'), scale,
+      opacity > .12 && ready, !indoor && plate?.tinted);
     const foreground = indoor && (preview || here.anchor || choice != null) ? sheet.id : undefined;
     const markers = opacity > .35 ? pins : [];
     const {low, high} = selected;
@@ -195,6 +212,7 @@ export function createRelief(root, request, paint) {
     pending = {scope, moving: moving || (pending?.scope === scope && pending.moving)};
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
+      viewport: {left, top, width, height, scale},
       scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, source, automatic,
       localRaster: pending.moving || nearby.length > 60};
     const age = performance.now() - lastPaint;

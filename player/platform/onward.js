@@ -58,19 +58,24 @@ function pickupPart(segment, tracks, catalog, sites, assets, junction) {
     trace: {...trace, parts, projectionAnchor: anchor}};
 }
 
-// When a door or one-way step blocks the shared approach, a third trail can stay
-// on the same side. Its anchors and permissions go through the normal path search.
-// 遇到门或单向台阶时，可以沿同侧的第三条路绕行。岔口和通行许可仍由同一套路网核对。
+// Include a return witness even when the destination is a grace. The index only narrows
+// the search. The ordinary planner verifies each junction and directed step.
+// 即使终点是赐福，也要查找已登记的返程岔路。索引只缩小搜索范围，岔口和方向仍由规划器核验。
 function approaches(start, end, directory, network) {
-  if (!end) return [start];
-  const sites = [start, end];
-  const origin = start.access.origin;
-  const diverted = site => site.access.level === 'walk' && network.mayDivert(site.access.routeId);
-  if (start.access.routeId === end.access.routeId || origin !== end.access.origin || !sites.some(diverted)) return sites;
+  const sites = end ? [start, end] : [start];
+  const {origin, routeId} = start.access;
+  if (end && routeId === end.access.routeId) return sites;
+  const shared = end && origin === end.access.origin &&
+    sites.some(site => site.access.level === 'walk' && network.mayDivert(site.access.routeId));
+  const via = network.returnVia(routeId);
+  if (!shared && !via) return sites;
   const seen = new Set(sites.map(s => s.access.routeId));
   for (const site of directory.approaches(origin)) {
-    if (!diverted(site) || seen.has(site.access.routeId)) continue;
-    seen.add(site.access.routeId);
+    const id = site.access.routeId;
+    if (site.access.level !== 'walk' || site.access.origin !== origin || site.position.layer !== start.position.layer ||
+        seen.has(id) || network.unavailable(origin, id)) continue;
+    if (!via?.has(id) && !(shared && network.mayDivert(id))) continue;
+    seen.add(id);
     sites.push(site);
   }
   return sites;

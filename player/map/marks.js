@@ -340,9 +340,9 @@ function placeLabel(ctx, slot, label, bounds, occupied, segments) {
 
 // Place the scale last. Preserve the route and its labels if both corners are occupied.
 // 最后摆放比例尺。底部两角都被占用时，优先保留路线和地名。
-export function rulerLeft({left, right, bottom}, width, occupied, segments) {
+export function rulerLeft({left, right, bottom}, width, occupied, segments, halfHeight = 12) {
   return [right - 78 - width, left + 16].find(start => {
-    const box = {x: start + width / 2, y: bottom - 36, w: width / 2 + 5, h: 12};
+    const box = {x: start + width / 2, y: bottom - 36, w: width / 2 + 5, h: halfHeight};
     return start >= left && start + width <= right &&
       !occupied.some(other => overlaps(box, other)) && !segments.some(pair => crosses(box, pair));
   });
