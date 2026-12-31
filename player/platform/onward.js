@@ -110,7 +110,17 @@ export async function onward({edition, network, catalog, graces, directory, asse
   // Zero-length site bindings carry permissions but no geometry.
   // 领取点与落脚点之间只核对通行许可，不额外画线。
   function legs(path) {
-    const roads = path.roads.filter(road => road.segment || network.byId(road.id));
+    // A shared stop only needs a turn cue when the chosen path changes tracks.
+    // 经过共用锚点时，只有实际换路才标记岔口。通行条件已按原路段逐项核验。
+    const roads = [];
+    for (const road of path.roads) {
+      const next = road.segment, prev = roads.at(-1)?.segment;
+      if (prev && next && prev.routeId === next.routeId && prev.origin === next.origin &&
+          prev.last === next.first && (prev.last - prev.first) * (next.last - next.first) > 0) {
+        prev.last = next.last;
+      } else if (next) roads.push({segment: {...next}});
+      else if (network.byId(road.id)) roads.push(road);
+    }
     return roads.map((road, i) => {
       if (!road.segment) return road;
       const junction = Boolean(roads[i + 1]?.segment && road.segment.last !== 0);

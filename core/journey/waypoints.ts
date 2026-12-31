@@ -2,21 +2,32 @@ import {check, label} from './contract.js';
 import type {Passage} from './passage.js';
 import {createPlanner, type Search} from './solve.js';
 
-export type Trail = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string;
-  throughText?: string; join?: true}>;
+type Landmark = Readonly<{routeId: string; part: number; point: number; anchor: string; landmark: string}>;
+export type Trail = Landmark & Readonly<{throughText?: string; join?: true; prefix?: Landmark}>;
 type Margins = Readonly<{before?: Trail; after?: Trail}>;
 type Instruction = {directions: string; requires: string[]; trails?: Margins};
+
+function validMark(mark: Landmark) {
+  return mark && label(mark.routeId) && label(mark.landmark) && label(mark.anchor)
+    && Number.isSafeInteger(mark.part) && mark.part >= 0
+    && Number.isSafeInteger(mark.point) && mark.point > 0;
+}
 
 function validateTrails(trails: Margins, bothLocated: boolean) {
   check(bothLocated && trails && typeof trails === 'object' && (trails.before || trails.after)
     && Object.keys(trails).every(side => side === 'before' || side === 'after'), 'direction trails');
   check(!(trails.before?.throughText && trails.after?.throughText), 'ambiguous through directions');
-  for (const trail of Object.values(trails)) {
-    check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
-      && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText))
-      && (!Object.hasOwn(trail, 'join') || (trail.join === true && !trail.throughText && trail.part === 0))
-      && Number.isSafeInteger(trail.part) && trail.part >= 0
-      && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
+  for (const [side, trail] of Object.entries(trails)) {
+    check(validMark(trail) && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText)), 'trail endpoint');
+    const extended = Object.hasOwn(trail, 'prefix');
+    if (extended) {
+      const prefix = trail.prefix;
+      check(side === 'after' && trail.join === true && trail.part > 0 && prefix && validMark(prefix)
+        && prefix.part === 0 && prefix.routeId !== trail.routeId && Object.keys(prefix).length === 5, 'join prefix');
+    }
+    if (Object.hasOwn(trail, 'join')) {
+      check(trail.join === true && !trail.throughText && (extended || trail.part === 0), 'trail endpoint');
+    }
   }
 }
 
