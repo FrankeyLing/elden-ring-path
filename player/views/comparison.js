@@ -341,7 +341,7 @@ function waypoints(page, points, crossing, progress) {
     const key = node('div', '', 'passage-key');
     if (walks || mixed) key.append(node('span', '沿金色实线走', 'passage-walk'));
     if (instructions || mixed) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
-    block.append(key);
+    block.append(key, node('div', '', 'profile-slot'));
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     const switches = new Map();
     for (const point of legs) if (point.switch) switches.set(point.switch.flag, point.switch);

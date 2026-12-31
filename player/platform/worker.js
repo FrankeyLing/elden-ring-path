@@ -431,7 +431,8 @@ async function query(action, data, signal) {
       // 绘图前先截断，避免多画岔口之后的换段动作。
       const parts = route.parts.slice(0, stop.part + 1);
       parts[stop.part].points = parts[stop.part].points.slice(0, stop.point + 1);
-      return {id: route.id, parts, receipt: {...route.receipt, gaps: route.receipt.gaps.slice(0, stop.part)}};
+      return {id: route.id, parts, links: route.links?.slice(0, stop.part),
+        receipt: {...route.receipt, gaps: route.receipt.gaps.slice(0, stop.part)}};
     }
     case 'link': {
       const graph = await networkForEdition(signal);

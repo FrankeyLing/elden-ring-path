@@ -5,6 +5,8 @@ import {routeRelief} from './map/sheets.js';
 import {request, report} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
 import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js';
+import {itineraryProfiles} from './views/profiles.js';
+import {elevation} from './views/elevation.js';
 import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
@@ -470,7 +472,8 @@ function readTrail(origin, trail, reverse = false) {
 
 async function readOverview(access, detail) {
   const points = access.waypoints ?? [];
-  const edges = access.legs ?? access.preview ?? points.flatMap(point => point.preview ?? []);
+  const edges = points.length ? points.flatMap(point => point.preview ?? []) : access.legs ?? access.preview ?? [];
+  const heights = points.length ? map.graceHeights().catch(() => undefined) : null;
   const loaded = new Map();
   const trails = [];
   function include(origin, trail, reverse) {
@@ -483,22 +486,58 @@ async function readOverview(access, detail) {
   }
   const [results] = await Promise.all([Promise.allSettled(edges.map(edge => edge.part ?? gracePart(edge))), Promise.allSettled(trails)]);
   const overlay = itineraryOverlay(points, loaded);
-  const parts = results.filter(result => result.status === 'fulfilled').map(result => result.value);
-  const walk = pathView({parts}, detail);
-  overlay.lines.push(...walk.lines);
+  overlay.incomplete = loaded.size !== trails.length || results.some(r => r.status === 'rejected') ||
+    points.some(p => p.walk && !p.preview?.length);
+  if (points.length) {
+    for (const [i, result] of results.entries()) {
+      if (result.status !== 'fulfilled') continue;
+      const part = result.value;
+      const {steps, lines, elevation} = pathView({parts: [part]}, detail);
+      loaded.set(edges[i], {steps, elevation, arrival: part.arrival});
+      overlay.lines.push(...lines);
+    }
+    overlay.profiles = async () => itineraryProfiles(points, loaded, await heights);
+  } else {
+    const parts = results.filter(r => r.status === 'fulfilled').map(r => r.value);
+    const walk = pathView({parts}, detail);
+    overlay.lines.push(...walk.lines);
+    if (detail.state === 'grace' && !overlay.incomplete && walk.elevation) {
+      const first = parts[0].origin.name, last = parts.at(-1).arrival.name;
+      overlay.profiles = () => [{first, last, steps: walk.steps, elevation: {...walk.elevation, gaps: []}}];
+    }
+  }
   if (detail.fromSite) {
     overlay.pins.push({id: detail.origin.id, kind: 'start', label: detail.origin.name, ...detail.origin.position});
     if (detail.continuation)
       overlay.pins.push({id: 'end', kind: 'end', label: detail.item.name, ...detail.site.position});
   }
-  overlay.incomplete = loaded.size !== trails.length || parts.length !== edges.length || points.some(p => p.walk && !p.preview?.length);
   return overlay;
+}
+
+// The index can arrive after the player changes trips. Only update the original panel.
+// 高度索引返回时玩家可能已改选行程，只更新当初发起请求的面板。
+async function showProfiles(slot, profiles) {
+  const charts = await profiles();
+  if (!slot.isConnected) return;
+  for (const chart of charts) {
+    slot.append(elevation(chart, null, chart.first, chart.last, i => {
+      const step = chart.steps[i];
+      if (step?.layer === plane && step.point && !waypoint.locating()) map.focus(step.point);
+    }));
+  }
 }
 
 function overviewReady(data) {
   const status = data.incomplete ? 'partial' : 'ready';
   $('map').dataset.overview = status;
   const list = page.querySelector('.waypoints');
+  const slot = page.querySelector('.profile-slot');
+  if (slot && data.profiles && !slot.dataset.bound) {
+    slot.dataset.bound = 'true';
+    void showProfiles(slot, data.profiles).catch(() => {
+      if (slot.isConnected) slot.textContent = '沿途高差暂时无法显示';
+    });
+  }
   if (list) {
     list.dataset.overview = status;
     waypoint.showGaps(list, data);

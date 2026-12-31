@@ -365,7 +365,7 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .elevation > div { display: flex; justify-content: space-between; gap: 8px; }
 .elevation > div:first-child { flex-wrap: wrap; row-gap: 0; }
 .elevation strong + span { color: var(--jade); }
-.elevation > div:last-child span {
+.elevation > div:last-of-type span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -375,6 +375,9 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
 .elevation svg:focus-visible { outline: 2px solid var(--gold); outline-offset: -1px; }
 .elevation path { fill: none; vector-effect: non-scaling-stroke; }
 .elevation .grid { stroke: #c4ddc83d; stroke-dasharray: 3 4; }
+.elevation .profile-break { fill: #f1c87526; stroke: #f1c8758c; stroke-dasharray: 3 3; }
+.elevation .profile-delta { stroke: var(--gold); stroke-width: 1.4; stroke-dasharray: 3 4; }
+.elevation .profile-note { display: block; color: var(--gold); margin: 4px 0 0; font-size: inherit; }
 .elevation .fill { fill: #83dbc51a; }
 .elevation .ridge { stroke: #89d6c1; stroke-width: 2; stroke-linejoin: round; }
 .elevation circle { fill: #ffe3a4; stroke: #15211f; }
