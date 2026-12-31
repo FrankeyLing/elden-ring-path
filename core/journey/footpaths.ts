@@ -9,22 +9,25 @@ import {createPlanner} from './solve.js';
 
 type Network = ReturnType<typeof graceNetwork>;
 type Terrain = Parameters<Network['walkingEdges']>[0];
-type Walk = {origin: string; sites: string[]; exit?: string; landing?: string};
+type Walk = {origin: string; sites: string[]; exit?: string; landing?: string; approach?: Site['access']['approach']};
 type Anchor = {node: string; before: string; after: string; branch: boolean};
 type Visit = {anchor: Anchor; index: number; meters: number; barriers: number};
 type Segment = {routeId: string; origin: string; first: number; last: number; exit?: string};
 type Road = Passage & {segment?: Segment};
 
-// A transfer can precede an independently walkable floor. Only its last grounded part is shared.
-// 传送后可以在同一层步行。只把最后一段经核对的地面接入该层路网。
+// Keep the approach in the guide. The local graph starts on the last verified floor.
+// 攻略保留完整来路。局部步道从核准的最后一段地面开始。
 function localStart({trace, evidence, stops}: Track, walk: Walk) {
   const last = evidence.parts.length - 1;
   const first = stops.findIndex(stop => stop.part === last);
   const floor = evidence.parts[last]!;
   const link = evidence.links.at(-1);
+  const gaps = trace.receipt?.gaps;
+  const approach = walk.approach === 'unverified'
+    ? evidence.links.every(({kind}, i) => (kind === 'native_transfer' || kind === 'stone_steps') && gaps?.[i]?.reason === kind)
+    : trace.receipt?.crossMap && gaps?.at(-1)?.reason === 'portal' && link?.kind === 'portal' && !link.reverse;
   check(!walk.exit && !trace.outlet && trace.origin === walk.origin && !trace.receipt?.approachOnly &&
-    trace.receipt?.crossMap && trace.receipt.gaps?.length === last && trace.receipt.gaps.at(-1)?.reason === 'portal' &&
-    link?.kind === 'portal' && link.forward && !link.reverse && first > 0 &&
+    approach && gaps?.length === last && link?.forward && first > 0 &&
     evidence.canDepart && floor.reverse && floor.anchors[0] === walk.landing && floor.anchors.length > 1 &&
     stops[first]!.key && stops.at(-1)!.key, 'unverified pickup landing');
   return first;
@@ -54,7 +57,7 @@ function junctions() {
       // A comparison across editions must locate the same fork even if pack order changes.
       // 两版分包顺序可能不同，断路复验须按同一处岔口定位。
       // Keep the landing distinct even when it shares a map projection with the approach.
-      // 即使投影位置重合，落地后的分区也不能连接传送前的步道。
+      // 即使投影位置重合，落地后的分区也不能连接此前的步道。
       const key = walk.landing ? '@' + JSON.stringify([walk.origin, walk.landing, stop.key, stop.position]) :
         last && walk.exit ? walk.exit :
         (index || walk.exit === walk.origin) ? '@' + JSON.stringify([walk.origin, stop.key ?? [id, index], stop.position]) : walk.origin;
@@ -278,11 +281,15 @@ async function buildPaths(edition: OpenEdition, network: Network,
       edges.push(...access(siteId, a.origin, true, []));
     } else {
       check(a.routeId, 'missing pickup walk');
+      const floor = network.localFloor?.(a.routeId);
+      check(floor ? a.level === 'local' && a.approach === 'unverified' && a.landing === floor :
+        a.approach === undefined, 'changed local pickup policy');
       const terrain = network.requirements(a.routeId).terrain;
       if (terrain && terrain !== world) continue;
       check(a.level === 'local' ? !!a.landing : a.landing === undefined, 'missing local landing');
-      const walk: Walk = walks.get(a.routeId) ?? {origin: a.origin, sites: [], ...(a.landing && {landing: a.landing})};
-      check(walk.origin === a.origin && walk.landing === a.landing, 'mixed walking origins');
+      const walk: Walk = walks.get(a.routeId) ?? {origin: a.origin, sites: [], ...(a.landing && {landing: a.landing, approach: a.approach})};
+      check(walk.origin === a.origin && walk.landing === a.landing && walk.approach === a.approach,
+        'mixed walking origins');
       walk.sites.push(siteId);
       walks.set(a.routeId, walk);
     }
@@ -333,7 +340,7 @@ async function buildPaths(edition: OpenEdition, network: Network,
   const linked = new Set<string>();
   for (const [id, track] of siblings) {
     const origin = track.trace.origin!;
-    if (id.startsWith('grace-') || walks.has(id) || network.unavailable(origin, id) ||
+    if (id.startsWith('grace-') || walks.has(id) || network.localFloor?.(id) || network.unavailable(origin, id) ||
         track.evidence.links.some(link => link.kind === 'portal')) continue;
     const terrain = network.requirements(id).terrain;
     if (terrain && world !== terrain) continue;

@@ -16,7 +16,10 @@ export function sharePayload(journey, mode, routes) {
 export function openShare(text, routes, graph, facts) {
   return restoreShare(text, routes, (path, target) => {
     const blockers = [];
-    if (routes.destination(target)?.requiresPortal)
+    const destination = routes.destination(target);
+    if (destination?.unverifiedApproach)
+      blockers.push('这段来路尚未核实。请先按当地攻略确认能否到达。');
+    if (destination?.requiresPortal)
       blockers.push('途中需要使用传送门。抵达后请核对落脚处。');
     const seals = new Map(gateLabels());
     for (const {kind, from, to, ref} of path.sections) {
