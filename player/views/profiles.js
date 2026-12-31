@@ -44,7 +44,9 @@ function append(span, data, steps, reverse = false) {
 
 function join(chart, span) {
   const a = chart.runs.at(-1).at(-1);
-  const delta = span.base - chart.base;
+  // Use the nearest anchor on each side so a previous crossing cannot alter this drop.
+  // 用缺口两侧最近的赐福校准，避免把上一次跨场景的换算误差计入这次落差。
+  const delta = span.entry.base - chart.exit.base;
   const start = chart.runs.length;
   for (const run of span.runs) for (const p of run) {
     p.run += start;
@@ -57,6 +59,7 @@ function join(chart, span) {
   chart.stops.push(...span.stops);
   chart.meters += span.meters;
   chart.last = span.last;
+  chart.exit = {group: span.exit.group, base: span.exit.base - delta};
 }
 
 // Index previews by the original edge object. A failed read must leave a gap
@@ -69,16 +72,15 @@ export function itineraryProfiles(points, loaded, heights) {
 
   function anchor(place) {
     span.last = place;
-    if (span.group) return;
     const ref = reference(place, heights);
     if (ref) {
-      span.base = ref.height - span.rise;
-      span.group = ref.group;
+      span.exit = {group: ref.group, base: ref.height - span.rise};
+      span.entry ??= span.exit;
     }
   }
 
   function finish(next, gap) {
-    if (!span.runs.length && span.group) {
+    if (!span.runs.length && span.entry) {
       const p = {height: 0, distance: 0, run: 0};
       span.runs.push([p]);
       span.stops.push(p);
@@ -86,7 +88,7 @@ export function itineraryProfiles(points, loaded, heights) {
     }
     if (span.runs.length) {
       const previous = charts.at(-1);
-      if (span.group && previous?.group === span.group) join(previous, span);
+      if (span.entry && previous?.exit?.group === span.entry.group) join(previous, span);
       else charts.push({...span, gaps: []});
     }
     if (next) {

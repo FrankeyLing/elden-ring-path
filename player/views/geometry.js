@@ -230,7 +230,9 @@ export function elevationData(parts) {
       }
       let run;
       return drawingPoints(trace, i).map(([x, y, z], j, points) => {
-        if (j) {
+        // A link already includes the crossing. Extra footholds only draw its shape.
+        // 衔接动作已经计入了这段里程，绘图补上的落脚点只用于显示起伏。
+        if (j && j < part.points.length) {
           const [u, v, w] = points[j - 1];
           distance += Math.hypot(x - u, Number.isFinite(y) && Number.isFinite(v) ? y - v : 0, z - w);
         }
