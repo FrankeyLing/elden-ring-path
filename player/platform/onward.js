@@ -1,4 +1,4 @@
-import {gateLabels, pickupSpan, selectedFootpaths} from '../../core/dist/journey/index.js';
+import {gateLabels, pickupSpan, selectedFootpaths, shorterCrossing} from '../../core/dist/journey/index.js';
 import {tripChecks} from './passages.js';
 import {displayPart, mapProjection, projectionAnchor} from '../views/geometry.js';
 
@@ -108,7 +108,21 @@ export async function onward({edition, network, catalog, graces, directory, asse
   const required = new Set([origin.site, site].map(s => network.requirements(s?.access.routeId).terrain).filter(Boolean));
   if (required.size > 1) return stop('这两处地点分属陨石坑出现前后的地形。');
   const [terrain] = required;
-  const {walk, tracks, meetTrail} = await selectedFootpaths(edition, network, {layer, graces, sites, world: terrain ?? world, signal});
+  const nearby = site && site.access.origin !== origin.site.access.origin
+    ? new Set([origin.site.access.routeId, site.access.routeId]) : undefined;
+  const {walk, tracks, meetTrail} = await selectedFootpaths(edition, network, {
+    layer, graces, sites, world: terrain ?? world, signal, nearby,
+  });
+  function includePeers(grace) {
+    if (!directory) return;
+    for (const peer of directory.approaches(grace)) {
+      if (tracks.has(peer.access.routeId) && !sites.includes(peer)) sites.push(peer);
+    }
+  }
+  if (nearby) {
+    includePeers(origin.site.access.origin);
+    includePeers(site.access.origin);
+  }
   const permissions = new Set(opened);
 
   // Zero-length site bindings carry permissions but no geometry.
@@ -149,17 +163,59 @@ export async function onward({edition, network, catalog, graces, directory, asse
     const locked = current.state !== 'available';
     const path = locked ? walk(from, to, allGates) : current;
     if (path.state !== 'available') return;
-    const gates = gateStatus(path.roads.flatMap(edge => edge.conditions ?? []), permissions);
+    return {...path, locked, gates: conditions(path.roads)};
+  }
+  function conditions(roads) {
+    const gates = gateStatus(roads.flatMap(edge => edge.conditions ?? []), permissions);
     for (const gate of gates) {
-      const first = path.roads.find(edge => edge.conditions?.includes(gate.id));
+      const first = roads.find(edge => edge.conditions?.includes(gate.id));
       gate.leg = gateLeg(first);
     }
-    return {...path, locked, gates};
+    return gates;
+  }
+  async function shorten(path) {
+    const roads = [];
+    for (const edge of path.roads) {
+      if (edge.segment || !edition.hasTransit?.(edge.id)) {
+        roads.push(edge);
+        continue;
+      }
+      const option = await shorterCrossing(edition, network, edge, {layer, graces, world: terrain ?? world, signal}, permissions);
+      if (!option) {
+        roads.push(edge);
+        continue;
+      }
+      for (const [key, value] of option.tracks) tracks.set(key, value);
+      includePeers(edge.from);
+      roads.push(...option.roads);
+      path.meters += option.meters - edge.cost;
+    }
+    // A fractional approach distance can break a tie between two equal whole-metre paths.
+    // Keep one active, unconditional grace leg when its distance is exactly the same.
+    // 取物段的小数里程可能打破两条等长路线的平局。两段赐福路都没有门槛时优先用等长的单段通路。
+    const plain = edge => edge && !edge.segment && !edge.conditions?.length && !edge.unlock &&
+      !edge.disabledBy && !edge.risk && network.byId(edge.id);
+    const compact = [];
+    for (const edge of roads) {
+      const prev = compact.at(-1);
+      if (plain(prev) && plain(edge) && prev.to === edge.from) {
+        const direct = [...network.walkingEdges(terrain ?? world)].find(r =>
+          r.from === prev.from && r.to === edge.to && r.cost === prev.cost + edge.cost && plain(r));
+        if (direct) {
+          compact[compact.length - 1] = direct;
+          continue;
+        }
+      }
+      compact.push(edge);
+    }
+    path.roads = compact;
+    path.gates = conditions(compact);
   }
   const needsTerrain = terrain && terrain !== world;
   const chooseTerrain = meters => ({...base, state: 'terrain', costs: {[terrain]: meters}});
   const path = inspect(origin.id, destination);
   if (path && !path.locked) {
+    if (nearby && !needsTerrain) await shorten(path);
     const meters = Math.round(path.meters);
     if (needsTerrain) return chooseTerrain(meters);
     const parts = legs(path);

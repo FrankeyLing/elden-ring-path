@@ -1,5 +1,6 @@
 import {check, label} from './contract.js';
 import type {OpenEdition} from '../release/index.js';
+import type {Adjacent} from '../release/nearby.js';
 
 type Point = readonly [number, number, number];
 type Trace = {
@@ -58,10 +59,27 @@ function track(trace: Trace, evidence: Proof): Track {
 }
 
 export async function readTrack(edition: Pick<OpenEdition, 'route' | 'connection'>,
-                                id: string, origin: string, signal?: AbortSignal) {
-  const route = await edition.route(id, origin, signal);
+                                id: string, origin: string, signal?: AbortSignal, nearby?: Map<string, Track>) {
+  const siblings: Adjacent[] | undefined = nearby && [];
+  const route = await edition.route(id, origin, signal, siblings);
   const proof = await edition.connection(id, origin, signal);
+  if (nearby && siblings) for (const row of siblings) {
+    const peer = track(row.trace as Trace, row.proof as Proof);
+    nearby.set(peer.trace.id, peer);
+  }
   return track(route as Trace, proof as Proof);
+}
+
+export async function transitTracks(edition: OpenEdition, id: string, origin: string, signal?: AbortSignal) {
+  const rows: Adjacent[] = [];
+  await edition.route(id, origin, signal, rows);
+  const tracks = new Map<string, Track>();
+  for (const {trace, proof} of rows) {
+    const peer = track(trace as Trace, proof as Proof);
+    tracks.set(peer.trace.id, peer);
+  }
+  check(tracks.has(id), 'missing grace crossing');
+  return tracks;
 }
 
 // A local outlet begins at a fork below a drop and ends at the same grace.
