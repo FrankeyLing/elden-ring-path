@@ -74,6 +74,7 @@ export function readReferences(refs, mode) {
 export function resolvePath(catalog, target, destination, mode, origin, refs) {
     check(label(origin) && (mode !== 'local' || origin === destination.localOrigin), 'origin');
     check(mode !== 'walk' || !destination.requiresPortal, 'walk.waygate');
+    check(mode !== 'walk' || !destination.unverifiedApproach, 'walk.missing-approach');
     let previous;
     let walkingMeters = 0;
     let transfers = 0;

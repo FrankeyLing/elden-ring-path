@@ -34,7 +34,9 @@ export function journeyCatalog(edition, places, graph) {
         if (!result)
             return;
         const { site } = result;
-        return { localOrigin: site.access.origin, ...(site.access.landing && { requiresPortal: true }), endpoint: { nodeId: site.siteId, layer: site.position.layer } };
+        const approach = site.access.approach === 'unverified' ? { unverifiedApproach: true } :
+            site.access.landing ? { requiresPortal: true } : {};
+        return { localOrigin: site.access.origin, ...approach, endpoint: { nodeId: site.siteId, layer: site.position.layer } };
     }
     function section(segment, target) {
         const { routeId, sectionId, direction } = segment;
@@ -94,7 +96,8 @@ export function planPickup(query, edition, places, graph, options) {
     const result = graph.solve({ from: origin, to: local, facts, budget, preference }, world);
     function option(mode) {
         if (mode === 'walk' && site.access.landing)
-            return { state: 'incomplete', target, reason: 'waygate', alternativeOrigin: local };
+            return { state: 'incomplete', target, reason: site.access.approach === 'unverified' ? 'missing-approach' : 'waygate',
+                alternativeOrigin: local };
         if (pending)
             return { state: 'incomplete', target, reason: pending, alternativeOrigin: local };
         const answer = result[mode];

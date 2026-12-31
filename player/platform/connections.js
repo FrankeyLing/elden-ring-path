@@ -242,6 +242,7 @@ export function createConnections(edition, catalog, pickups, network) {
       todo: new Set(input.todo), claims: new Set(input.claims), mechanisms: new Set(input.mechanisms)};
     const active = network.forCycle?.(context.mechanisms) ?? network;
     const landing = fromGrace ? undefined : access?.landing;
+    if (landing) context.floorStarts = new Map();
     context.visible = row => row.landing === landing && (!landing || row.origin === origin) &&
       !active.unavailable?.(row.origin, row.routeId);
     const target = only && pickups.get(only.siteId);
@@ -276,6 +277,14 @@ export function createConnections(edition, catalog, pickups, network) {
       const track = await readTrack(edition, access.routeId, access.origin, signal);
       active();
       network.checkThresholds(track.trace.id, track.stops.length);
+      if (session.floorStarts) {
+        const last = track.evidence.parts.length - 1;
+        const first = track.stops.findIndex(stop => stop.part === last);
+        const floor = track.evidence.parts[last];
+        if (first <= 0 || !floor.reverse || floor.anchors[0] !== session.access.landing)
+          throw new Error('Unverified pickup floor');
+        session.floorStarts.set(track.trace.id, first);
+      }
       return track;
     }
 
@@ -283,7 +292,10 @@ export function createConnections(edition, catalog, pickups, network) {
     if (session.access?.routeId && !session.fromGrace && !session.start) {
       try {
         session.start = await read(session.access);
+        // Stop both traces at the landing. A grace detour through the unverified approach has no known length.
+        // 两条路线都只回溯到落脚处。通往赐福的前段尚未核实，不能用来计算节省的路程。
         session.match = connectFrom(session.start, false, (id, first, last) =>
+          (!session.floorStarts || Math.min(first, last) >= session.floorStarts.get(id)) &&
           !network.pending(id, input.world, session.mechanisms, [first, last]));
         if (!session.start.evidence.canDepart) session.queue = [];
       } catch {

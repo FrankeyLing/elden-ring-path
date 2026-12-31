@@ -261,8 +261,11 @@ export function passagePrompt({id, label, open}) {
     return {text: open ? '本周目' + label + '。' : reminder, reminder,
       action: open ? '已取得 · 撤销' : '确认已取得'};
   }
-  return {text: '途中经过' + label + '。', reminder: '请核对' + label + '是否已解除。',
-    action: open ? '本周目已解除 · 撤销' : '确认本周目已解除'};
+  // Keep the condition verbatim. It may describe a place or a completed action.
+  // 通行条件可以是地点名称，也可以是已经完成的动作，所以提示保留原文。
+  const reminder = '请核对本周目进度 · ' + label;
+  return {text: open ? '本周目已确认 · ' + label : reminder, reminder,
+    action: open ? '撤销确认' : '确认已满足条件'};
 }
 
 // Personal confirmations change the current walk, never the shared route or the source record.

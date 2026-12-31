@@ -28,12 +28,27 @@ function restrictions(source, book, known) {
 // 两端各提供一份候选路线。规划器仍逐段核对方向、门禁和转向处的地面锚点。
 function sharedPaths(groups, graces) {
     const index = new Map();
+    const floors = new Map();
     check(groups === undefined || (groups && typeof groups === 'object' && !Array.isArray(groups)), 'shared walks');
     for (const [origin, entry] of Object.entries(groups ?? {})) {
         check(entry && typeof entry === 'object' && !Array.isArray(entry), 'shared group');
         const { keys, paths } = entry;
         check(graces.has(origin) && Array.isArray(keys) && keys.length && keys.every(label)
             && new Set(keys).size === keys.length && Array.isArray(paths) && paths.length === keys.length, 'shared group');
+        // A packed sibling has no catalog entry. Keep its unverified approach out of grace shortcuts.
+        // 同包支路可能没有随附的目录项，不能把未经核验的来路当成赐福间的近路。
+        let next = 0;
+        check(entry.floors === undefined || Array.isArray(entry.floors), 'invalid local floors');
+        for (const [start, count, landing] of entry.floors ?? []) {
+            check(Number.isSafeInteger(start) && start >= next && Number.isSafeInteger(count) && count >= 2 &&
+                start + count <= keys.length && label(landing), 'invalid local floor');
+            next = start + count;
+            for (let i = start; i < next; i++) {
+                const id = keys[i];
+                check(!floors.has(id) && paths[i].every(n => n >= start && n < next), 'mixed local floors');
+                floors.set(id, landing);
+            }
+        }
         const group = new Map();
         for (const [i, refs] of paths.entries()) {
             check(Array.isArray(refs) && refs.every((n, j) => Number.isSafeInteger(n) && n >= 0 && n < keys.length
@@ -42,10 +57,11 @@ function sharedPaths(groups, graces) {
         }
         index.set(origin, group);
     }
-    return (origin, start, end) => {
+    const shared = (origin, start, end) => {
         const group = index.get(origin), a = group?.get(start), b = group?.get(end);
         return a && b ? new Set([...a, ...b]) : undefined;
     };
+    return { sharedPaths: shared, localFloor: (id) => floors.get(id) };
 }
 // A saved gate can predate the transition. Keep the record but give the completed change priority.
 // 开门记录可能早于灰城转场。保留原记录，按已完成的转场确定当前王城。
@@ -97,7 +113,7 @@ export function graceNetwork(book, version, ids, policy) {
     const graces = new Set(ids);
     const city = capitalPhases(book.waypoints, graces);
     const paths = sharedPaths(book.restrictions?.sharedPaths, graces);
-    const create = (phase) => ({ ...buildNetwork(book, version, graces, policy, city, phase), sharedPaths: paths, forCycle });
+    const create = (phase) => ({ ...buildNetwork(book, version, graces, policy, city, phase), ...paths, forCycle });
     const original = create();
     let active;
     // Retain the historical index for shared links and at most one confirmed cycle.

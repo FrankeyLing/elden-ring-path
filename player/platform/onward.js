@@ -128,6 +128,9 @@ export async function onward({edition, network, catalog, graces, directory, asse
   if (end.position?.layer !== layer) return stop('起点和终点不在同一位面。');
   if (destination === origin.id) return stop('你选的起点和终点是同一处。');
   if (site?.access.level === 'recorded') return stop('这处地点尚缺完整的步行轨迹。');
+  if ((site?.access.approach === 'unverified' || origin.site.access.approach === 'unverified') &&
+      (origin.site.access.landing !== site?.access.landing || site.access.origin !== origin.site.access.origin))
+    return stop('这段来路尚未核实。你可以在附近已接通的取物点之间步行。');
   if (site?.access.landing && origin.site.access.landing && site.access.origin === origin.site.access.origin &&
       site.access.landing !== origin.site.access.landing)
     return stop('这两处地点分属不同的传送落点。请回到地点列表，选择与起点相同的场景。');
