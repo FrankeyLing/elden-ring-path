@@ -60,6 +60,30 @@ function pickupPart(segment, tracks, catalog, sites, assets, junction) {
     trace: {...trace, parts, projectionAnchor: anchor}};
 }
 
+// Use the destination's own instructions even when a neighbouring track ends at the same anchor.
+// 多个取物点可能共用落脚点。即使沿另一条路线抵达，也要显示所选目标的提示。
+function arrivalCue(trace) {
+  const {guide, parts} = trace ?? {};
+  const step = guide?.steps.at(-1);
+  if (step?.length === 7 && step[0] === parts.length - 1 && step[1] === parts.at(-1).points.length - 1)
+    return {label: guide.labels.at(-1), step};
+}
+
+// Keep the clipped indices and change only the final instruction, never an intermediate junction.
+// 截取路段后保留新的标记序号，只替换最后一步的说明，中途岔口不显示终点提示。
+function finishPickup(legs, site, arrival) {
+  const part = legs.at(-1)?.part;
+  if (!arrival) return;
+  const clipped = arrivalCue(part?.trace);
+  if (!clipped) return;
+  const {guide} = part.trace;
+  part.arrival = site;
+  part.trace.guide = {...guide,
+    steps: [...guide.steps.slice(0, -1), [...clipped.step.slice(0, 3), ...arrival.step.slice(3)]],
+    labels: [...guide.labels.slice(0, -1), arrival.label],
+  };
+}
+
 // Include a return witness even when the destination is a grace. The index only narrows
 // the search. The ordinary planner verifies each junction and directed step.
 // 即使终点是赐福，也要查找已登记的返程岔路。索引只缩小搜索范围，岔口和方向仍由规划器核验。
@@ -211,6 +235,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
     path.roads = compact;
     path.gates = conditions(compact);
   }
+  const arrival = site && arrivalCue(tracks.get(site.access.routeId)?.trace);
   const needsTerrain = terrain && terrain !== world;
   const chooseTerrain = meters => ({...base, state: 'terrain', costs: {[terrain]: meters}});
   const path = inspect(origin.id, destination);
@@ -219,7 +244,11 @@ export async function onward({edition, network, catalog, graces, directory, asse
     const meters = Math.round(path.meters);
     if (needsTerrain) return chooseTerrain(meters);
     const parts = legs(path);
-    if (!parts.length) return stop('两处地点共用同一个落脚点。');
+    if (!parts.length) {
+      const hint = arrival ? arrival.step.slice(4, 6).join('') : '';
+      return stop('两处地点共用同一个落脚点。' + hint);
+    }
+    finishPickup(parts, site, arrival);
     return {...base, state: 'march', meters, legs: parts, gates: path.gates};
   }
   if (needsTerrain && path) return chooseTerrain(null);
@@ -298,6 +327,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
   }
   if (tail?.roads.some(r => r.segment)) {
     const last = await approach(tail, false);
+    finishPickup(last.preview, site, arrival);
     points[points.length - 1] = {...points.at(-1), walk: destination, ...last};
     points.push({id: destination, name: site.name, position: site.position});
   }
