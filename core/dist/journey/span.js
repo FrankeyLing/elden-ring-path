@@ -15,6 +15,12 @@ function returnCue(origin, link, [x, , z], [u, , v]) {
             lost: '如果已经走到山崖上，请回到下方的洞口。' };
     }
     if (link.kind === 'switch_door') {
+        if (origin === 'grace_scadu_altus_main_cathedral_of_manus_metyr')
+            return {
+                title: '从大教堂正门出去', label: '大教堂正门',
+                detail: '从门内朝北穿过已经打开的正门，出门后沿亮线走向下一处标记。',
+                lost: '请回到教堂中间的通道，面朝北面的正门。'
+            };
         if (origin === 'grace_stormveil_secluded_cell')
             return {
                 title: '穿过圣堂双扇门', label: '圣堂双扇门',
@@ -123,14 +129,41 @@ function returnTransfer(track, index, gap) {
     const well = link.kind === 'switch_door' && gap.mechanism?.kind === 'wellDoor' &&
         floor === 'm20_00_00_00' && link.rise === 0 && Math.abs(span - 2) < .001 &&
         anchored('9a71dce9e0f437666c4f2156', '213b666e8d140425b1c0da0a');
+    const cathedral = link.kind === 'switch_door' && gap.mechanism?.kind === 'opening_side' &&
+        'flag' in gap.mechanism && gap.mechanism.flag === 2051458560 &&
+        trace.origin === 'grace_scadu_altus_main_cathedral_of_manus_metyr' && floor === 'm61' &&
+        link.rise === .007 && Math.abs(span - 2.16013) < .0001 &&
+        anchored('1df6ae8d059393da09c23764', 'b563c10d27cda3d4223a10b4');
     const action = vertical ? Math.abs(link.rise) > 2 :
-        stone || ledge || doorway || slope || arena || door || well || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
+        stone || ledge || doorway || slope || arena || door || well || cathedral || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
     check(link.forward && link.reverse && (link.kind === 'map_edge' || local), 'pickup return crossing');
     const back = { ...link, forward: link.reverse, reverse: link.forward, rise: -link.rise,
         ...(link.offsetY === undefined ? {} : { offsetY: -link.offsetY }) };
+    // At the middle landing, the lower cabin can occupy exactly the same doorway as the upper cabin.
+    // 两部轿厢共用中层井口。上行前要核对哪部轿厢停在中层。
+    if (trace.origin === 'grace_mountaintops_main_giants_mountaintop_catacombs' && lift(link)) {
+        check(floor === 'm30_18_00_00', 'cabin floor');
+        if (link.kind === 'paired_lift' && back.rise === 25.2808) {
+            check(anchored('a175eafb5fd4b9922bd8f5b6', 'aff2d02d7a7bc9989f63ca4f'), 'side lift landing');
+            return { link: back, turn: returnCue(trace.origin, back, to, from) };
+        }
+        if (link.kind === 'event_lift' && back.rise === 79.9331) {
+            check(anchored('30d47ffef121f6834423b320', '1c34093c6614cba7ffcbf303'), 'lower cabin landing');
+            return { link: back, turn: { title: '从井底乘到中层', label: '双轿厢升降机',
+                    detail: '若井底没有轿厢，先拉井旁的拉杆。等轿厢停稳，踩踏板上升约 80 米。抵达中层后走出轿厢，回到井边石台。',
+                    lost: '请沿亮线回到井底的拉杆旁。' } };
+        }
+        const upper = link.kind === 'paired_lift' && back.rise === 79.9814 &&
+            anchored('45093225dde45936c7ce20fb', 'd5841592ec8d9f174855f87d');
+        check(upper || (link.kind === 'event_lift' && back.rise === 79.9534 &&
+            anchored('9c351f43e1404e435c811e77', '47094996d576dd0cd72d70ea')), 'upper cabin landing');
+        return { link: back, turn: { title: '乘上层轿厢返回赐福所在层', label: '双轿厢升降机',
+                detail: '在中层井口抬头看。若上方另有一部轿厢，踩一下眼前的踏板，立刻退回石台，让空厢下行。等上层轿厢停在面前后，登上去踩踏板，上升约 80 米。',
+                lost: '请回到中层井口。上方没有另一部轿厢时，直接乘面前的轿厢上行。' } };
+    }
     return { link: back, turn: stone || returnCue(trace.origin, back, to, from) };
 }
 function instructions(stops, point, next) {
