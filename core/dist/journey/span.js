@@ -6,7 +6,26 @@ const boundary = { title: '沿路跨过交界处', label: '地块交界',
 const step = { title: '跨到对面的落脚点', label: '短跨步',
     detail: '沿亮线走到边缘，确认对面有落脚处后再跨过去。', lost: '请核对亮线两端的落脚点。' };
 const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
-function returnCue(link) {
+function returnCue(origin, link, [x, , z], [u, , v]) {
+    const span = Math.hypot(u - x, v - z);
+    if (link.kind === 'stone_steps' || (link.kind === 'native_transfer' && span > 2.5 && link.rise < 0)) {
+        const bearing = Math.round(Math.atan2(v - z, u - x) * 8 / Math.PI);
+        const compass = ['东', '东偏北', '东北', '北偏东', '北', '北偏西', '西北', '西偏北',
+            '西', '西偏南', '西南', '南偏西', '南', '南偏东', '东南', '东偏南'];
+        const heading = compass[(bearing + 16) % 16];
+        if (span <= 2.1) {
+            const flame = origin === 'grace_limgrave_weeping_peninsula_tombsward_catacombs';
+            const hint = flame ? '等火焰熄灭后再穿过走廊。' : '';
+            return { title: '向' + heading + '穿过门洞', label: '门洞',
+                detail: hint + '对准门洞中央，沿地面向' + heading + '走到另一侧的亮线起点。',
+                lost: '请回到这一层的门洞前，核对亮线两端的位置。' };
+        }
+        const drop = Math.round(-link.rise * 10) / 10;
+        return { title: '向' + heading + '跳到下方岩台', label: '岩沿跳跃',
+            detail: '面向' + heading + '，对准前方约 ' + (Math.round(span * 10) / 10) + ' 米、低约 ' + drop +
+                ' 米的岩台。走到亮线尽头，再向前跳到标记处。',
+            lost: '请回到起跳点，核对对面岩台的位置。' };
+    }
     if (link.kind === 'ladder') {
         const up = link.rise > 0;
         const start = up ? '梯底' : '梯顶';
@@ -30,7 +49,15 @@ function returnLink(track, index) {
     // A reviewed climb and a short step have different height limits in the same local frame.
     // 同一坐标系内，攀爬与短跨步的高度范围不同。
     const vertical = lift(link) || link.kind === 'ladder';
-    const action = vertical ? Math.abs(link.rise) > 2 : link.kind === 'native_transfer' && Math.abs(link.rise) <= 1;
+    const from = trace.parts[index].points.at(-1);
+    const to = trace.parts[index + 1].points[0];
+    const span = Math.hypot(from[0] - to[0], from[2] - to[2]);
+    // The second rock has a separate measured jump. The first transfer grants no permission here.
+    // 第二处岩沿要单独核对跳跃方向和距离，不能沿用第一处的返程许可。
+    const ledge = link.kind === 'stone_steps' && link.rise > 0 && link.rise <= 1.2 && span > 2.5 && span <= 3;
+    const doorway = link.kind === 'stone_steps' && Math.abs(link.rise) <= .31 && span > 0 && span <= 2.1;
+    const action = vertical ? Math.abs(link.rise) > 2 :
+        ledge || doorway || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
@@ -53,7 +80,8 @@ function instructions(stops, point, next) {
 // A fork changes the meaning of the old destination, turn numbers and pickup text.
 // Retain measured waypoints and actions only on edges that are actually traversed.
 // 从岔口转向后，原终点、步骤编号和领取提示都可能失效。仅保留沿途标记及本次经过的动作。
-function clippedGuide(trace, rows, links, reverse) {
+function clippedGuide(trace, rows, links, turns) {
+    const reverse = !!turns;
     const steps = [], labels = [], levels = [];
     let low = Infinity, high = -Infinity, offset = 0;
     for (const [part, stops] of rows.entries()) {
@@ -90,8 +118,8 @@ function clippedGuide(trace, rows, links, reverse) {
             if (!levels.includes(name))
                 levels.push(name);
             const level = levels.indexOf(name);
-            if (point === last && crossing && reverse) {
-                const turn = returnCue(links[part]);
+            if (point === last && crossing && turns) {
+                const turn = turns[part];
                 steps.push([part, point, level, turn.title, turn.detail, '沿下一段亮线前进。', turn.lost, '衔接']);
                 labels.push(turn.label);
             }
@@ -156,9 +184,10 @@ export function pickupSpan(track, first, last) {
     }
     const parts = rows.map(row => ({ ...trace.parts[row[0].part], points: row.map(s => s.position) }));
     const travel = reverse ? links.map((_, i) => returnLink(track, b - 1 - i)) : links;
+    const turns = reverse ? travel.map((link, i) => returnCue(trace.origin, link, parts[i].points.at(-1), parts[i + 1].points[0])) : undefined;
     const receipt = { start: stops[first].position, end: stops[last].position,
         ...(trace.receipt.crossMap ? { crossMap: true } : {}),
-        gaps: reverse ? travel.map(link => ({ reason: link.kind, detail: returnCue(link).detail })) : gaps };
+        gaps: turns ? turns.map((turn, i) => ({ reason: travel[i].kind, detail: turn.detail })) : gaps };
     return { id: trace.id, origin: trace.origin, parts, receipt, links: travel,
-        guide: clippedGuide(trace, rows, travel, reverse) };
+        guide: clippedGuide(trace, rows, travel, turns) };
 }
