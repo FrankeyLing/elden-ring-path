@@ -1,4 +1,4 @@
-import {actions, button, node, title} from './panel.js';
+import {actions, button, node, title} from './elements.js';
 import {rewards} from './directory.js';
 import {checklist} from './continuation.js';
 import {importDetails, undoDetails} from './changes.js';

@@ -218,6 +218,8 @@ const overlaps = (a, b) => Math.abs(a.x - b.x) < a.w + b.w && Math.abs(a.y - b.y
 
 // Give each instruction its own target, even when several steps share the same exit.
 // 多段走法可能共用一个出口。每个编号都要有独立的点击位置。
+const aroundSymbol = shifts.concat(shifts.map(([x, y]) => [x * 1.5, y * 1.5]),
+  shifts.map(([x, y]) => [x * 2, y * 2]));
 const offsets = [...shifts];
 for (let ring = 2; ring <= 5; ring++)
   for (let n = -ring; n < ring; n++)
@@ -245,7 +247,7 @@ function directionGrid({left, right, top, bottom, controls = []}, endpoints, cou
   return cells;
 }
 
-function arrange(items, selected, project, bounds, local, segments, compact = false) {
+function arrange(items, selected, project, bounds, local, segments, symbols, compact = false) {
   let grid;
   const slots = [];
   const {left, right, top, bottom} = bounds;
@@ -263,6 +265,11 @@ function arrange(items, selected, project, bounds, local, segments, compact = fa
     const obscures = ({x, y}) => segments.some(pair => crosses({x, y, w: 15, h: 15}, pair));
     if (pin.kind === 'grace' && !local && obscures(origin)) continue;
     const close = slots.find(other => overlaps(origin, other));
+    // Keep both sides of a doorway selectable without shifting the route or the landmark.
+    // 入口按钮和普通标记可以让出空位。地标与路线始终保留在原坐标。
+    const movable = !pin.primary || pin.kind === 'passage';
+    const covers = box => movable && symbols.some(s => overlaps(box, s));
+    const blocked = covers(origin);
     let placed = close ? null : origin;
     if (instruction && compact) {
       grid ??= directionGrid(bounds, slots, ordered.filter(item => item.kind === 'directions').length);
@@ -270,12 +277,17 @@ function arrange(items, selected, project, bounds, local, segments, compact = fa
       grid.sort((a, b) => distance(a) - distance(b));
       const index = grid.findIndex(cell => !obscures(cell));
       placed = grid.splice(Math.max(0, index), 1)[0] ?? placed;
-    } else if (instruction || (close && (local || pin.primary))) {
-      for (const [dx, dy] of instruction ? offsets : shifts) {
+    } else if (instruction || blocked || (close && (local || pin.primary))) {
+      const candidates = instruction ? offsets : blocked ? aroundSymbol : shifts;
+      for (const [dx, dy] of candidates) {
         const candidate = {...origin, x: x + dx, y: y + dy};
         if (candidate.x >= left + 22 && candidate.x <= right - 22 && candidate.y >= top + 22 &&
             candidate.y <= bottom - 22 && !bounds.controls?.some(other => overlaps(candidate, other)) &&
             !slots.some(other => overlaps(candidate, other))) {
+          if (covers(candidate)) {
+            placed ??= candidate;
+            continue;
+          }
           if (instruction && obscures(candidate)) {
             placed ??= candidate;
             continue;
@@ -285,7 +297,7 @@ function arrange(items, selected, project, bounds, local, segments, compact = fa
         }
       }
     }
-    if (!placed && instruction && !compact) return arrange(items, selected, project, bounds, local, segments, true);
+    if (!placed && instruction && !compact) return arrange(items, selected, project, bounds, local, segments, symbols, true);
     if (placed) slots.push({...placed, tx, ty, pin, ids: [pin.id]});
     else if (close.pin.kind !== 'directions' && !(segments.length && close.pin.primary && pin.kind === 'grace'))
       close.ids.push(pin.id);
@@ -301,7 +313,21 @@ function button() {
   return el;
 }
 
-function connector(ctx, {tx, ty, x, y}) {
+function connector(ctx, {tx, ty, x, y}, symbols) {
+  // Stop the leader at the edge of a landmark instead of drawing over the artwork.
+  // 引线在地标边缘收笔，以免遮住建筑细节。
+  if (Math.hypot(x - tx, y - ty) < 2) return;
+  const dx = x - tx, dy = y - ty;
+  for (const box of symbols) {
+    const u = tx - box.x, v = ty - box.y;
+    if (Math.abs(u) >= box.w || Math.abs(v) >= box.h) continue;
+    const t = Math.min(dx ? (Math.sign(dx) * box.w - u) / dx : Infinity,
+      dy ? (Math.sign(dy) * box.h - v) / dy : Infinity);
+    if (t >= 1) return;
+    tx += dx * t;
+    ty += dy * t;
+    break;
+  }
   if (Math.hypot(x - tx, y - ty) < 2) return;
   ctx.beginPath();
   ctx.moveTo(tx, ty);
@@ -350,9 +376,9 @@ export function rulerLeft({left, right, bottom}, width, occupied, segments, half
 
 // Keep the original buttons when the camera moves so keyboard focus survives a repaint.
 // 移动视野时复用标记按钮，避免重绘丢失键盘焦点。
-export function drawPins(ctx, layer, items, selected, project, bounds, zoom, segments) {
-  const slots = arrange(items, selected, project, bounds, zoom >= 0.65, segments);
-  const occupied = slots.concat(bounds.controls ?? []);
+export function drawPins(ctx, layer, items, selected, project, bounds, zoom, segments, symbols = []) {
+  const slots = arrange(items, selected, project, bounds, zoom >= 0.65, segments, symbols);
+  const occupied = slots.concat(bounds.controls ?? [], symbols);
   const existing = new Map(Array.from(layer.children, el => [el.dataset.id, el]));
   // Measure all labels before the first button write. Reading a canvas font can flush pending styles.
   // 先测完所有地名再写按钮，避免测量文字时逐个触发样式重算。
@@ -372,7 +398,7 @@ export function drawPins(ctx, layer, items, selected, project, bounds, zoom, seg
     const show = (active || (pin.primary && !instruction)) && !box.crowded;
     if (show) occupied.push(box);
     slot.display = {active, number, endpoint, instruction, title, index, text, box, show};
-    connector(ctx, slot);
+    connector(ctx, slot, symbols);
   }
   for (const {pin, x, y, ids, display} of slots) {
     const {active, number, endpoint, instruction, title, index, text, box, show} = display;

@@ -29,7 +29,8 @@ for (const line of raw.toString('utf8').trimEnd().split(/\r?\n/)) {
   const key = area + '/' + path;
   assert(matched === true && Number.isSafeInteger(bytes) && bytes > 0 && /^[a-f0-9]{64}$/.test(sha256), key);
   if (area === 'atlas') {
-    assert(/^(?:(?:index|research|workbench)\.html|LICENSE|launch\.json|(?:player|core\/dist)\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:js|css))$/.test(path), key);
+    assert(path === 'player/map/places.webp' ||
+      /^(?:(?:index|research|workbench)\.html|LICENSE|launch\.json|(?:player|core\/dist)\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:js|css))$/.test(path), key);
   } else {
     assert(group === 'manifest' ? path === 'manifest.json' : path === 'objects/' + sha256 + '.bin', key);
   }

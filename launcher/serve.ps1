@@ -15,7 +15,7 @@ try { $hex = [BitConverter]::ToString($algorithm.ComputeHash($list)).Replace('-'
 finally { $algorithm.Dispose() }
 if ($hex -ne $ListDigest) { throw '文件清单已损坏，请重新解压到空目录。' }
 foreach ($line in [Text.Encoding]::ASCII.GetString($list).TrimEnd().Split([char]10)) {
-    if ($line -cnotmatch '^([a-f0-9]{64}) ((?:atlas|data)/(?:[A-Za-z0-9_-]+/)*(?:LICENSE|[A-Za-z0-9_-]+\.(?:html|css|js|bin|json)))$') {
+    if ($line -cnotmatch '^([a-f0-9]{64}) (atlas/player/map/places\.webp|(?:atlas|data)/(?:[A-Za-z0-9_-]+/)*(?:LICENSE|[A-Za-z0-9_-]+\.(?:html|css|js|bin|json)))$') {
         throw '文件清单有误，请重新解压到空目录。'
     }
     $name = $Matches[2]
@@ -113,6 +113,7 @@ $handler = {
             '.js'   { 'text/javascript; charset=utf-8' }
             '.html' { 'text/html; charset=utf-8' }
             '.css'  { 'text/css; charset=utf-8' }
+            '.webp' { 'image/webp' }
             '.json' { 'application/json' }
             '.bin'  { 'application/octet-stream' }
             default { 'text/plain; charset=utf-8' }

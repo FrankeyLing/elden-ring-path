@@ -77,11 +77,15 @@ export function grace(page, detail, origin, hint, progress, graces) {
   page.append(mark);
 }
 
-export function results(page, response, hint, origin) {
+export function results(page, response, hint, origin, places = []) {
   const {text, total, rows, offset} = response;
-  page.replaceChildren(...title(text, '搜索结果', total ? '共 ' + total + ' 项' : '没有找到匹配项，可以试试物品名或英文别名。'));
+  const counts = [total && '共 ' + total + ' 项', places.length && '地标 ' + places.length + ' 处'];
+  page.replaceChildren(...title(text, '搜索结果', counts.filter(Boolean).join(' · ') ||
+    '没有找到匹配项，可以试试物品名、地名或英文别名。'));
   if (origin?.site) page.prepend(node('p', departureLabel(origin), 'callout'));
   else if (origin) page.prepend(itinerary(origin, null, {edit: button('换起点', 'graces')}));
+  const placeRow = site => row(site.name, '地图定位 ›', planes[site.layer] + ' · ' + site.en, 'landmark', site.row);
+  for (const site of places) if (site.exact) page.append(placeRow(site));
   for (const {entry, field, label, form} of rows) {
     const info = entry.kind === 'grace' ? [hint(entry)] :
       form ? [form.en] : [entry.en, field === 'alias' ? '别名 · ' + label : ''];
@@ -91,6 +95,7 @@ export function results(page, response, hint, origin) {
     if (form) choice.dataset.form = form.name;
     page.append(choice);
   }
+  for (const site of places) if (!site.exact) page.append(placeRow(site));
   const turns = [];
   if (offset) turns.push(button('上一页', 'offset', Math.max(0, offset - 30)));
   if (total > offset + rows.length) turns.push(button('下一页', 'offset', offset + rows.length));

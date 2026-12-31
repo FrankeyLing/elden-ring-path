@@ -1,5 +1,6 @@
 import {createSession, historicalLocation, reverseTrip} from './session/index.js';
-import {createMap} from './map/index.js';
+import {createMap} from './map/index.js?places';
+import {findPlaces} from './map/places.js';
 import {routeRelief} from './map/sheets.js';
 import {request, report} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
@@ -8,13 +9,13 @@ import {aroundGrace, resume} from './views/directory.js';
 import * as next from './views/continuation.js';
 import {publicAddress, unavailable} from './views/share.js';
 import {classes} from './views/methods.js';
-import {records} from './views/records.js';
+import {records} from './views/records.js?places';
 import {resolveDraft} from './views/changes.js';
 import {guidance} from './views/landmarks.js';
 import {graceDirectory} from './views/graces.js';
 import {waypointPreview} from './views/comparison.js';
 import {bindPanel} from './views/layout.js';
-import * as ui from './views/panel.js';
+import * as ui from './views/panel.js?places';
 
 const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
@@ -245,8 +246,15 @@ async function explore(location, view, layer, task) {
     resume(page, progress.lastTrip(), progress.name);
   } else {
     const results = await request('search', {text: view.query, offset: view.step ?? 0});
-    if (task === revision) ui.results(page, results, graces.hint, start);
+    if (task === revision) {
+      const places = results.offset ? [] : findPlaces(view.query, worldState(location));
+      ui.results(page, results, graces.hint, start, places);
+    }
   }
+}
+
+function worldState(location) {
+  return {crater: location.world === 'crater', ashen: progress.opened().includes('flag:13000800')};
 }
 
 function gracePins() {
@@ -708,6 +716,7 @@ async function render(entry, retain = false) {
   const task = ++revision;
   const {location, view} = entry;
   progress.selectTrip(location);
+  map.setWorld(worldState(location));
   if (!retain) map.setRelief({world: location.world, grace: location.destination ?? location.origin});
   $('swap').hidden = true;
   $('clearTrip').hidden = !['explore', 'graces', 'guide', 'march'].includes(location.page) ||
@@ -717,7 +726,7 @@ async function render(entry, retain = false) {
   clearTimeout(scrollTimer);
   const picking = location.page === 'graces';
   input.value = (picking ? view.term : view.query) ?? '';
-  input.placeholder = picking ? '按名称查找赐福' : '搜索物品或赐福';
+  input.placeholder = picking ? '按名称查找赐福' : '搜索物品、赐福或地标';
   input.setAttribute('aria-label', picking ? '按名称查找赐福' : '搜索物品、装备或赐福');
   const labels = {nearby: '接着找', chain: '接续路线', shared: '原路线', classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
   $('caption').textContent = labels[location.page] ?? (location.itemId && location.fromSite ? '本次行程' : location.itemId ? '领取地点' : view.query ? '查询' : '探索');
@@ -1032,6 +1041,23 @@ async function act(action, id, element) {
     case 'collapse': return sheet.change('closed');
     case 'back': return session.canGoBack ? session.back() : visit(home, {}, true);
     case 'retry': return render(map.camera()?.manual ? session.remember({camera: map.camera()}) : session.current);
+    case 'landmark': {
+      const place = findPlaces(view.query, worldState(target)).find(site => site.row === Number(id));
+      if (!place) return;
+      const task = ++revision;
+      const start = await departurePoint(target);
+      if (task !== revision) return;
+      await setPlane(place.layer);
+      if (task !== revision) return;
+      keepingGuide = false;
+      map.setLines([]);
+      map.setRelief({world: target.world, grace: target.origin});
+      showDeparture(start);
+      if ($('panel').offsetWidth === $('map').clientWidth) sheet.change('summary');
+      map.focusPlace(place);
+      session.remember({camera: map.camera()});
+      return;
+    }
     case 'query': return search(id);
     case 'offset': return search(view.query, Number(id), true);
     case 'sites': return render(session.remember({step: Number(id), previewId: undefined, scrollTop: 0}));
@@ -1188,7 +1214,7 @@ input.form.addEventListener('submit', async event => {
   if (composing || event.isComposing) return;
   clearTimeout(searchTimer);
   await search(input.value, 0, !!session.current.view.query);
-  page.querySelector('.grace-row [data-action="origin"]:enabled, [data-action="item"], .grace-choice')?.closest('button')?.focus();
+  page.querySelector('.grace-row [data-action="origin"]:enabled, [data-action="item"], [data-action="landmark"], .grace-choice')?.closest('button')?.focus();
 });
 page.addEventListener('scroll', () => {
   if (!session) return;

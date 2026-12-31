@@ -135,6 +135,38 @@
 }
 .erm-pin:is(.erm-named,:hover,:focus-visible) .erm-label { display: block; }
 
+.erm-place {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  box-sizing: border-box;
+  padding: 0 22px 0 12px;
+  color: #fff7e2;
+  font: 500 17px/1.85 "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
+  letter-spacing: .06em;
+  text-shadow: 0 1px 2px #120f0b, 0 0 5px #231809;
+  background: linear-gradient(90deg, #211a1290, #271e16eb 12%, #302417c9 75%, transparent);
+}
+.erm-place[data-side="left"] {
+  text-align: right;
+  padding: 0 12px 0 22px;
+  background: linear-gradient(-90deg, #211a1290, #271e16eb 12%, #302417c9 75%, transparent);
+}
+.erm-place::before {
+  content: "";
+  position: absolute;
+  left: var(--aim-x);
+  top: var(--aim-y);
+  width: 2em;
+  height: 2em;
+  border: 1px solid #fff7dc;
+  border-radius: 50%;
+  outline: 1px solid #fff7dca6;
+  outline-offset: 3px;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 4px #201508, inset 0 0 4px #201508;
+}
+
 .erm-compass, .erm-tools {
   position: absolute;
   right: calc(var(--erm-right) + 12px);

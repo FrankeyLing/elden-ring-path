@@ -5,7 +5,7 @@ if (params.has('review')) {
 } else {
   // Start one shared worker while the browser loads the map controls.
   // 浏览器加载地图控件时，所有请求共用的后台线程就可以开始读取地图。
-  const player = import('./main.js');
+  const player = import('./main.js?places');
   try {
     const [ui, map] = await Promise.all([player, import('./platform/client.js').then(client => client.openMap())]);
     await ui.start(map);
