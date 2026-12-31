@@ -108,8 +108,11 @@ export async function selectedFootpaths(edition, network, scope) {
     const { walk } = await buildPaths(edition, network, scope, tracks);
     // Read a landmark track only for an approved junction on this exact approach.
     // 只有已核准接续的地标才需要读取相应轨迹。
-    async function meetTrail(roads, grace, ref, side) {
-        if (!ref.join || ref.part !== 0 || roads.some(road => road.conditions?.length))
+    async function meetTrail(roads, grace, ref, side, fulfilled) {
+        // An approach can shorten a walk only after the player has confirmed its conditions.
+        // 只有玩家确认沿途条件后，才能从取物点在岔口转向，省去折返赐福的路段。
+        const missing = (id) => !fulfilled?.has(id);
+        if (!ref.join || ref.part !== 0 || roads.some(road => road.conditions?.some(missing)))
             return;
         const spans = roads.filter(road => road.segment || network.byId(road.id));
         const segment = spans[0]?.segment;
@@ -123,7 +126,7 @@ export async function selectedFootpaths(edition, network, scope) {
             return;
         for (const id of [routeId, ref.routeId]) {
             const { terrain, gates } = network.requirements(id);
-            if (terrain || gates.length || network.mayDivert(id))
+            if (terrain || gates.some(missing) || network.mayDivert(id, fulfilled))
                 return;
         }
         let trail = tracks.get(ref.routeId);
@@ -146,6 +149,10 @@ export async function selectedFootpaths(edition, network, scope) {
         if (fork !== stop.point)
             segments.push({ origin, routeId: ref.routeId, first: fork, last: stop.point });
         const ordered = leaving ? segments : segments.reverse().map(s => ({ ...s, first: s.last, last: s.first }));
+        for (const step of ordered) {
+            if (network.requirements(step.routeId, [step.first, step.last]).gates.some(missing))
+                return;
+        }
         return { segments: ordered, start: trail.stops[0].position, position: stop.position };
     }
     return { walk, tracks, meetTrail };

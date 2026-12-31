@@ -472,7 +472,9 @@ function buildNetwork(book, version, graces, policy, city, phase) {
     }
     const switches = (book.waypoints?.switches ?? []).map(({ flag, claim }) => ({ flag, claim }));
     return { switches, unavailable, rules, solve, approaches, walkingOrigins, walkingRange, range, preview, inspect, requirements, checkThresholds, pending, direct,
-        mayDivert: (id) => thresholds.has(id) || diversions.has(id),
+        // One-way drops always need a detour. Confirmed doors can share the original approach.
+        // 单向落差必须查找绕路。沿线的门都已确认打开后，才可在原支路上转向。
+        mayDivert: (id, fulfilled) => diversions.has(id) || !!thresholds.get(id)?.some(([flag]) => !fulfilled?.has(flag)),
         returnVia: (id) => returnsVia.get(id),
         walkingEdges: (world) => planners(world).entries.values(),
         byId: (id) => walks.get(id),
