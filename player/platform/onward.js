@@ -207,7 +207,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
     const place = leaving ? 0 : points.length - 1;
     const grace = points[place];
     const join = ref?.join && grace.position?.layer === layer
-      ? await meetTrail(path.roads, grace.id, ref, key) : null;
+      ? await meetTrail(path.roads, grace.id, ref, key, permissions) : null;
     if (!join) return {preview: legs(path)};
     const preview = join.segments.map((part, i, all) => ({
       part: pickupPart(part, tracks, catalog, sites, assets, i + 1 < all.length),
