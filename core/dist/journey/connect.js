@@ -39,6 +39,24 @@ export async function readTrack(edition, id, origin, signal) {
     const proof = await edition.connection(id, origin, signal);
     return track(route, proof);
 }
+// A local outlet begins at a fork below a drop and ends at the same grace.
+// It borrows the original map frame, never the right to reverse the pickup.
+// 原路落差下方的岔口可以接回同一赐福。出口沿用原图坐标，但不授予原路折返许可。
+export function pickupOutlet(parent) {
+    const outlet = parent.trace.outlet;
+    if (outlet === undefined)
+        return;
+    const { trace, evidence } = outlet;
+    check(!trace.outlet && trace.id === parent.trace.id + '-exit' && label(trace.origin) &&
+        trace.origin === parent.trace.origin && !trace.receipt?.crossMap && !parent.trace.receipt?.crossMap &&
+        !trace.receipt?.approachOnly && !evidence.canDepart && trace.guide?.steps.length, 'invalid pickup outlet');
+    const exit = track(trace, evidence);
+    const aligned = (a, b) => a.key && a.key === b.key && a.position.every((n, i) => n === b.position[i]);
+    const grace = parent.stops[0];
+    check(exit.length > 0 && aligned(exit.stops.at(-1), grace) && !aligned(exit.stops[0], grace) &&
+        exit.stops[0].key && exit.stops.every(p => !p.key || parent.stops.some(stop => aligned(p, stop))), 'unbound pickup outlet');
+    return { ...exit, projectionAnchor: grace.position };
+}
 export function reverseStep({ evidence, stops }, index) {
     const p = stops[index];
     const link = p.point === 0 ? evidence.links[p.part - 1] : undefined;
