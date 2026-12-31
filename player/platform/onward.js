@@ -65,16 +65,18 @@ function approaches(start, end, directory, network) {
   const sites = end ? [start, end] : [start];
   const {origin, routeId} = start.access;
   if (end && routeId === end.access.routeId) return sites;
-  const shared = end && origin === end.access.origin &&
+  const sameOrigin = end && origin === end.access.origin;
+  const group = sameOrigin ? network.sharedPaths?.(origin, routeId, end.access.routeId) : undefined;
+  const shared = sameOrigin && !group &&
     sites.some(site => site.access.level === 'walk' && network.mayDivert(site.access.routeId));
   const via = network.returnVia(routeId);
-  if (!shared && !via) return sites;
+  if (!group && !shared && !via) return sites;
   const seen = new Set(sites.map(s => s.access.routeId));
   for (const site of directory.approaches(origin)) {
     const id = site.access.routeId;
     if (site.access.level !== 'walk' || site.access.origin !== origin || site.position.layer !== start.position.layer ||
         seen.has(id) || network.unavailable(origin, id)) continue;
-    if (!via?.has(id) && !(shared && network.mayDivert(id))) continue;
+    if (!via?.has(id) && !(group ? group.has(id) : shared && network.mayDivert(id))) continue;
     seen.add(id);
     sites.push(site);
   }

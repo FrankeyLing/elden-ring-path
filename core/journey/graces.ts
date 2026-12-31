@@ -18,6 +18,7 @@ type WalkBook = Readonly<{
     thresholds?: Record<string, Threshold[]>;
     oneWay?: string[];
     returnVia?: Record<string, string[]>;
+    sharedPaths?: SharedPaths;
   };
   snapshotId: string;
   rulesVersion: string;
@@ -58,7 +59,37 @@ function restrictions(source: Policy | null, book: WalkBook, known: Set<string>)
 }
 
 type Edition = Pick<JourneyQuery['version'], 'snapshotId' | 'rulesVersion'>;
-type Network = ReturnType<typeof buildNetwork> & {forCycle(opened?: Iterable<string>): Network};
+type SharedPaths = Record<string, {keys: string[]; paths: number[][]}>;
+
+// Each endpoint contributes a list of candidate tracks. The normal planner still
+// checks the direction, conditions and exact ground anchor at every turn.
+// 两端各提供一份候选路线。规划器仍逐段核对方向、门禁和转向处的地面锚点。
+function sharedPaths(groups: SharedPaths | undefined, graces: Set<string>) {
+  const index = new Map<string, Map<string, string[]>>();
+  check(groups === undefined || (groups && typeof groups === 'object' && !Array.isArray(groups)), 'shared walks');
+  for (const [origin, entry] of Object.entries(groups ?? {})) {
+    check(entry && typeof entry === 'object' && !Array.isArray(entry), 'shared group');
+    const {keys, paths} = entry;
+    check(graces.has(origin) && Array.isArray(keys) && keys.length && keys.every(label)
+      && new Set(keys).size === keys.length && Array.isArray(paths) && paths.length === keys.length, 'shared group');
+    const group = new Map<string, string[]>();
+    for (const [i, refs] of paths.entries()) {
+      check(Array.isArray(refs) && refs.every((n, j) => Number.isSafeInteger(n) && n >= 0 && n < keys.length
+        && n !== i && (!j || n > refs[j - 1]!)), 'shared path');
+      group.set(keys[i]!, refs.map(n => keys[n]!));
+    }
+    index.set(origin, group);
+  }
+  return (origin: string, start: string, end: string) => {
+    const group = index.get(origin), a = group?.get(start), b = group?.get(end);
+    return a && b ? new Set([...a, ...b]) : undefined;
+  };
+}
+
+type Network = ReturnType<typeof buildNetwork> & {
+  sharedPaths: ReturnType<typeof sharedPaths>;
+  forCycle(opened?: Iterable<string>): Network;
+};
 
 // A saved gate can predate the transition. Keep the record but give the completed change priority.
 // 开门记录可能早于灰城转场。保留原记录，按已完成的转场确定当前王城。
@@ -113,8 +144,9 @@ type Phase = City['ashen'];
 export function graceNetwork(book: WalkBook, version: Edition, ids: Iterable<string>, policy: Policy | null): Network {
   const graces = new Set(ids);
   const city = capitalPhases(book.waypoints, graces);
+  const paths = sharedPaths(book.restrictions?.sharedPaths, graces);
   const create = (phase?: Phase): Network =>
-    ({...buildNetwork(book, version, graces, policy, city, phase), forCycle});
+    ({...buildNetwork(book, version, graces, policy, city, phase), sharedPaths: paths, forCycle});
   const original = create();
   let active: {phase: Phase; graph: Network} | undefined;
   // Retain the historical index for shared links and at most one confirmed cycle.
