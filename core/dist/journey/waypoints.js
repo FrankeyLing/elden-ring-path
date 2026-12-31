@@ -1,15 +1,25 @@
 import { check, label } from './contract.js';
 import { createPlanner } from './solve.js';
+function validMark(mark) {
+    return mark && label(mark.routeId) && label(mark.landmark) && label(mark.anchor)
+        && Number.isSafeInteger(mark.part) && mark.part >= 0
+        && Number.isSafeInteger(mark.point) && mark.point > 0;
+}
 function validateTrails(trails, bothLocated) {
     check(bothLocated && trails && typeof trails === 'object' && (trails.before || trails.after)
         && Object.keys(trails).every(side => side === 'before' || side === 'after'), 'direction trails');
     check(!(trails.before?.throughText && trails.after?.throughText), 'ambiguous through directions');
-    for (const trail of Object.values(trails)) {
-        check(trail && label(trail.routeId) && label(trail.landmark) && label(trail.anchor)
-            && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText))
-            && (!Object.hasOwn(trail, 'join') || (trail.join === true && !trail.throughText && trail.part === 0))
-            && Number.isSafeInteger(trail.part) && trail.part >= 0
-            && Number.isSafeInteger(trail.point) && trail.point > 0, 'trail endpoint');
+    for (const [side, trail] of Object.entries(trails)) {
+        check(validMark(trail) && (!Object.hasOwn(trail, 'throughText') || label(trail.throughText)), 'trail endpoint');
+        const extended = Object.hasOwn(trail, 'prefix');
+        if (extended) {
+            const prefix = trail.prefix;
+            check(side === 'after' && trail.join === true && trail.part > 0 && prefix && validMark(prefix)
+                && prefix.part === 0 && prefix.routeId !== trail.routeId && Object.keys(prefix).length === 5, 'join prefix');
+        }
+        if (Object.hasOwn(trail, 'join')) {
+            check(trail.join === true && !trail.throughText && (extended || trail.part === 0), 'trail endpoint');
+        }
     }
 }
 // A pickup beyond a grace can already use its approach. Only draw the spur when

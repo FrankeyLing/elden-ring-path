@@ -106,13 +106,31 @@ export async function openFootpaths(edition, layer, world, signal) {
 export async function selectedFootpaths(edition, network, scope) {
     const tracks = new Map();
     const { walk } = await buildPaths(edition, network, scope, tracks);
+    async function approachTrack(id, origin) {
+        const track = tracks.get(id);
+        if (track)
+            return track;
+        try {
+            const loaded = await readTrack(edition, id, origin, scope.signal);
+            tracks.set(id, loaded);
+            return loaded;
+        }
+        catch (error) {
+            if (error instanceof ResourceError && error.code === 'missing' && !scope.signal?.aborted)
+                return;
+            throw error;
+        }
+    }
     // Read a landmark track only for an approved junction on this exact approach.
     // 只有已核准接续的地标才需要读取相应轨迹。
     async function meetTrail(roads, grace, ref, side, fulfilled) {
         // An approach can shorten a walk only after the player has confirmed its conditions.
         // 只有玩家确认沿途条件后，才能从取物点在岔口转向，省去折返赐福的路段。
         const missing = (id) => !fulfilled?.has(id);
-        if (!ref.join || ref.part !== 0 || roads.some(road => road.conditions?.some(missing)))
+        if (!ref.join || ref.throughText || roads.some(road => road.conditions?.some(missing)))
+            return;
+        const prefix = ref.prefix;
+        if (prefix ? side !== 'after' || prefix.part !== 0 || ref.part <= 0 : ref.part !== 0)
             return;
         const spans = roads.filter(road => road.segment || network.byId(road.id));
         const segment = spans[0]?.segment;
@@ -124,30 +142,32 @@ export async function selectedFootpaths(edition, network, scope) {
         const leaving = side === 'before';
         if (first !== (leaving ? end : 0) || last !== (leaving ? 0 : end))
             return;
-        for (const id of [routeId, ref.routeId]) {
+        const ids = [routeId, ref.routeId];
+        if (prefix)
+            ids.push(prefix.routeId);
+        for (const id of ids) {
             const { terrain, gates } = network.requirements(id);
-            if (terrain || gates.some(missing) || network.mayDivert(id, fulfilled))
+            const strict = prefix && id !== routeId;
+            if (terrain || (strict ? gates.length : gates.some(missing))
+                || network.mayDivert(id, strict ? undefined : fulfilled))
                 return;
         }
-        let trail = tracks.get(ref.routeId);
-        if (!trail) {
-            try {
-                trail = await readTrack(edition, ref.routeId, origin, scope.signal);
-            }
-            catch (error) {
-                if (error instanceof ResourceError && error.code === 'missing' && !scope.signal?.aborted)
-                    return;
-                throw error;
-            }
-            tracks.set(ref.routeId, trail);
-        }
+        const trail = await approachTrack(ref.routeId, origin);
+        if (!trail)
+            return;
+        const ground = prefix ? await approachTrack(prefix.routeId, origin) : trail;
+        if (!ground || (prefix && !extendsGround(trail, ground, prefix.point)))
+            return;
+        if (prefix)
+            trailStop(ground, prefix, true);
         const stop = trailStop(trail, ref, !leaving);
-        const fork = sharedFork(pickup, trail, stop.point);
+        const index = prefix ? trail.stops.indexOf(stop) : stop.point;
+        const fork = sharedFork(pickup, ground, prefix?.point ?? index);
         if (fork === undefined)
             return;
         const segments = [{ origin, routeId, first: end, last: fork }];
-        if (fork !== stop.point)
-            segments.push({ origin, routeId: ref.routeId, first: fork, last: stop.point });
+        if (fork !== index)
+            segments.push({ origin, routeId: ref.routeId, first: fork, last: index });
         const ordered = leaving ? segments : segments.reverse().map(s => ({ ...s, first: s.last, last: s.first }));
         for (const step of ordered) {
             if (network.requirements(step.routeId, [step.first, step.last]).gates.some(missing))
@@ -156,6 +176,27 @@ export async function selectedFootpaths(edition, network, scope) {
         return { segments: ordered, start: trail.stops[0].position, position: stop.position };
     }
     return { walk, tracks, meetTrail };
+}
+// Only the first floor may supply a fork. Keep each later transfer in the selected span.
+// 只在第一段实测地面查找岔口，后续攀爬和乘梯动作全部留在截取的路线中。
+function extendsGround({ trace, evidence, stops }, ground, point) {
+    const { parts, links } = evidence;
+    const first = parts[0];
+    const actions = trace.guide?.steps.filter(step => step[7]);
+    return ground.stops.length === point + 1 && first.anchors.length === point + 1
+        && first.floor === ground.evidence.parts[0].floor && evidence.canDepart
+        && parts.every(part => part.reverse && part.floor === first.floor)
+        && !trace.receipt?.crossMap && !trace.receipt?.bridgeStop && !trace.receipt?.approachOnly
+        && trace.parts.every(part => !part.frame)
+        && links.length > 0 && actions?.length === links.length
+        && links.every((link, i) => {
+            const action = actions[i];
+            return link.forward && link.reverse && link.offsetY === undefined
+                && link.meters === 0 && Math.abs(link.rise) > 2 && (link.kind === 'ladder' || link.kind === 'paired_lift')
+                && action[7] === '衔接' && action[0] === i && action[1] === parts[i].anchors.length - 1 && action[2] === i;
+        })
+        && ground.stops.every((p, i) => p.key === stops[i].key
+            && p.position.every((v, j) => v === stops[i].position[j]));
 }
 // A later crossing is not a shared approach. Stop at the first unmatched ground anchor.
 // 途中再次相交不能算作共用的起步段。遇到首个不一致的地面锚点就停止。

@@ -8,6 +8,11 @@ const step = { title: '跨到对面的落脚点', label: '短跨步',
 const lift = (link) => link.kind === 'event_lift' || link.kind === 'paired_lift';
 function returnCue(origin, link, [x, , z], [u, , v]) {
     const span = Math.hypot(u - x, v - z);
+    if (link.kind === 'stone_steps' && link.rise > 3 && span > 11) {
+        return { title: '沿洞底向南上坡', label: '洞底缓坡',
+            detail: '沿洞底向东南走约 2 米，右转后向南上坡约 10 米。',
+            lost: '如果已经走到山崖上，请回到下方的洞口。' };
+    }
     if (link.kind === 'encounter_gate') {
         return { title: '穿过战场入口', label: '战场入口',
             detail: '确认本周目已击败这处战场的首领。等联机雾墙消失后，从门洞中央走回战场。',
@@ -46,9 +51,22 @@ function returnCue(origin, link, [x, , z], [u, , v]) {
     }
     return link.kind === 'native_transfer' ? step : boundary;
 }
+// Follow the surveyed cave floor back uphill. No single jump covers this distance.
+// 沿实测洞底逐步上坡，这段距离不能一次跳过。
+function caveSlope(gap, from, to) {
+    const { footholds } = gap;
+    if (!footholds || footholds.length !== 30 || !to.every((n, i) => footholds.at(-1)?.[i] === n))
+        return false;
+    return footholds.every((p, i) => {
+        const prev = i ? footholds[i - 1] : from;
+        const run = Math.hypot(p[0] - prev[0], p[2] - prev[2]);
+        const drop = prev[1] - p[1];
+        return p.length === 3 && p.every(Number.isFinite) && run > .38 && run < .42 && drop > .06 && drop < .19;
+    });
+}
 // A reverse transfer starts at the opposite landing, in the opposite height frame.
 // 反向过界时从另一侧落脚点出发，实际高差和地图高度基准差都要反号。
-function returnLink(track, index) {
+function returnLink(track, index, gap) {
     const { trace, evidence } = track;
     const link = evidence.links[index];
     // A reviewed climb and a short step have different height limits in the same local frame.
@@ -61,9 +79,11 @@ function returnLink(track, index) {
     // 第二处岩沿要单独核对跳跃方向和距离，不能沿用第一处的返程许可。
     const ledge = link.kind === 'stone_steps' && link.rise > 0 && link.rise <= 1.2 && span > 2.5 && span <= 3;
     const doorway = link.kind === 'stone_steps' && Math.abs(link.rise) <= .31 && span > 0 && span <= 2.1;
+    const slope = link.kind === 'stone_steps' && link.rise < -3 && link.rise >= -3.5 &&
+        span > 11 && span < 12 && caveSlope(gap, from, to);
     const arena = link.kind === 'encounter_gate' && Math.abs(link.rise) <= .2 && span > 0 && span <= 2.25;
     const action = vertical ? Math.abs(link.rise) > 2 :
-        ledge || doorway || arena || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
+        ledge || doorway || slope || arena || (link.kind === 'native_transfer' && Math.abs(link.rise) <= 1);
     const local = action && link.offsetY === undefined && link.meters === 0 &&
         !trace.receipt?.crossMap && !trace.parts[index].frame &&
         !trace.parts[index + 1].frame && evidence.parts[index].floor === evidence.parts[index + 1].floor;
@@ -189,11 +209,19 @@ export function pickupSpan(track, first, last) {
         rows.at(-1).push(stop);
     }
     const parts = rows.map(row => ({ ...trace.parts[row[0].part], points: row.map(s => s.position) }));
-    const travel = reverse ? links.map((_, i) => returnLink(track, b - 1 - i)) : links;
+    const travel = reverse ? links.map((_, i) => returnLink(track, b - 1 - i, gaps.at(-1 - i))) : links;
     const turns = reverse ? travel.map((link, i) => returnCue(trace.origin, link, parts[i].points.at(-1), parts[i + 1].points[0])) : undefined;
     const receipt = { start: stops[first].position, end: stops[last].position,
         ...(trace.receipt.crossMap ? { crossMap: true } : {}),
-        gaps: turns ? turns.map((turn, i) => ({ reason: travel[i].kind, detail: turn.detail })) : gaps };
+        gaps: turns ? turns.map((turn, i) => {
+            const gap = gaps.at(-1 - i);
+            const { footholds } = gap;
+            // The last foothold becomes the start. Restore the original departure at the other end.
+            // 原来的最后一个落脚点变为起点，末端补上原来的出发点。
+            const back = footholds && footholds.length > 1
+                ? [...footholds.slice(0, -1).reverse(), parts[i + 1].points[0]] : undefined;
+            return { reason: gap.reason, detail: turn.detail, ...(back && { footholds: back }) };
+        }) : gaps };
     return { id: trace.id, origin: trace.origin, parts, receipt, links: travel,
         guide: clippedGuide(trace, rows, travel, turns) };
 }
