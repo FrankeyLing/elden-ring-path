@@ -1,8 +1,9 @@
 import {academyKey, entranceFor, gapApproach, passagePrompt} from '../platform/passages.js';
-import {trailView} from './geometry.js';
+import {trailView} from './geometry.js?well148_1_1';
 import {actions, button, node} from './elements.js?route148_1';
 
 const locations = new WeakMap();
+const summaries = new WeakMap();
 
 function indicate(control, selected) {
   const {caption, label} = locations.get(control);
@@ -46,10 +47,19 @@ export function waypointPreview({page, map, setPlane, readTrail, world}) {
     show();
   }
 
-  function showGaps(block, {pins, lines}) {
+  function showGaps(block, {pins, lines, passages}) {
+    summaries.get(block)?.(passages?.size ?? 0);
     // Rows follow the itinerary, including legs without a map marker.
     // 列表按行程排列，没有地图标记的路段也保留原来的行号。
     const rows = block.querySelector('ol').children;
+    for (const [index, passage] of passages ?? []) {
+      const row = rows[index];
+      if (row?.dataset.leg !== String(index)) continue;
+      const [before, after] = row.querySelectorAll('.trail-note');
+      const {from, to} = passage.steps[0].leg;
+      if (before) before.textContent = from + ' → ' + to + ' · 步行约 ' + Math.round(passage.elevation.meters) + ' 米';
+      if (after) after.hidden = true;
+    }
     for (const pin of pins) {
       if (!pin.gap) continue;
       const row = rows[pin.gap.index];
@@ -355,13 +365,21 @@ function waypoints(page, points, crossing, progress) {
     const walks = legs.filter(point => point.walk).length;
     const mixed = legs.filter(point => point.trails).length;
     const instructions = legs.filter(point => point.directions && !point.trails).length;
-    const summary = [walks && walks + ' 段可跟线走', mixed && mixed + ' 段有实线和文字路标',
-      instructions && instructions + ' 段按文字走', missing && missing + ' 段缺少走法'].filter(Boolean);
-    block.append(node('small', summary.join(' · '), 'passage-summary'));
+    const summary = node('small', '', 'passage-summary');
     const key = node('div', '', 'passage-key');
     if (walks || mixed) key.append(node('span', '沿金色实线走', 'passage-walk'));
-    if (instructions || mixed) key.append(node('span', '点编号看走法，虚线仅示方向', 'passage-text'));
-    block.append(key, node('div', '', 'profile-slot'));
+    const legend = node('span', '点编号看走法，虚线仅示方向', 'passage-text');
+    if (instructions || mixed) key.append(legend);
+    function describe(surveyed) {
+      const partial = mixed - surveyed;
+      summary.textContent = [walks && walks + ' 段可跟线走', surveyed && surveyed + ' 段可逐步查看',
+        partial && partial + ' 段有实线和文字路标', instructions && instructions + ' 段按文字走',
+        missing && missing + ' 段缺少走法'].filter(Boolean).join(' · ');
+      legend.hidden = !partial && !instructions;
+    }
+    describe(0);
+    if (mixed) summaries.set(block, describe);
+    block.append(summary, key, node('div', '', 'profile-slot'));
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     const switches = new Map();
     for (const point of legs) if (point.switch) switches.set(point.switch.flag, point.switch);

@@ -1,13 +1,13 @@
 import {anchorValue} from '../views/landmarks.js';
-import {displayPart} from '../views/geometry.js';
+import {displayPart} from '../views/geometry.js?well148_1_1';
 import {openEdition, webSource} from '../../core/dist/release/index.js';
 import {graceNetwork, journeyCatalog, loadPath, planPickup, readLeg, readTrack, trailStop, travelBlock} from '../../core/dist/journey/index.js';
 import {createCatalog, recordId} from '../../core/dist/catalog/index.js';
 
 import {academyPassage} from './passages.js';
 import {directoryFor} from './directory.js';
-import {departureSite, directGateHints, gateStatus, onward} from './onward.js';
-import {createConnections} from './connections.js';
+import {departureSite, directGateHints, gateStatus, onward} from './onward.js?well148_1_1';
+import {createConnections} from './connections.js?well148_1_1';
 import {openShare, previewReasons, sharePayload} from './sharing.js';
 import {legacyEntry, prepareLegacy, validSequence} from './legacy.js';
 import {indexFeatured, listPlaces, localAccess, searchLimit, stagesFor} from './places.js';

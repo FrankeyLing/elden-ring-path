@@ -1,6 +1,6 @@
 import {gateLabels, pickupSpan, selectedFootpaths, shorterCrossing} from '../../core/dist/journey/index.js';
 import {tripChecks} from './passages.js';
-import {displayPart, mapProjection, projectionAnchor} from '../views/geometry.js';
+import {displayPart, mapProjection, projectionAnchor} from '../views/geometry.js?well148_1_1';
 
 const labels = new Map(gateLabels());
 const allGates = new Set(labels.keys());

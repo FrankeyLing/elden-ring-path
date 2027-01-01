@@ -1,4 +1,4 @@
-import {elevationData, trailView} from './geometry.js';
+import {elevationData, trailView} from './geometry.js?well148_1_1';
 import {heightFrame} from './height-frame.js';
 
 function reference(place, heights) {
@@ -139,7 +139,7 @@ function join(chart, span) {
 // Index previews by the original edge object. A failed read must leave a gap
 // at that edge even when later sections of the itinerary loaded successfully.
 // 按行程里的原路段找预览。即使后面的轨迹已经载入，读取失败的位置也必须留空。
-export function itineraryProfiles(points, loaded, heights) {
+export function itineraryProfiles(points, loaded, heights, passages) {
   if (!points.length) return [];
   const charts = [];
   let span = stretch(points[0]);
@@ -178,7 +178,31 @@ export function itineraryProfiles(points, loaded, heights) {
     const measured = elevationData([{trace, section: {kind: 'walk'}}]);
     if (!measured) return;
     const {tip, steps} = approachSteps(place, trail, trace, measured, reverse, heights, index);
-    if (reverse) finish(tip, gap, text);
+    const passage = reverse && passages?.get(index);
+    if (passage && span.steps.at(-1)?.leg?.index === index && steps[0].leg) {
+      // At each shared landing, show the outgoing instruction once and retain the incoming highlight.
+      // 每处交接点只提示一次接下来的走法，前一步仍高亮到达这里的路线。
+      const first = span.steps.length - span.steps.at(-1).leg.count;
+      const incoming = span.steps.pop();
+      span.stops.pop();
+      const middle = passage.steps.map(step => ({...step}));
+      middle[0] = {...middle[0], incoming, passage: index, requires: text.requires};
+      append(span, passage.elevation, middle);
+      const landing = span.steps.pop();
+      span.stops.pop();
+      steps[0] = {...steps[0], incoming: landing, hint: landing.hint, level: landing.level};
+
+      // Number the entire leg once, including the approach and the walk beyond the door.
+      // 从出发赐福到下一处赐福连续编号，下井和穿门时不重新计数。
+      const connected = [...span.steps.slice(first), ...steps];
+      const leg = {index, from: incoming.leg.from, to: steps[0].leg.to, count: connected.length,
+        lines: [...incoming.leg.lines, ...passage.lines, ...steps[0].leg.lines], shortcut: middle[0].leg.shortcut};
+      for (const [n, step] of connected.entries()) {
+        step.leg = leg;
+        step.number = n + 1;
+        if (step.incoming) Object.assign(step.incoming, {leg, number: step.number});
+      }
+    } else if (reverse) finish(tip, gap, text);
     append(span, measured, steps, reverse);
     anchor(reverse ? place : tip);
     return true;

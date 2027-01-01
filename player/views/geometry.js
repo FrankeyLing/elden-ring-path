@@ -1,4 +1,5 @@
 import {anchor} from './landmarks.js';
+import {well} from './well.js?well148_1_1';
 import {returnPlan} from '../map/marks.js';
 import {atlasOffset} from '../../core/dist/catalog/atlas.js';
 import {gateFor} from '../../core/dist/journey/index.js';
@@ -159,10 +160,44 @@ export function trailView(place, trail, route) {
   return {lines, position: {layer: last.layer, point: last.points.at(-1)}};
 }
 
+// A surveyed passage fills only the interval between two verified trail tips.
+// 两端的衔接轨迹都核对成功后，才用实测通道填入中间一段。
+function surveyedPassage(survey, from, to, loaded, start, end) {
+  const {before, after} = from.trails ?? {};
+  if (from.id !== survey.from || to.id !== survey.to || before?.anchor !== survey.entry ||
+      after?.anchor !== survey.exit || start.position?.layer !== 'M00' || end.position?.layer !== 'M00') return;
+  const tips = [before, after].map(t => loaded.get(t)?.parts[t.part]?.points[t.point]);
+  const first = survey.parts[0][0], last = survey.parts.at(-1).at(-1);
+  const same = (p, q) => p?.length === 3 && p.every((v, i) => v === q[i]);
+  if (!same(tips[0], first) || !same(tips[1], last)) return;
+
+  // Grace pins are rounded independently. Reject a mismatched map frame instead of stretching the path.
+  // 两端赐福分别取整。投影偏差超过取整范围时，保留原有路标，避免拉伸轨迹。
+  const frames = [start, end].map(({position}, i) => ({
+    layer: position.layer, point: mapProjection(position, tips[i])([0, 0, 0]),
+  }));
+  if (frames[0].point.some((v, i) => Math.abs(v - frames[1].point[i]) > 0.11)) return;
+  const parts = survey.parts.map((points, i) => ({points, frame: i === survey.parts.length - 1 ? frames[1] : frames[0]}));
+  const steps = survey.stops.map(([part, point, level, title, hint, next]) => {
+    const ladder = part + 1 < parts.length && point === parts[part].points.length - 1;
+    return [part, point, level, title, hint, next, undefined, ladder ? '衔接' : undefined];
+  });
+  const guide = {steps, levels: survey.levels, labels: steps.map(step => step[3])};
+  const trace = {id: survey.id, parts, guide, projectionAnchor: first};
+  const view = walkView(trace, {origin: start, site: end});
+  const elevation = elevationData([{trace, section: {kind: 'walk'}}]);
+  const leg = {from: start.name, to: end.name, lines: view.lines, count: steps.length, shortcut: survey.shortcut};
+  const stops = view.steps.map((step, i) => ({
+    ...step, scene: survey.scenes[steps[i][2]], leg, number: i + 1,
+  }));
+  return {steps: stops, lines: view.lines, elevation};
+}
+
 // Keep the gap between two measured approaches visible, even if one download fails.
 // 文字段两端可以分别接入实线。任一端下载失败时，另一端仍按实测位置显示。
 export function itineraryOverlay(points, loaded = new Map()) {
   const lines = [], pins = [];
+  const passages = new Map();
   function endpoint(place, trail, reverse) {
     const route = loaded.get(trail);
     if (!route) return place;
@@ -190,6 +225,12 @@ export function itineraryOverlay(points, loaded = new Map()) {
     const pin = {id: 'directions:' + index, kind: 'directions', count: number,
       label: start.position ? label : label + '（从上一处标记接续）', ...(start.position ?? position)};
     pins.push(pin);
+    const passage = surveyedPassage(well, point, next, loaded, start, end);
+    if (passage) {
+      passages.set(index, passage);
+      lines.push(...passage.lines);
+      continue;
+    }
     if (start.position && end.position?.layer === start.position.layer) {
       const line = {kind: 'directions', layer: start.position.layer, points: [start.position.point, end.position.point]};
       lines.push(line);
@@ -200,7 +241,7 @@ export function itineraryOverlay(points, loaded = new Map()) {
         pin.gap = {line, end: end.name, index};
     }
   }
-  return {lines, pins};
+  return passages.size ? {lines, pins, passages} : {lines, pins};
 }
 
 // The profile shares the map's surveyed footholds. A link carries the change in height

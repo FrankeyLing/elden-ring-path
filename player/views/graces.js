@@ -1,5 +1,5 @@
 import {entranceFor} from '../platform/passages.js';
-import {entranceNote} from './comparison.js?route148_1';
+import {entranceNote} from './comparison.js?well148_1_1';
 import {bearing} from '../map/marks.js';
 import {node, button, actions, title, itinerary, planes, itemChoice} from './elements.js?route148_1';
 
