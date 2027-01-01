@@ -60,8 +60,18 @@ def registered_routes(stem: str, data: dict, *, strict: bool):
             pairs = data.get("pairs")
             if not isinstance(pairs, dict) or any(not isinstance(pair, dict) for pair in pairs.values()):
                 raise ValueError(f"{stem}: invalid pairs")
-            if {key for pair in pairs.values() for key in pair.values()} != registry.keys():
+            alternatives = data.get("alternatives", {})
+            if not isinstance(alternatives, dict):
+                raise ValueError(f"{stem}: invalid alternatives")
+            primary = {key for pair in pairs.values() for key in pair.values()}
+            if primary & alternatives.keys() or primary | alternatives.keys() != registry.keys():
                 raise ValueError(f"{stem}: inconsistent pairs")
+            for key, original in alternatives.items():
+                route = registry[key]
+                if (not isinstance(original, str) or original not in primary or not isinstance(route, list)
+                        or len(route) != 4 or registry[original][:2] != route[:2]
+                        or pairs.get(route[0], {}).get(route[1]) != original):
+                    raise ValueError(f"{stem}: mismatched alternative {key}")
         variants = data.get("crater", {})
         if not isinstance(variants, dict):
             raise ValueError(f"{stem}: invalid crater")
