@@ -1,5 +1,5 @@
 function startClient() {
-  const worker = new Worker(new URL('./worker.js', import.meta.url), {type: 'module'});
+  const worker = new Worker(new URL('./worker.js?well148_1_1', import.meta.url), {type: 'module'});
   const tasks = new Map(), journal = [];
   const failures = new Map();
   let version = null, searchBudget = null, failure = null;

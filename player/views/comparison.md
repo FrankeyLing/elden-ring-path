@@ -14,6 +14,8 @@ In the itinerary overview, solid lines follow recorded walking distances. A gold
 
 The elevation chart follows the selected walk. Drag to preview a step, then release to center the map on it. Arrow keys move one step at a time. Selecting a map marker moves the chart cursor without confirming arrival.
 
+从大道旁露台前往地底大道旁时，地图会核对井沿和木门内侧的轨迹标识、三维坐标及地图投影。核对通过后，地图与高差图共用井底通道的实测轨迹，整段行程从大道旁露台开始连续编号。两架梯子的上下端分别标高，共用同一里程。玩家可以点「从井沿下井」跳到第一架梯子。若任一侧轨迹缺失或不匹配，地图就保留文字走法和方向提示。
+
 玩家点选沿途高差图时，手册会列出所选路段的两端、步骤编号和动作。地图会定位到当前楼层，突出该步的轨迹和落脚点。文字指引段会标出起点和终点。玩家可以用方向键逐步查看，点「回到全程」恢复原来的视野。点击地图上的步骤标记也会移动光标，玩家确认到达后才会更新进度。
 
 `geometry.js` uses the same ground points and footholds as the map. Each leg ends at the distance shown in the guide. Across map frames the chart uses the measured rise, as the two frames can use different height origins. `elevation.js` leaves a gap at transfers and missing heights.

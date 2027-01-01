@@ -1,7 +1,7 @@
 import {connectFrom, gateFor, rankConnections, readTrack} from '../../core/dist/journey/index.js';
 import {disambiguate, stagesFor} from './places.js';
 import {confirmedGate, routeRequirements} from './passages.js';
-import {mapProjection, projectionAnchor} from '../views/geometry.js';
+import {mapProjection, projectionAnchor} from '../views/geometry.js?well148_1_1';
 
 // A direct bookmark can open any stage. Suggestions must respect the outstanding steps.
 // 玩家可以直接查看任意阶段。顺路推荐只列出下一项尚未完成的步骤。

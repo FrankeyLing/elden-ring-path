@@ -1,6 +1,6 @@
 import {actions, button, node, title} from './elements.js?route148_1';
 import {rewards} from './directory.js?route148_1';
-import {checklist} from './continuation.js?route148_1';
+import {checklist} from './continuation.js?well148_1_1';
 import {importDetails, undoDetails} from './changes.js?route148_1';
 import {previewUndo} from '../../core/dist/progress/index.js';
 

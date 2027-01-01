@@ -1,9 +1,9 @@
 import {routeRelief} from '../map/sheets.js?route148_1';
-import {guidedLines} from './geometry.js';
+import {guidedLines} from './geometry.js?well148_1_1';
 import {elevationControl} from './elevation.js?route148_1';
 import {node} from './elements.js?route148_1';
-import {readingLines} from './comparison.js?route148_1';
-import {instruction} from './panel.js?route148_1';
+import {readingLines} from './comparison.js?well148_1_1';
+import {instruction} from './panel.js?well148_1_1';
 
 const pinId = i => 'profile:' + i;
 
@@ -11,7 +11,7 @@ const pinId = i => 'profile:' + i;
 // 只显示当前这次经过的步道。同一条路线在后面的行程中可能反向出现。
 export function profileView(chart, i) {
   const {steps} = chart;
-  const here = steps[i], next = steps[i + 1];
+  const here = steps[i], next = steps[i + 1]?.incoming ?? steps[i + 1];
   const {gap, leg, layer, point} = here;
   if (!point || !layer) return;
   const pins = [], id = pinId(i);
@@ -65,6 +65,7 @@ function describe(steps, i) {
     if (!text) row.append(node('p', '此处的轨迹不完整，请核对行程中的路标。'));
     if (gap.text) row.append(node('p', readingLines(gap.text), 'profile-text'));
   } else {
+    for (const condition of step.requires ?? []) row.append(node('p', condition, 'callout warn'));
     row.append(instruction(step));
     if (next && next.leg !== leg) row.append(node('p', '下一步 · ' + next.title, 'profile-next'));
   }
@@ -91,7 +92,13 @@ export function profileGuide(chart, {map, waypoint, world, open, report}) {
   nav.append(back, prev, next);
   const detail = node('div');
   detail.setAttribute('aria-live', 'polite');
-  group.append(cursor.box, start, nav, detail);
+  const shortcuts = steps.flatMap((step, index) => {
+    if (step.passage == null) return [];
+    const control = action(step.leg.shortcut, () => cursor.select(index));
+    control.dataset.passage = String(step.passage);
+    return [control];
+  });
+  group.append(cursor.box, start, ...shortcuts, nav, detail);
   const control = {box: group, select: cursor.select, reset};
   reset();
 
@@ -99,6 +106,7 @@ export function profileGuide(chart, {map, waypoint, world, open, report}) {
     cursor.reset();
     detail.replaceChildren();
     start.hidden = false;
+    for (const shortcut of shortcuts) shortcut.hidden = false;
     nav.hidden = true;
     current = undefined;
     delete group.dataset.step;
@@ -116,6 +124,7 @@ export function profileGuide(chart, {map, waypoint, world, open, report}) {
         current = i;
         group.dataset.step = String(i);
         start.hidden = true;
+        for (const shortcut of shortcuts) shortcut.hidden = true;
         nav.hidden = false;
         prev.disabled = i === 0;
         next.disabled = i === steps.length - 1;

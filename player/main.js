@@ -2,22 +2,22 @@ import {createSession, historicalLocation, reverseTrip, tripLocation} from './se
 import {createMap} from './map/index.js?route148_1';
 import {findPlaces} from './map/places.js';
 import {routeRelief} from './map/sheets.js?route148_1';
-import {request, report} from './platform/client.js';
+import {request, report} from './platform/client.js?well148_1_1';
 import {cycle, downloadFile} from './platform/cycle.js';
-import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js';
-import {itineraryProfiles, walkingSteps} from './views/profiles.js?route148_1';
-import {profileGuide} from './views/profile-guide.js';
+import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js?well148_1_1';
+import {itineraryProfiles, walkingSteps} from './views/profiles.js?well148_1_1';
+import {profileGuide} from './views/profile-guide.js?well148_1_1';
 import {aroundGrace, resume} from './views/directory.js?route148_1';
-import * as next from './views/continuation.js?route148_1';
+import * as next from './views/continuation.js?well148_1_1';
 import {publicAddress, unavailable} from './views/share.js?route148_1';
 import {classes} from './views/methods.js?route148_1';
-import {records} from './views/records.js?route148_1';
+import {records} from './views/records.js?well148_1_1';
 import {resolveDraft} from './views/changes.js?route148_1';
 import {guidance} from './views/landmarks.js';
-import {graceDirectory} from './views/graces.js?route148_1';
-import {waypointPreview} from './views/comparison.js?route148_1';
+import {graceDirectory} from './views/graces.js?well148_1_1';
+import {waypointPreview} from './views/comparison.js?well148_1_1';
 import {bindPanel} from './views/layout.js';
-import * as ui from './views/panel.js?route148_1';
+import * as ui from './views/panel.js?well148_1_1';
 
 const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
@@ -44,6 +44,8 @@ const map = createMap($('map'), {
     if (id.startsWith('directions:')) {
       const row = page.querySelector('.waypoints li[data-leg="' + Number(id.slice(11)) + '"]');
       if (!row) return;
+      const shortcut = page.querySelector('.profile-guide [data-passage="' + row.dataset.leg + '"]');
+      if (shortcut) return shortcut.click();
       page.querySelector('.waypoints [aria-current="step"]')?.removeAttribute('aria-current');
       row.setAttribute('aria-current', 'step');
       sheet.change('reading');
@@ -534,7 +536,7 @@ async function readOverview(access, detail) {
         origin: part.origin, arrival: part.arrival});
       overlay.lines.push(...walk.lines);
     }
-    overlay.profiles = async () => itineraryProfiles(points, loaded, await heights);
+    overlay.profiles = async () => itineraryProfiles(points, loaded, await heights, overlay.passages);
   } else {
     const parts = results.filter(r => r.status === 'fulfilled').map(r => r.value);
     const walk = pathView({parts}, detail);

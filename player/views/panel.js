@@ -2,12 +2,12 @@ import {bearing} from '../map/marks.js';
 import {beluratStairs, confirmedGate, routeGrant, tripChecks} from '../platform/passages.js';
 import {actions, button, itinerary, node, planes, row, title, itemChoice} from './elements.js?route148_1';
 export * from './elements.js?route148_1';
-import {nextButton, todo} from './continuation.js?route148_1';
+import {nextButton, todo} from './continuation.js?well148_1_1';
 import {sharePanel, sharedNotice} from './share.js?route148_1';
 import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js?route148_1';
 import {guidance, profile} from './landmarks.js';
 import {elevation} from './elevation.js?route148_1';
-import {approaches, coverage, graceTravel, mechanism, prerequisites, terrainLabels, craterHint} from './comparison.js?route148_1';
+import {approaches, coverage, graceTravel, mechanism, prerequisites, terrainLabels, craterHint} from './comparison.js?well148_1_1';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
