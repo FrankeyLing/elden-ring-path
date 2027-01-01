@@ -152,7 +152,7 @@ export async function onward({edition, network, catalog, graces, directory, asse
   const required = new Set([origin.site, site].map(s => network.requirements(s?.access.routeId).terrain).filter(Boolean));
   if (required.size > 1) return stop('这两处地点分属陨石坑出现前后的地形。');
   const [terrain] = required;
-  const {walk, tracks, meetTrail} = await selectedFootpaths(edition, network, {
+  const {walk, tracks, meetTrail, equivalent} = await selectedFootpaths(edition, network, {
     layer, graces, sites, world: terrain ?? world, signal, nearby,
   });
   function includePeers(grace) {
@@ -169,19 +169,35 @@ export async function onward({edition, network, catalog, graces, directory, asse
 
   // Zero-length site bindings carry permissions but no geometry.
   // 领取点与落脚点之间只核对通行许可，不额外画线。
-  function legs(path) {
+  function adjacent(a, b) {
+    return a && b && a.routeId === b.routeId && a.origin === b.origin &&
+      a.last === b.first && (a.last - a.first) * (b.last - b.first) > 0;
+  }
+  function spans(path, pick) {
+    let previous;
     // A shared stop only needs a turn cue when the chosen path changes tracks.
     // 经过共用锚点时，只有实际换路才标记岔口。通行条件已按原路段逐项核验。
     const roads = [];
     for (const road of path.roads) {
-      const next = road.segment, prev = roads.at(-1)?.segment;
-      if (prev && next && prev.routeId === next.routeId && prev.origin === next.origin &&
-          prev.last === next.first && (prev.last - prev.first) * (next.last - next.first) > 0) {
+      const next = pick ? pick(road) : road.segment, prev = roads.at(-1)?.segment;
+      // A clearer guide can remove a change of track, never insert a new one.
+      // 只允许合并原有路段，不能在连续的步道中另设岔口。
+      const join = adjacent(prev, next);
+      if (!join && pick && adjacent(previous, road.segment)) return;
+      previous = road.segment;
+      if (join) {
         prev.last = next.last;
         if (next.exit) prev.exit = next.exit;
       } else if (next) roads.push({segment: {...next}});
       else if (network.byId(road.id)) roads.push(road);
     }
+    return roads;
+  }
+
+  function legs(path) {
+    const ordinary = spans(path);
+    const direct = equivalent && path.roads.every(r => r.segment || !network.byId(r.id)) && spans(path, equivalent);
+    const roads = direct && direct.length < ordinary.length ? direct : ordinary;
     return roads.map((road, i) => {
       if (!road.segment) return road;
       const junction = Boolean(roads[i + 1]?.segment && road.segment.last !== 0);
