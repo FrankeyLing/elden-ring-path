@@ -15,6 +15,7 @@ export const tripChecks = new Map([
   ['session:crystal-north', crystalEnds],
   ['session:solo-play', [
     ...crystalEnds,
+    'grace_caelid_gael_tunnel',
     'grace_volcano_manor_main_subterranean_inquisition_chamber',
     'grace_farum_dragon_temple_lift',
     'grace_mountaintops_main_cave_of_forlorn',

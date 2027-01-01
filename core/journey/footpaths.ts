@@ -15,6 +15,44 @@ type Visit = {anchor: Anchor; index: number; meters: number; barriers: number};
 type Segment = {routeId: string; origin: string; first: number; last: number; exit?: string};
 type Road = Passage & {segment?: Segment};
 
+// A matching cost alone cannot identify a stretch of ground. Compare every sample
+// in its original frame and leave transfers and annotated actions on their own track.
+// 等长路段可能绕过不同障碍。逐点核对原坐标系内的地面和位置，转场和特殊动作沿用原轨迹。
+function sameGround(tracks: Map<string, Track>, a: Segment, b: Segment) {
+  if (a.exit || b.exit || a.origin !== b.origin || a.last - a.first !== b.last - b.first) return false;
+  const x = tracks.get(a.routeId)!, y = tracks.get(b.routeId)!;
+  const i = x.stops[a.first]!.part, j = y.stops[b.first]!.part;
+  function frame(track: Track, part: number) {
+    return track.trace.parts[part]!.frame ?? track.projectionAnchor ?? track.stops[0]!.position;
+  }
+  if (i !== x.stops[a.last]!.part || j !== y.stops[b.last]!.part ||
+      x.trace.receipt?.bridgeStop || y.trace.receipt?.bridgeStop ||
+      x.evidence.parts[i]!.floor !== y.evidence.parts[j]!.floor ||
+      JSON.stringify(frame(x, i)) !== JSON.stringify(frame(y, j))) return false;
+  // A clipped leg may gain a cue or suppress a wall warning when it becomes a full walk.
+  // 截取片段与整段的提示可能不同，保留机关说明和原有的步点位置。
+  function marks(track: Track, segment: Segment) {
+    const lo = track.stops[Math.min(segment.first, segment.last)]!;
+    const hi = track.stops[Math.max(segment.first, segment.last)]!;
+    if (!track.trace.guide) return;
+    const points: number[] = [];
+    for (const step of track.trace.guide.steps) {
+      const [part, point] = step, marker = step[7];
+      if ((marker && marker !== '衔接') || typeof point !== 'number') return;
+      if (part === lo.part && lo.point <= point && point <= hi.point) points.push(point - lo.point);
+    }
+    return points;
+  }
+  const left = marks(x, a), right = marks(y, b);
+  if (!left || !right || left.length !== right.length || left.some((point, n) => point !== right[n])) return false;
+  const delta = b.first - a.first;
+  for (let k = Math.min(a.first, a.last); k <= Math.max(a.first, a.last); k++) {
+    const p = x.stops[k]!, q = y.stops[k + delta]!;
+    if (p.key !== q.key || p.position.some((n, axis) => n !== q.position[axis])) return false;
+  }
+  return true;
+}
+
 // Keep the approach in the guide. The local graph starts on the last verified floor.
 // 攻略保留完整来路。局部步道从核准的最后一段地面开始。
 function localStart({trace, evidence, stops}: Track, walk: Walk) {
@@ -78,8 +116,12 @@ function junctions() {
     lines.push({id, walk, visits, depart: evidence.canDepart});
   }
 
-  function roads(network: Network) {
+  function roads(network: Network, selected?: ReadonlySet<string>, aliases?: Map<string, Segment>) {
     const best = new Map<string, Road>();
+    const alternatives = aliases && new Map<string, Road>();
+    function wins(other: Road | undefined, cost: number, name: string) {
+      return !other || cost < other.cost || (cost === other.cost && name < other.id);
+    }
     for (const {id, walk, visits, depart} of lines) {
       network.checkThresholds(id, visits.at(-1)!.index + 1);
       function part(a: Visit, b: Visit) {
@@ -92,10 +134,14 @@ function junctions() {
         const key = JSON.stringify([from, to, conditions]);
         const prior = best.get(key);
         const name = id + '/' + a.index + '/' + b.index;
-        if (prior && (prior.cost < cost || (prior.cost === cost && prior.id <= name))) return;
-        best.set(key, {id: name, from, to, cost, risk: 0, conditions,
+        const primary = wins(prior, cost, name);
+        const preferred = alternatives && selected?.has(id) && wins(alternatives.get(key), cost, name);
+        if (!primary && !preferred) return;
+        const road = {id: name, from, to, cost, risk: 0, conditions,
           segment: {routeId: id, origin: walk.origin, first: a.index, last: b.index,
-            ...(walk.exit && to === walk.exit ? {exit: walk.exit} : {})}});
+            ...(walk.exit && to === walk.exit ? {exit: walk.exit} : {})}};
+        if (primary) best.set(key, road);
+        if (preferred) alternatives.set(key, road);
       }
       let start = visits[0]!;
       for (const end of visits) {
@@ -108,6 +154,12 @@ function junctions() {
       for (const site of walk.sites) {
         for (const edge of access(site, start.anchor.node, depart, conditions)) best.set(edge.id, edge);
       }
+    }
+    // Keep the planner's stable tie break, including its gate diagnostics.
+    // 等长时保留规划器原有的选路顺序和门禁解释，只给行程展示提供同向备选。
+    if (alternatives && aliases) for (const [key, alternate] of alternatives) {
+      const winner = best.get(key)!;
+      if (alternate !== winner && winner.cost === alternate.cost) aliases.set(winner.id, alternate.segment!);
     }
     return best.values();
   }
@@ -143,7 +195,11 @@ type Scope = {
 
 export async function selectedFootpaths(edition: OpenEdition, network: Network, scope: Scope) {
   const tracks = new Map<string, Track>();
-  const {walk} = await buildPaths(edition, network, scope, tracks);
+  const {walk, aliases} = await buildPaths(edition, network, scope, tracks);
+  function equivalent(edge: Road) {
+    const other = aliases?.get(edge.id);
+    return other && edge.segment && sameGround(tracks, edge.segment, other) ? other : edge.segment;
+  }
   async function approachTrack(id: string, origin: string) {
     const track = tracks.get(id);
     if (track) return track;
@@ -201,7 +257,7 @@ export async function selectedFootpaths(edition: OpenEdition, network: Network, 
     }
     return {segments: ordered, start: trail.stops[0]!.position, position: stop.position};
   }
-  return {walk, tracks, meetTrail};
+  return {walk, tracks, meetTrail, equivalent: aliases?.size ? equivalent : undefined};
 }
 
 // Only the first floor may supply a fork. Keep each later transfer in the selected span.
@@ -384,8 +440,11 @@ async function buildPaths(edition: OpenEdition, network: Network,
     if (linked.has(id) && edges.includes(road)) add(track, {origin: road.from, sites: [], exit: road.to});
   }
   signal?.throwIfAborted();
-  for (const road of paths.roads(network)) edges.push(road);
-  return walkingIndex(edition.version.rulesVersion, endpoints, edges);
+  const [first, last] = nearby?.size === 2 ? [...nearby].map(id => walks.get(id)) : [];
+  const aliases = first && last && first.origin === last.origin && !first.landing && !last.landing
+    ? new Map<string, Segment>() : undefined;
+  for (const road of paths.roads(network, nearby, aliases)) edges.push(road);
+  return {...walkingIndex(edition.version.rulesVersion, endpoints, edges), aliases};
 }
 
 function walkingIndex(version: string, endpoints: Set<string>, edges: Road[]) {
