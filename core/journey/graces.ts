@@ -59,14 +59,16 @@ function restrictions(source: Policy | null, book: WalkBook, known: Set<string>)
 }
 
 type Edition = Pick<JourneyQuery['version'], 'snapshotId' | 'rulesVersion'>;
-type SharedPaths = Record<string, {keys: string[]; paths: number[][]; floors?: [number, number, string][]}>;
+type LocalFloor = [start: number, count: number, landing: string, prefix?: string[]];
+type SharedPaths = Record<string, {keys: string[]; paths: number[][]; floors?: LocalFloor[]}>;
+const mechanisms = new Set(['ladder', 'event_lift', 'paired_lift', 'switch_door', 'spirit_spring']);
 
 // Each endpoint contributes a list of candidate tracks. The normal planner still
 // checks the direction, conditions and exact ground anchor at every turn.
 // 两端各提供一份候选路线。规划器仍逐段核对方向、门禁和转向处的地面锚点。
 function sharedPaths(groups: SharedPaths | undefined, graces: Set<string>) {
   const index = new Map<string, Map<string, string[]>>();
-  const floors = new Map<string, string>();
+  const floors = new Map<string, {landing: string; prefix: string[] | undefined}>();
   check(groups === undefined || (groups && typeof groups === 'object' && !Array.isArray(groups)), 'shared walks');
   for (const [origin, entry] of Object.entries(groups ?? {})) {
     check(entry && typeof entry === 'object' && !Array.isArray(entry), 'shared group');
@@ -77,14 +79,21 @@ function sharedPaths(groups: SharedPaths | undefined, graces: Set<string>) {
     // 同包支路可能没有随附的目录项，不能把未经核验的来路当成赐福间的近路。
     let next = 0;
     check(entry.floors === undefined || Array.isArray(entry.floors), 'invalid local floors');
-    for (const [start, count, landing] of entry.floors ?? []) {
+    for (const row of entry.floors ?? []) {
+      const [start, count, landing, prefix] = row;
+      // A mechanical approach is recorded in order. None of its steps belongs to the walk.
+      // 逐项保留来路中的机关顺序。局部步道从全部动作结束后开始。
+      check(row.length === 3 || (row.length === 4 && Array.isArray(prefix) &&
+        prefix.some(k => mechanisms.has(k)) &&
+        prefix.every(k => mechanisms.has(k) || k === 'native_transfer' || k === 'stone_steps')),
+      'invalid landing approach');
       check(Number.isSafeInteger(start) && start >= next && Number.isSafeInteger(count) && count >= 2 &&
         start + count <= keys.length && label(landing), 'invalid local floor');
       next = start + count;
       for (let i = start; i < next; i++) {
         const id = keys[i]!;
         check(!floors.has(id) && paths[i]!.every(n => n >= start && n < next), 'mixed local floors');
-        floors.set(id, landing);
+        floors.set(id, {landing, prefix});
       }
     }
     const group = new Map<string, string[]>();

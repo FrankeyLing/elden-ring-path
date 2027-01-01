@@ -9,7 +9,7 @@ import {createPlanner} from './solve.js';
 
 type Network = ReturnType<typeof graceNetwork>;
 type Terrain = Parameters<Network['walkingEdges']>[0];
-type Walk = {origin: string; sites: string[]; exit?: string; landing?: string; approach?: Site['access']['approach']};
+type Walk = {origin: string; sites: string[]; exit?: string; landing?: string; approach?: Site['access']['approach']; prefix?: string[]};
 type Anchor = {node: string; before: string; after: string; branch: boolean};
 type Visit = {anchor: Anchor; index: number; meters: number; barriers: number};
 type Segment = {routeId: string; origin: string; first: number; last: number; exit?: string};
@@ -62,7 +62,8 @@ function localStart({trace, evidence, stops}: Track, walk: Walk) {
   const link = evidence.links.at(-1);
   const gaps = trace.receipt?.gaps;
   const approach = walk.approach === 'unverified'
-    ? evidence.links.every(({kind}, i) => (kind === 'native_transfer' || kind === 'stone_steps') && gaps?.[i]?.reason === kind)
+    ? (!walk.prefix || walk.prefix.length === last) && evidence.links.every(({kind}, i) =>
+      gaps?.[i]?.reason === kind && (walk.prefix ? walk.prefix[i] === kind : kind === 'native_transfer' || kind === 'stone_steps'))
     : trace.receipt?.crossMap && gaps?.at(-1)?.reason === 'portal' && link?.kind === 'portal' && !link.reverse;
   check(!walk.exit && !trace.outlet && trace.origin === walk.origin && !trace.receipt?.approachOnly &&
     approach && gaps?.length === last && link?.forward && first > 0 &&
@@ -365,12 +366,13 @@ async function buildPaths(edition: OpenEdition, network: Network,
     } else {
       check(a.routeId, 'missing pickup walk');
       const floor = network.localFloor?.(a.routeId);
-      check(floor ? a.level === 'local' && a.approach === 'unverified' && a.landing === floor :
+      check(floor ? a.level === 'local' && a.approach === 'unverified' && a.landing === floor.landing :
         a.approach === undefined, 'changed local pickup policy');
       const terrain = network.requirements(a.routeId).terrain;
       if (terrain && terrain !== world) continue;
       check(a.level === 'local' ? !!a.landing : a.landing === undefined, 'missing local landing');
-      const walk: Walk = walks.get(a.routeId) ?? {origin: a.origin, sites: [], ...(a.landing && {landing: a.landing, approach: a.approach})};
+      const walk: Walk = walks.get(a.routeId) ?? {origin: a.origin, sites: [],
+        ...(a.landing && {landing: a.landing, approach: a.approach}), ...(floor?.prefix && {prefix: floor.prefix})};
       check(walk.origin === a.origin && walk.landing === a.landing && walk.approach === a.approach,
         'mixed walking origins');
       walk.sites.push(siteId);
@@ -412,7 +414,7 @@ async function buildPaths(edition: OpenEdition, network: Network,
       tracks?.set(outlet.trace.id, outlet);
     }
   }
-  for await (const id of edition.routeOrder(walks.keys(), signal)) {
+  for await (const id of edition.routeOrder(walks.keys(), signal, 'tracks')) {
     const walk = walks.get(id)!;
     const track = await readTrack(edition, id, walk.origin, signal, nearby?.has(id) ? siblings : undefined);
     add(track, walk);
