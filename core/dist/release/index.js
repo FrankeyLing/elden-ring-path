@@ -3,6 +3,7 @@ import { adjacentSize, readAdjacent } from './nearby.js';
 export { digest, isDigest, ResourceError, webSource } from './bytes.js';
 const readerVersion = 1;
 const fileLimit = 64 * 1024 * 1024;
+const maxTableReads = 6;
 const packLimit = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function positive(value, max = fileLimit) {
@@ -103,6 +104,10 @@ export async function openEdition(source, expected, signal) {
     const tableLimit = 6 * 1024 * 1024;
     const tables = byteCache(tableLimit);
     const packs = byteCache(packLimit);
+    function tableSize(name) {
+        const ref = resources.get(name);
+        return ref?.unpacked ?? ref?.size ?? 0;
+    }
     async function table(name, signal) {
         signal?.throwIfAborted();
         const saved = tables.get(name);
@@ -117,7 +122,7 @@ export async function openEdition(source, expected, signal) {
     const prefixFor = async (id) => (await digest(encoder.encode(id))).slice(0, 2);
     // Keep both tables in the existing cache while visiting each origin pack once per batch.
     // 在现有缓存装得下的范围内合并索引和接续表，同一起点的分包每批只读一次。
-    async function* routeOrder(ids, signal) {
+    async function* routeOrder(ids, signal, mode = 'routes') {
         const buckets = new Map();
         for (const id of ids) {
             signal?.throwIfAborted();
@@ -127,31 +132,43 @@ export async function openEdition(source, expected, signal) {
             buckets.set(prefix, group);
         }
         let bytes = 0;
-        const order = new Map();
-        function* drain() {
+        const batch = [];
+        async function* drain() {
+            const order = new Map();
+            // Fetch independent tables together, then visit packs in stable order regardless of latency.
+            // 同批索引和接续表可并行读取。按原顺序合并分包，避免响应先后改变选路。
+            for (let i = 0; i < batch.length; i += maxTableReads) {
+                const group = batch.slice(i, i + maxTableReads);
+                const entries = await Promise.all(group.map(async ({ name, ids }) => ({ ids, data: await table(name, signal) })));
+                for (const { ids, data } of entries) {
+                    if (!ids)
+                        continue;
+                    for (const id of ids) {
+                        const key = file(object(data[id], id).pack, id).sha256;
+                        const rows = order.get(key) ?? [];
+                        rows.push(id);
+                        order.set(key, rows);
+                    }
+                }
+            }
             for (const rows of order.values())
                 for (const id of rows) {
                     signal?.throwIfAborted();
                     yield id;
                 }
-            order.clear();
+            batch.length = 0;
             bytes = 0;
         }
         for (const prefix of [...buckets.keys()].sort()) {
-            const name = 'routes/' + prefix;
-            const index = resources.get(name);
-            const proof = resources.get('connections/' + prefix);
-            const size = (index?.unpacked ?? index?.size ?? 0) + (proof?.unpacked ?? proof?.size ?? 0);
+            const index = 'routes/' + prefix;
+            const proof = 'connections/' + prefix;
+            const size = tableSize(index) + tableSize(proof);
             if (bytes + size > tableLimit)
                 yield* drain();
-            const entries = await table(name, signal);
+            batch.push({ name: index, ids: buckets.get(prefix) });
+            if (mode === 'tracks')
+                batch.push({ name: proof });
             bytes += size;
-            for (const id of buckets.get(prefix)) {
-                const key = file(object(entries[id], id).pack, id).sha256;
-                const rows = order.get(key) ?? [];
-                rows.push(id);
-                order.set(key, rows);
-            }
         }
         yield* drain();
     }
