@@ -1,5 +1,5 @@
 import {craftPlan, selectStartingKit} from '../../core/dist/catalog/index.js';
-import {actions, button, node, row, title} from './elements.js';
+import {actions, button, node, row, title} from './elements.js?route148_1';
 
 const quantity = item => item.name + (item.quantity > 1 ? ' × ' + item.quantity : '');
 

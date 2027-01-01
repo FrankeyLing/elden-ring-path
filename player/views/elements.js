@@ -41,6 +41,12 @@ export function itinerary(origin, destination, {edit, note, picking = false} = {
   return box;
 }
 
+export function itemChoice({entry, form}, note, detail) {
+  const choice = row(form?.name ?? entry.name, note, detail, 'item', entry.id);
+  if (form) choice.dataset.form = form.name;
+  return choice;
+}
+
 export function row(title, note, detail, action, id) {
   const el = button('', action, id, 'row');
   const line = node('div', '', 'line');

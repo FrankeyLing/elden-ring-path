@@ -2,13 +2,14 @@
 // 按路线坐标原点匹配场景，避免在经过地牢上方时切进地牢。
 export function routeRelief(walk, active, plane) {
   const steps = walk.steps;
-  const selected = steps[active];
-  const here = selected?.layer === plane ? selected : steps.find(s => s.layer === plane && s.point);
+  const selected = steps[active]?.layer === plane ? steps[active] : undefined;
+  const here = selected ?? steps.find(s => s.layer === plane && s.point);
   if (!here) return {};
   const {frame} = here;
   const parts = new Map();
   for (const s of steps) {
-    if (s.layer !== plane || s.routeId !== here.routeId || !Number.isFinite(s.height)) continue;
+    if (s.layer !== plane || s.routeId !== here.routeId || s.part == null || !Number.isFinite(s.height)) continue;
+    if (here.scene && s.scene && here.scene !== s.scene) continue;
     if (frame && s.frame && Math.hypot(s.frame[0] - frame[0], s.frame[1] - frame[1]) > 1) continue;
     if (!parts.has(s.part)) parts.set(s.part, {heights: [], part: s.part});
     parts.get(s.part).heights.push(s.height);
@@ -16,7 +17,8 @@ export function routeRelief(walk, active, plane) {
   const ranges = [...parts.values()].map(({part, heights}, index) => ({
     name: '第 ' + (index + 1) + ' 段', low: Math.min(...heights), high: Math.max(...heights), part,
   }));
-  return {frame, ranges, part: selected?.part, height: selected?.height, anchor: here.point};
+  return {frame, ranges, part: selected?.part, height: selected?.height, anchor: here.point,
+    following: !!selected, ...(here.scene && {scene: here.scene}), ...(here.grace && {grace: here.grace})};
 }
 
 export function distanceTo([x, y], [l, t, r, b]) {
@@ -47,6 +49,9 @@ export function localSheet(tiles, {frame, anchor, scene}, center) {
     if (t.kind === 'outside' || distanceTo(center, t.bounds) > 90) continue;
     const offset = frame ? Math.hypot(t.frame[0] - frame[0], t.frame[1] - frame[1]) : Infinity;
     if (frame ? offset > 2 : t.id !== scene) continue;
+    // Leyndell and its sewers share a map origin within centimetres.
+    // 王城和下水道的投影原点只相差几厘米，先用步骤所属的场景区分两者。
+    if (t.id === scene) return t;
     const delta = offset === Infinity ? 0 : offset + distanceTo(anchor ?? center, t.bounds);
     if (delta < score) { best = t; score = delta; }
   }
@@ -67,13 +72,28 @@ export function visibleSheets(rows, [left, top, right, bottom], center, focus, s
   ).sort((a, b) => distance(a) - distance(b) || Number(a.kind === 'scene') - Number(b.kind === 'scene'));
 }
 
-export function heightOptions(context, sheet, tiles) {
+export function heightOptions(context, sheet, tiles, interval = 12) {
   const options = [{id: 'all', name: '全览'}];
   const {height, ranges = [], part} = context;
   if (Number.isFinite(height) && (part != null || sheet)) {
-    const range = ranges.find(r => r.part === part);
-    options.unshift({id: 'follow', name: part != null ? '跟随' : context.scene && context.anchor ? '入口高度' : '赐福高度', low: Math.min(height - 6, range?.low ?? height),
-      high: Math.max(height + 6, range?.high ?? height)});
+    const following = context.following || part != null;
+    const name = following ? '跟随' : context.scene && context.anchor ? '入口高度' : '赐福高度';
+    if (sheet && following) {
+      // Match the survey's half-open height bands, including floors below zero.
+      // 制图时每层都含下界、不含上界。负高度也必须向下取整。
+      const floor = Math.floor(height / interval) * interval;
+      const high = floor + interval;
+      const follow = {id: 'follow', name, floor, low: floor, high};
+      // Within a metre of a band edge, a ramp's centre may lie across the boundary.
+      // 落脚点靠近分层边界时，坡面中心可能落在邻层。仅在一米以内复核轮廓。
+      if (context.anchor && Math.min(height - floor, high - height) <= 1)
+        follow.slope = [...context.anchor, height - floor < high - height ? floor - interval : high];
+      options.unshift(follow);
+    } else {
+      const range = ranges.find(r => r.part === part);
+      options.unshift({id: 'follow', name, low: Math.min(height - 6, range?.low ?? height),
+        high: Math.max(height + 6, range?.high ?? height)});
+    }
   }
   if (sheet && ranges.length > 1) {
     for (const r of ranges) options.push({...r, id: 'leg-' + r.part});

@@ -1,7 +1,7 @@
-import {actions, button, node, row, title} from './elements.js';
+import {actions, button, node, row, title} from './elements.js?route148_1';
 import {mapProjection} from './geometry.js';
 import {routeGrant} from '../platform/passages.js';
-import {consequences, departure, showDeparture, prepare, receipt} from './methods.js';
+import {consequences, departure, showDeparture, prepare, receipt} from './methods.js?route148_1';
 
 export function todo(page, item, progress) {
   const key = item.todoId ?? item.id;
@@ -25,11 +25,12 @@ export function checklist(page, progress) {
   }
 }
 
-export function nextButton(page, detail) {
+export function nextButton(page, detail, atPickup = false) {
   if (detail.state !== 'resolved' || detail.site.access.level === 'recorded') return;
-  const options = actions(button('从这里出发', 'from-site', detail.site.siteId));
+  const options = actions();
+  if (atPickup) options.append(button('设为起点', 'from-site', detail.site.siteId));
   if (detail.site.access.routeId) options.append(button('接着找', 'nearby', detail.site.siteId));
-  page.append(options);
+  if (options.childElementCount) page.append(options);
 }
 
 function description(entry, fromGrace) {

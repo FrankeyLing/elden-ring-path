@@ -1,7 +1,7 @@
-import {actions, button, node, title} from './elements.js';
-import {rewards} from './directory.js';
-import {checklist} from './continuation.js';
-import {importDetails, undoDetails} from './changes.js';
+import {actions, button, node, title} from './elements.js?route148_1';
+import {rewards} from './directory.js?route148_1';
+import {checklist} from './continuation.js?route148_1';
+import {importDetails, undoDetails} from './changes.js?route148_1';
 import {previewUndo} from '../../core/dist/progress/index.js';
 
 function summary({groups, conflicts}) {

@@ -171,27 +171,48 @@ function closeJoins(ink, view, tiles) {
   }
 }
 
+// Use the decoded outlines before applying the camera transform. A nearby floor
+// may fill a missing footstep, but must never cover the selected floor.
+// 在相机变换前直接核对已解码的轮廓。邻层只补上落脚点所在的坡面，不能遮挡当前层。
+function slopeBand(ink, tile, layers, {floor, slope}) {
+  const [x, y, adjacent] = slope;
+  const contains = level => {
+    const band = layers.find(b => b.level === level);
+    return band && ink.isPointInPath(band.surface, x - tile.point[0], tile.point[1] - y, 'evenodd');
+  };
+  if (!contains(floor) && contains(adjacent)) return adjacent;
+}
+
 function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = false) {
   if (!tiles.length) return;
   const {left, top, scale, width, height} = view;
   const ground = new OffscreenCanvas(width, height), ink = inkFor(ground, view);
   const pen = Math.min(1.6, Math.max(.68, scale / 4));
+  const following = indoor && view.floor != null;
   const bands = [];
   for (const tile of tiles) {
-    for (const band of sheets.get(tile.sha256)) {
+    const layers = sheets.get(tile.sha256);
+    const selected = following && tile.id === view.foreground;
+    const slope = selected && view.slope ? slopeBand(ink, tile, layers, view) : undefined;
+    for (const band of layers) {
       if (tile.kind === 'outside' && band.plain) continue;
-      const active = low == null || (band.level + bandHeight >= low - 6 && band.level <= high + 6);
-      if (active || !activeOnly) bands.push({...band, tile, active});
+      // Draw the current floor last even under an overlapping bridge or roof.
+      // 最后绘制脚下这一层，防止上方的桥面或屋顶遮住它。
+      const active = following ? selected && (band.level === view.floor || band.level === slope) :
+        low == null || (band.level + bandHeight >= low - 6 && band.level <= high + 6);
+      if (active || !activeOnly) bands.push({...band, tile, active, top: selected && band.level === view.floor});
     }
   }
-  bands.sort((a, b) => Number(a.active) - Number(b.active) || a.level - b.level);
+  bands.sort((a, b) => Number(a.active) - Number(b.active) || Number(a.top) - Number(b.top) || a.level - b.level);
   const paint = !indoor && localInk(view, bands);
   for (const {level, rank, surface, contours, tile, active, grid, bounds} of bands) {
     const [x, y] = tile.point;
     if (bounds && (x + bounds[2] < left - 2 / scale || y - bounds[1] < top - 2 / scale ||
       x + bounds[0] > left + (width + 2) / scale || y - bounds[3] > top + (height + 2) / scale)) continue;
     ink.setTransform(scale, 0, 0, -scale, (x - left) * scale, (y - top) * scale);
-    const pigment = indoor ? style.floors(rank) : landscape(level);
+    // Keep even the deepest selected room brighter than the silhouettes overhead.
+    // 跟随时用色阶较亮的一半绘制脚下的地面，让最深处的房间也能从上方楼层的暗影中显出来。
+    const pigment = indoor ? style.floors(following && active ? .5 + rank * .5 : rank) : landscape(level);
     // Keep a solid floor beneath the selected level, even when the levels do not overlap.
     // 先画其他楼层独有的地面，再用当前楼层覆盖重叠处。
     const illuminated = paint && active;
@@ -199,6 +220,7 @@ function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = fal
       illuminated ? paint(level + bandHeight / 2).lit : active ? pigment.lit : pigment.shade;
     ink.globalAlpha = 1;
     ink.fill(surface, 'evenodd');
+    if (following && !active) continue;
     ink.lineJoin = ink.lineCap = 'round';
     for (const [altitude, strokes] of contours) {
       const measured = paint && active && altitude != null;
@@ -216,7 +238,10 @@ function drawGround(ctx, view, tiles, style, indoor, low, high, activeOnly = fal
     }
   }
   if (!indoor && tiles.length > 1) closeJoins(ink, view, tiles);
-  silhouette(ctx, ground, style, pen, view);
+  // Only the selected band needs its rim. Skip the composite outline of all other storeys.
+  // 跟随时只保留当前层的描边，省去叠加所有楼层后生成的外轮廓。
+  if (following) ctx.drawImage(ground, 0, 0);
+  else silhouette(ctx, ground, style, pen, view);
   return Boolean(paint);
 }
 

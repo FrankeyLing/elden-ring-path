@@ -1,8 +1,8 @@
-import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, visibleSheets} from './sheets.js';
+import {distanceTo, fadeAt, heightOptions, localSheet, sheetsFor, visibleSheets} from './sheets.js?route148_1';
 import {meadow} from './hypsometry.js';
 import {rulerLeft} from './marks.js';
-import {crossesDoorway, doorwayView, passages} from './passages.js';
-import {reliefCache} from './relief-cache.js';
+import {crossesDoorway, doorwayView, passages} from './passages.js?route148_1';
+import {reliefCache} from './relief-cache.js?route148_1';
 
 function controls(root, surface, change) {
   const bar = document.createElement('div');
@@ -107,14 +107,19 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
   let context = {}, choice, plate, scope, pending, debounce, lastPaint = 0;
   let doors, preview, lastFade;
 
+  function clearLayer() {
+    delete root.dataset.relief;
+    delete root.dataset.doorways;
+    delete root.dataset.scene;
+    delete root.dataset.floor;
+  }
   function hide() {
     if (surface.hidden && !scope) return;
     surface.hidden = true;
     tool.hide();
     scope = pending = undefined;
     cache?.visible([]);
-    delete root.dataset.relief;
-    delete root.dataset.doorways;
+    clearLayer();
   }
   function destroy() {
     disabled = true;
@@ -157,11 +162,12 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
       source = context.world;
       rows = sheetsFor(index.tiles, id, source);
     }
-    const [scene, altitude] = index.graces?.[context.grace] ?? [];
+    const [origin, altitude] = index.graces?.[context.grace] ?? [];
+    const scene = context.scene ?? origin;
     // A manual preview keeps the route intact until the player chooses another step.
     // 查看入口另一侧时保留行程，选择新步骤后恢复跟随。
     const here = preview ??
-      {...context, scene, height: context.height ?? (context.frame ? undefined : altitude)};
+      {...context, scene, height: context.height ?? (!context.frame && scene === origin ? altitude : undefined)};
     const sheet = localSheet(rows, here, center);
     const indoor = sheet?.kind === 'scene';
     const w = width / scale, h = height / scale;
@@ -174,7 +180,7 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
     // A marker is directional. Show only the face on the side the player is exploring.
     // 门形标记具有方向，只显示玩家正在查看的这一侧。
     const primary = sheet ? [sheet] : fields.length ? fields : nearby;
-    const options = heightOptions(here, sheet, primary.slice(0, 4));
+    const options = heightOptions(here, sheet, primary.slice(0, 4), index.interval);
     const selected = options.find(o => o.id === choice) ?? options[0];
     const pins = primary.flatMap(t => doors.get(t.id) ?? []);
     const tiles = cache.visible(nearby, opacity === 0);
@@ -182,10 +188,12 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
     const windows = doorwayView(tiles, pins, bounds, selected);
     const cool = tool.update(options, selected.id, nearby.some(t => t.kind === 'scene'), scale,
       opacity > .12 && ready, !indoor && plate?.tinted);
-    const foreground = indoor && (preview || here.anchor || choice != null) ? sheet.id : undefined;
+    const foreground = indoor && (preview || here.anchor || choice != null) && tiles.includes(sheet) ? sheet.id : undefined;
     const markers = opacity > .35 ? pins : [];
     const {low, high} = selected;
-    scope = [id, source, sheet?.id, foreground, indoor && cool, selected.id, low, high].join(':');
+    const floor = foreground ? selected.floor : undefined;
+    const slope = foreground ? selected.slope : undefined;
+    scope = [id, source, sheet?.id, foreground, indoor && cool, selected.id, low, high, floor, slope].join(':');
     // The next frame must still be rendered even when the old view can bridge the wait.
     // 暂留旧图时照常请求新图，绘制完成后原位接替。
     const ratio = Math.min(density, Math.sqrt(4200000 / (width * height * 1.44)));
@@ -204,12 +212,13 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
         lastFade = opacity;
       }
       root.dataset.relief = plate.indoor && plate.cool ? 'survey' : 'paper';
+      if (plate.foreground) root.dataset.scene = plate.foreground;
+      else delete root.dataset.scene;
+      if (plate.floor != null) root.dataset.floor = String(plate.floor);
+      else delete root.dataset.floor;
       if (plate.windows.length) root.dataset.doorways = String(plate.windows.length);
       else delete root.dataset.doorways;
-    } else {
-      delete root.dataset.relief;
-      delete root.dataset.doorways;
-    }
+    } else clearLayer();
     // A gesture lasts until its terrain catches up. Panning back cancels a redundant delivery.
     // 手势引起的重绘会持续到地形跟上视野。若已拖回原处，就忽略尚在绘制的旧图。
     const reusable = covered && plate.scope === scope && plate.cool === cool &&
@@ -223,7 +232,7 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
     const latest = {left: left - w * .1, top: top - h * .1, right: right + w * .1, bottom: bottom + h * .1,
       width: Math.ceil(width * ratio * 1.2), height: Math.ceil(height * ratio * 1.2),
       viewport: {left, top, width, height, scale},
-      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, scope, source, automatic,
+      scale: resolution, tiles, windows, cool, indoor, foreground, low, high, floor, slope, scope, source, automatic,
       localRaster: pending.moving || nearby.length > 60};
     const age = performance.now() - lastPaint;
     if (plate?.scope !== scope || age > 100 || tiles.length === nearby.length) cache.draw(latest);
@@ -239,7 +248,7 @@ export function createRelief(root, request, paint, readIndex = terrainIndex(requ
     },
     focus(next) {
       if (preview) { preview = undefined; choice = undefined; }
-      if (next.grace !== context.grace || next.part !== context.part || next.height !== context.height ||
+      if (next.scene !== context.scene || next.grace !== context.grace || next.part !== context.part || next.height !== context.height ||
           next.anchor !== context.anchor || next.world !== context.world) choice = undefined;
       context = next;
       paint();

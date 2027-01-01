@@ -1,4 +1,4 @@
-import {actions, button, node} from './elements.js';
+import {actions, button, node} from './elements.js?route148_1';
 
 const kinds = {
   grace: ['赐福', '已点亮', '未点亮'],

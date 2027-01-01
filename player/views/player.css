@@ -90,6 +90,8 @@ p { margin: 8px 0 16px; }
 .line i { color: var(--gold); font-style: normal; font-size: .84rem; flex: none; }
 .row[aria-current="true"], .row[data-hover] { background: #cdeacf15; box-shadow: inset 3px 0 var(--gold); }
 .actions { gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+.endpoint-buttons small { flex: 1 0 100%; color: var(--gold); }
+.pickup-options:empty { display: none; }
 .actions button { flex: auto; border: 1px solid #b0cbb54a; color: var(--jade); }
 .actions button.primary { background: #ddc187; color: #17221b; border-color: #eddaaa; font-weight: 600; }
 .actions button.primary:hover { background: #f5ddab; }
@@ -352,6 +354,33 @@ summary { cursor: pointer; padding-block: 12px; color: var(--gold); }
   @keyframes reveal { from { transform: translateY(4px); opacity: .85; } }
 }
 
+.profile-guide { margin: 12px 0; }
+.profile-guide .elevation { margin: 0; }
+.profile-guide > button {
+  width: 100%; margin-top: 5px; border: 1px solid var(--rim); color: var(--jade);
+}
+.profile-nav { display: flex; gap: 6px; margin: 8px 0 12px; }
+.profile-nav button {
+  flex: 1; padding-inline: 3px; border: 1px solid var(--rim); color: var(--jade); white-space: nowrap;
+}
+.profile-nav button:last-child { color: #122924; background: var(--jade); font-weight: 600; }
+.profile-nav button:disabled { opacity: .42; cursor: default; }
+.profile-instruction {
+  padding: 10px 12px; background: #081a1c99; border-inline-start: 3px solid var(--jade); border-radius: 2px 7px 7px 2px;
+}
+.profile-leg { color: var(--gold); font-size: .87rem; line-height: 1.5; }
+.profile-number { color: var(--jade); font-size: .84rem; font-variant-numeric: tabular-nums; margin-top: 4px; }
+#page .profile-instruction h2 { margin: 5px 0; font-size: 1.12rem; line-height: 1.4; }
+.profile-instruction .step { padding: 0; border: none; }
+.profile-instruction p { margin: 6px 0; line-height: 1.65; }
+.profile-instruction .profile-text { white-space: pre-line; }
+.profile-next { color: var(--jade); }
+@media (max-width: 640px) {
+  .profile-guide { margin-block: 8px; }
+  .profile-instruction { padding: 7px 10px; font-size: .93rem; }
+  .profile-nav { margin-block: 6px; }
+  .profile-guide[data-step] .profile-note { line-height: 1.4; }
+}
 .elevation {
   margin: 14px 0;
   padding: 8px 11px;

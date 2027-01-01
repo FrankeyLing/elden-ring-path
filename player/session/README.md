@@ -31,7 +31,7 @@ render(session.current, 'initial');
 | `destination`、`depart` | 赐福终点与直达路线的出发赐福 |
 | `mode`、`section` | 当地攻略 `local`、步行 `walk` 或传送 `travel`，以及从零开始的段落序号 |
 
-在探索页选第二处赐福时，地址会保留 `from`，并把这处赐福写入 `destination`。打开附近物品后，物品和领取点就会成为终点。再进入 `graces` 时，页面会保留领取组、来源、地点和物品，选定出发赐福后只替换起点并重新查路。刷新或返回时，`view` 中的 `layer`、`area`、`term` 和 `walkable` 会还原分区、地区、名称和步行筛选。
+在探索页选第二处赐福时，地址会保留 `from`，并把这处赐福写入 `destination`。打开附近物品后，物品和领取点就会成为终点。再进入 `graces` 时，页面会保留领取组、来源、地点和物品。搜索起点时，`view.arrival` 会暂存终点名称和目标地址。选定取物点或赐福后，页面会用同一套地址字段重新查路。刷新或返回时，`view` 中的 `layer`、`area`、`term` 和 `walkable` 会还原分区、地区、名称和步行筛选。
 
 `view` 可以包含地图返回的 `camera`、面板高度档位 `panel`、滚动位置 `scrollTop`、焦点元素 `focusId`、搜索词 `query`、预览地点 `previewId` 和阅读步骤 `step`。面板可取 `closed`、`summary` 或 `reading`。阅读步骤只用于还原画面，确认到达的地标保存在周目进度里。
 

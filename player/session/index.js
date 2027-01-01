@@ -13,6 +13,17 @@ function requireField(valid, field) {
   if (!valid) throw new TypeError('Invalid session field: ' + field);
 }
 
+// A pickup needs both keys. Rebuilding the address also drops the old route, mode and step.
+// 取物点要保留地点和物品。重新生成行程地址时会清除旧路线、出行方式和步骤。
+export function tripLocation(start, end, world) {
+  const {siteId, itemId, destination, form, sourceId, claimId} = end ?? {};
+  const departure = start?.siteId ? {fromSite: start.siteId, fromItem: start.itemId} : {origin: start?.destination};
+  const target = itemId ? {itemId, siteId, form, sourceId, claimId} :
+    destination ? {[start?.siteId ? 'itemId' : 'destination']: destination} : {};
+  const address = {page: itemId ? 'guide' : 'explore', ...departure, ...target, world};
+  return Object.fromEntries(Object.entries(address).filter(([, value]) => value != null));
+}
+
 // Swap only the two places. Directional legs, gates and step numbers belong to the old trip.
 // 交换时只保留两处地点。路线、门槛和步骤编号都要按新方向重算。
 export function reverseTrip(location, detail) {
@@ -26,11 +37,8 @@ export function reverseTrip(location, detail) {
   const end = pickup ?? item.id;
   if (!start || start === end || site?.access?.level === 'recorded') return;
   if (!pickup && !item.position) return;
-  const departure = pickup ? {fromSite: end, fromItem: item.id} : {origin: end};
-  const arrival = fromSite
-    ? {page: 'guide', itemId: origin.itemId, siteId: fromSite}
-    : {page: 'explore', [pickup ? 'itemId' : 'destination']: start};
-  return {...arrival, ...departure, world: location.world};
+  return tripLocation(pickup ? {siteId: end, itemId: item.id} : {destination: end},
+    fromSite ? {itemId: origin.itemId, siteId: fromSite} : {destination: start}, location.world);
 }
 
 function route(value) {
@@ -133,6 +141,12 @@ function reading(value) {
         Number.isFinite(center[0]) && Number.isFinite(center[1]) && Number.isFinite(zoom) && zoom > 0 &&
         typeof manual === 'boolean', key);
       view.camera = Object.freeze({plane, center: Object.freeze([...center]), zoom, manual});
+    } else if (key === 'arrival') {
+      const {name, goal} = item;
+      const {location} = route(goal);
+      requireField(identifier(name) && location.page === 'graces' &&
+        !!location.itemId !== !!location.destination && !location.origin && !location.depart, key);
+      view.arrival = Object.freeze({name, goal: location});
     } else if (key === 'lookup') {
       const {depth, name, step, guide} = item;
       requireField(index(depth) && identifier(name) && identifier(step), key);

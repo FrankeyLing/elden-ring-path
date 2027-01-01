@@ -1,4 +1,4 @@
-import {node} from './elements.js';
+import {node} from './elements.js?route148_1';
 
 function shape(tag, attributes) {
   const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -67,7 +67,11 @@ export function elevationChart(data) {
   return {marks, paths, bands};
 }
 
-export function elevation(walk, active, start, end, choose) {
+export function elevation(...args) {
+  return elevationControl(...args).box;
+}
+
+export function elevationControl(walk, active, start, end, choose) {
   const {elevation: data, steps} = walk;
   const {marks, paths, bands} = elevationChart(data);
   const box = node('section', '', 'elevation');
@@ -118,7 +122,8 @@ export function elevation(walk, active, start, end, choose) {
   }
   // Scrub locally. Committing once keeps the map, history and current step in sync.
   // 拖动时只预览，松手再切换步骤，让地图和历史记录跟随同一次操作。
-  let initial = active ?? (data.gaps ? marks.at(-1).i : marks[0].i);
+  const home = active ?? (data.gaps ? marks.at(-1).i : marks[0].i);
+  let initial = home;
   function select(i) {
     if (data.gaps) {
       initial = i;
@@ -130,6 +135,13 @@ export function elevation(walk, active, start, end, choose) {
   function seek(event) {
     const rect = chart.getBoundingClientRect();
     const x = (event.clientX - rect.left) * 300 / rect.width;
+    // A written instruction starts on the near bank, including clicks close to the other end.
+    // 点虚线内部时，从文字段的出发侧开始读。两端的圆点仍可各自选中。
+    const gap = bands.findIndex(b => b.kind === 'directions' && x > b.x + 2 && x < b.x + b.width - 2);
+    if (gap >= 0) {
+      const at = data.stops.lastIndexOf(data.gaps[gap].a);
+      if (at >= 0) return preview(at);
+    }
     const nearest = marks.reduce((a, b) => Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b);
     if (nearest.i !== index) preview(nearest.i);
   }
@@ -158,5 +170,8 @@ export function elevation(walk, active, start, end, choose) {
     await select(next);
     if (!box.isConnected) page.querySelector('.elevation svg')?.focus();
   };
-  return box;
+  return {box, select, reset(i = home) {
+    initial = i;
+    preview(i);
+  }};
 }

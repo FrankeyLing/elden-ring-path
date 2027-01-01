@@ -1,6 +1,6 @@
 import {academyKey, entranceFor, gapApproach, passagePrompt} from '../platform/passages.js';
 import {trailView} from './geometry.js';
-import {actions, button, node} from './elements.js';
+import {actions, button, node} from './elements.js?route148_1';
 
 const locations = new WeakMap();
 
@@ -23,13 +23,29 @@ function locator(place, caption = '定位', trail) {
 // Previewing a landmark changes only the map. History keeps the original route and camera.
 // 查看途经地点时只切换地图，浏览记录保留原行程和原视野。
 export function waypointPreview({page, map, setPlane, readTrail, world}) {
-  let active, saved, sequence = 0;
+  let active, saved, profile, sequence = 0;
   function clear(restore = true) {
     sequence++;
     if (active) indicate(active, false);
+    profile?.reset();
+    profile = undefined;
     if (restore && saved && saved.view.plane === map.camera()?.plane) saved.restore();
     active = saved = undefined;
   }
+  // A profile and a waypoint share one overview, even when the next step changes planes.
+  // 曲线与途经点共用同一份全程视野，跨位面选步后也可以返回。
+  async function inspect(control, layer, show) {
+    const task = ++sequence;
+    const original = saved ?? map.bookmark();
+    await setPlane(show ? layer : original.view.plane);
+    if (task !== sequence || !page.contains(control.box)) return;
+    if (!show) return clear();
+    if (profile !== control) clear(false);
+    saved = original;
+    profile = control;
+    show();
+  }
+
   function showGaps(block, {pins, lines}) {
     // Rows follow the itinerary, including legs without a map marker.
     // 列表按行程排列，没有地图标记的路段也保留原来的行号。
@@ -101,7 +117,7 @@ export function waypointPreview({page, map, setPlane, readTrail, world}) {
     map.highlight(pin);
     map.focus(position.point, 1.8);
   }
-  return {toggle, clear, showGaps, camera: () => saved?.view ?? map.camera(), locating: () => !!saved};
+  return {toggle, clear, showGaps, inspect, selectStep: i => profile?.select(i), camera: () => saved?.view ?? map.camera(), locating: () => !!saved};
 }
 
 const reasons = {
@@ -306,7 +322,7 @@ export function graceTravel(page, travel) {
 
 // Keep the route text intact in storage. Break long directions only at sentence boundaries.
 // 路线数据保留原文，手册只在句末为长段走法换行。
-function readingLines(text) {
+export function readingLines(text) {
   if (text.length <= 140) return text;
   const lines = [];
   for (const sentence of text.split(/(?<=[。！？])/u)) {

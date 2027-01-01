@@ -1,5 +1,5 @@
 import {createPlaces} from './places.js';
-import {createRelief, terrainIndex} from './relief.js';
+import {createRelief, terrainIndex} from './relief.js?route148_1';
 import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js?places';
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
