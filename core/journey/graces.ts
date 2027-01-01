@@ -23,6 +23,7 @@ type WalkBook = Readonly<{
   snapshotId: string;
   rulesVersion: string;
   pairs: Record<string, Record<string, string>>;
+  alternatives?: Record<string, string>;
   routes: Record<string, [string, string, number, number]>;
   crater: Record<string, [string, number, number]>;
 }>;
@@ -232,8 +233,16 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     check(label(id) && (state === 'intact' || state === 'crater'), 'pickup terrain');
   const conditions = (id: string) => locks.has(id) ? {conditions: locks.get(id)!} : {};
 
+  // Each parallel walk names the original direction, never another alternative.
+  // 同向的每条备选步道都要指向原路线，不能串接其他备选步道。
+  const alternatives = new Map(Object.entries(book.alternatives ?? {}));
+  for (const [id, original] of alternatives) {
+    const route = book.routes[id];
+    check(route && label(original) && id !== original &&
+      book.pairs[route[0]]?.[route[1]] === original, 'walk alternative');
+  }
   for (const [id, [from, to, cost, relief]] of Object.entries(book.routes)) {
-    check(graces.has(from) && graces.has(to) && from !== to && book.pairs[from]?.[to] === id, 'walk direction');
+    check(graces.has(from) && graces.has(to) && from !== to && book.pairs[from]?.[to] === (alternatives.get(id) ?? id), 'walk direction');
     check(finiteMeters(cost) && Number.isFinite(relief) && relief >= 0, 'walk meters');
     // Relief is elevation range, never a risk rating.
     // 高差表示海拔范围，不能用它代替风险评分。
@@ -525,8 +534,9 @@ function buildNetwork(book: WalkBook, version: Edition, graces: Set<string>, pol
     return Object.keys(guided).length ? {state: 'terrain' as const, guided: true, costs: guided} : currentGuide;
   }
 
-  function direct(from: string, to: string, terrain?: Terrain) {
-    const id = book.pairs[from]?.[to];
+  function direct(from: string, to: string, terrain?: Terrain, routeId?: string) {
+    const primary = book.pairs[from]?.[to];
+    const id = primary && routeId && alternatives.get(routeId) === primary ? routeId : primary;
     if (!id) {
       const opposite = book.pairs[to]?.[from];
       const edge = opposite && returns.get(opposite);
