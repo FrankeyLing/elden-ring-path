@@ -2,6 +2,14 @@
 // 每条提示都要与实测路径吻合，包括助跑区和中间的踏石。
 const crossings = [
     {
+        origin: 'grace_mountaintops_of_the_giants_ancient_snow_valley_ruins', floor: 'm60', rise: -.0117,
+        anchors: [['54251971d63c62eadba9cf84', '1a4f6368094215486fe813ef']],
+        points: [[13057.0879, 1602.0207, 14562.7485], [13054.9083, 1602.009, 14562.6507]],
+        cue: { title: '沿谷底向东跳回', label: '谷底雪地',
+            detail: '面向东方，沿谷底向前短跳约 2.2 米。落稳后再沿亮线走。走法按地形推算，尚未实走。',
+            lost: '如果身旁是陡坎，请退回谷底的跳跃标记。' },
+    },
+    {
         origin: 'grace_nokron_eternal_city', floor: 'm12_07_00_00', rise: -.348,
         anchors: [['82a46003fbc2045eff5facac', '46a15103ea2f548d33bfb3e1']],
         points: [[832.0273, -583.234, 1216.6516], [830.9205, -583.582, 1214.1718]],
