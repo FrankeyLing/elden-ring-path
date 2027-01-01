@@ -224,7 +224,7 @@ async function march({routeId, depart, origin: start, destination, world, then, 
   const origin = catalog.grace(from), item = catalog.grace(to);
   if (!origin?.position || !item?.position) return {state: 'missing'};
   if (from === to) return {state: 'missing'};
-  const route = graph.direct(from, to);
+  const route = graph.direct(from, to, undefined, routeId);
   let walk;
   if (depart || routeId) {
     if (!route || (routeId && ![route.edge?.id, route.intact?.id].includes(routeId))) return {state: 'missing'};
