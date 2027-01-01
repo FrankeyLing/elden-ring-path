@@ -1,6 +1,6 @@
-import {actions, button, node, title} from './elements.js';
+import {actions, button, node, title} from './elements.js?route148_1';
 
-import {departure, questText} from './methods.js';
+import {departure, questText} from './methods.js?route148_1';
 
 export function instructions(detail, walk) {
   const {item, site, grant, reward} = detail;

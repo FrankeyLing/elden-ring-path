@@ -7,8 +7,77 @@ function reference(place, heights) {
   return {floor, height: y};
 }
 
-function mark(place) {
-  return {title: place.name, ...place.position};
+// Keep local height and frame on the instruction. The graph's vertical axis is relative to departure.
+// 指令保留场景原点与当地高度。曲线纵轴表示相对出发点的高差。
+function mark(place, heights) {
+  const ref = reference(place, heights);
+  return {title: place.name, ...place.position, grace: place.id, height: ref?.height, scene: ref?.floor};
+}
+
+function directions(from, to, index) {
+  return {index, from: from.name, to: to.name, text: from.directions, requires: from.requires};
+}
+
+export function walkingSteps(walk, origin, arrival, heights, index) {
+  const {steps, lines} = walk;
+  const leg = {index, from: origin.name, to: arrival.name, lines, count: steps.length};
+  const scene = reference(origin, heights)?.floor;
+  return steps.map((step, i) => ({
+    ...step, leg, number: i + 1, grace: origin.id, scene: step.scene ?? scene,
+  }));
+}
+
+// A shortened approach has no step guide. Preserve its surveyed bends and the two sides of each crossing.
+// 衔接段没有独立攻略，沿用实线上的转弯点和每次跨层的两端。
+function approachSteps(place, trail, trace, measured, reverse, heights, index) {
+  const {lines, position} = trailView(place, trail, trace);
+  const tip = {name: trail.landmark, position};
+  const from = reverse ? tip : place, to = reverse ? place : tip;
+  const leg = {index, from: from.name, to: to.name, trail: true};
+  const steps = [], stops = [];
+  const scene = reference(place, heights)?.floor;
+  if (reverse) lines.reverse();
+  for (const [i, line] of lines.entries()) {
+    const {part, layer, routeId} = line;
+    if (reverse) {
+      line.points.reverse();
+      line.world = [...line.world].reverse();
+    }
+    const run = measured.runs[part];
+    if (!run || run.length !== line.points.length)
+      return {tip, steps: [mark(from, heights), mark(to, heights)]};
+    const last = line.points.length - 1;
+    const exit = reverse ? last : trace.parts[part].points.length - 1;
+    let previous;
+    for (const [pointId, point] of line.points.entries()) {
+      const stop = run[reverse ? last - pointId : pointId];
+      const [x, height, z] = line.world[pointId];
+      if (pointId > exit) continue;
+      const crossing = pointId === exit && i + 1 < lines.length;
+      if (crossing && previous && Math.abs(previous.distance - stop.distance) <= 2) continue;
+      if (previous && pointId !== exit && Math.abs(previous.distance - stop.distance) < 24) continue;
+      if (previous && previous.distance === stop.distance && previous.height === stop.height && !crossing) continue;
+      const gap = crossing && trace.receipt?.gaps?.[reverse ? part - 1 : part];
+      const ladder = gap?.reason === 'ladder';
+      const action = ladder ? (height > lines[i + 1].world[0][1] ? '顺梯下行' : '沿梯上行') : '';
+      const title = !steps.length ? from.name : action || '沿实线前往' + to.name;
+      steps.push({point, layer, height, scene, grace: place.id, frame: [point[0] - x, point[1] + z],
+        routeId, part, pointId, crossing, leg, number: steps.length + 1, title,
+        hint: (!reverse && gap?.detail) || (action ? action + '，到达另一端后沿实线走。' : '沿实线前往「' + to.name + '」。')});
+      stops.push(stop);
+      previous = stop;
+    }
+  }
+  if (steps.length < 2) return {tip, steps: [mark(from, heights), mark(to, heights)]};
+  // Split highlights in display coordinates, after both lines and stops face the walking direction.
+  // 线和路标都按行进方向排列后，在地图坐标中切出当前步的亮线。
+  leg.lines = lines.map(({world, ...line}) => ({...line, first: 0}));
+  leg.count = steps.length;
+  const end = steps.at(-1);
+  end.title = to.name;
+  end.hint = '';
+  measured.stops = reverse ? stops.reverse() : stops;
+  return {tip, steps};
 }
 
 // Build each continuous stretch in its own coordinates. A grace at either end
@@ -57,6 +126,7 @@ function join(chart, span) {
     p.distance += chart.meters;
   }
   chart.gaps.push({a, b: span.runs[0][0], kind: span.gap});
+  chart.steps.at(-1).gap = {kind: span.gap, ...span.directions};
   chart.runs.push(...span.runs);
   chart.steps.push(...span.steps);
   chart.stops.push(...span.stops);
@@ -83,12 +153,12 @@ export function itineraryProfiles(points, loaded, heights) {
     }
   }
 
-  function finish(next, gap) {
+  function finish(next, gap, text) {
     if (!span.runs.length && span.entry) {
       const p = {height: 0, distance: 0, run: 0};
       span.runs.push([p]);
       span.stops.push(p);
-      span.steps.push(mark(span.first));
+      span.steps.push(mark(span.first, heights));
     }
     if (span.runs.length) {
       const previous = charts.at(-1);
@@ -97,18 +167,19 @@ export function itineraryProfiles(points, loaded, heights) {
     if (next) {
       span = stretch(next);
       span.gap = gap;
+      span.directions = text;
       anchor(next);
     }
   }
 
-  function approach(place, trail, reverse, gap) {
+  function approach(place, trail, reverse, index, gap, text) {
     const trace = loaded.get(trail);
     if (!trace) return;
     const measured = elevationData([{trace, section: {kind: 'walk'}}]);
     if (!measured) return;
-    const tip = {name: trail.landmark, position: trailView(place, trail, trace).position};
-    if (reverse) finish(tip, gap);
-    append(span, measured, (reverse ? [tip, place] : [place, tip]).map(mark), reverse);
+    const {tip, steps} = approachSteps(place, trail, trace, measured, reverse, heights, index);
+    if (reverse) finish(tip, gap, text);
+    append(span, measured, steps, reverse);
     anchor(reverse ? place : tip);
     return true;
   }
@@ -120,16 +191,17 @@ export function itineraryProfiles(points, loaded, heights) {
       for (const edge of from.preview) {
         const part = loaded.get(edge);
         if (part?.elevation) {
-          append(span, part.elevation, part.steps);
+          append(span, part.elevation, walkingSteps(part, part.origin ?? from, part.arrival ?? to, heights, i));
           if (part.arrival) anchor(part.arrival);
         } else finish(part?.arrival ?? {id: edge.to, name: to.name}, 'missing');
       }
       anchor(to);
     } else if (from.directions) {
       const {before, after} = from.trails ?? {};
-      const start = approach(from, before, false);
+      const start = approach(from, before, false, i);
       const gap = before && !start ? 'missing' : 'directions';
-      if (!approach(to, after, true, gap)) finish(to, after ? 'missing' : gap);
+      const text = directions(from, to, i);
+      if (!approach(to, after, true, i, gap, text)) finish(to, after ? 'missing' : gap, text);
     } else finish(to, 'missing');
   }
   finish();

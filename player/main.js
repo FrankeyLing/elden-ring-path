@@ -1,23 +1,23 @@
-import {createSession, historicalLocation, reverseTrip} from './session/index.js';
-import {createMap} from './map/index.js?places';
+import {createSession, historicalLocation, reverseTrip, tripLocation} from './session/index.js?route148_1';
+import {createMap} from './map/index.js?route148_1';
 import {findPlaces} from './map/places.js';
-import {routeRelief} from './map/sheets.js';
+import {routeRelief} from './map/sheets.js?route148_1';
 import {request, report} from './platform/client.js';
 import {cycle, downloadFile} from './platform/cycle.js';
 import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js';
-import {itineraryProfiles} from './views/profiles.js';
-import {elevation} from './views/elevation.js';
-import {aroundGrace, resume} from './views/directory.js';
-import * as next from './views/continuation.js';
-import {publicAddress, unavailable} from './views/share.js';
-import {classes} from './views/methods.js';
-import {records} from './views/records.js?places';
-import {resolveDraft} from './views/changes.js';
+import {itineraryProfiles, walkingSteps} from './views/profiles.js?route148_1';
+import {profileGuide} from './views/profile-guide.js';
+import {aroundGrace, resume} from './views/directory.js?route148_1';
+import * as next from './views/continuation.js?route148_1';
+import {publicAddress, unavailable} from './views/share.js?route148_1';
+import {classes} from './views/methods.js?route148_1';
+import {records} from './views/records.js?route148_1';
+import {resolveDraft} from './views/changes.js?route148_1';
 import {guidance} from './views/landmarks.js';
-import {graceDirectory} from './views/graces.js';
-import {waypointPreview} from './views/comparison.js';
+import {graceDirectory} from './views/graces.js?route148_1';
+import {waypointPreview} from './views/comparison.js?route148_1';
 import {bindPanel} from './views/layout.js';
-import * as ui from './views/panel.js?places';
+import * as ui from './views/panel.js?route148_1';
 
 const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
@@ -40,6 +40,7 @@ const map = createMap($('map'), {
     page.querySelector('[data-id="' + CSS.escape(id.slice(5)) + '"]')?.setAttribute('data-hover', '');
   },
   onSelect(id) {
+    if (id.startsWith('profile:')) return waypoint.selectStep(Number(id.slice(8)));
     if (id.startsWith('directions:')) {
       const row = page.querySelector('.waypoints li[data-leg="' + Number(id.slice(11)) + '"]');
       if (!row) return;
@@ -87,28 +88,57 @@ function departure({origin, fromSite, fromItem, world}) {
   return {origin, fromSite, fromItem, world};
 }
 
+// Remember the chosen destination while the player searches for a different start.
+// 玩家搜索另一个起点时保留原终点。多处可取的物品只在选定地点后绑定到该处。
+function arrival() {
+  const {location, view} = session.current;
+  if (view.arrival) return view.arrival;
+  const detail = current?.branch ?? current;
+  if (!detail?.item || detail.shared || !['explore', 'guide', 'march', 'graces'].includes(location.page)) return;
+  const {id, name} = detail.item;
+  const choice = detail.choices?.find(row => row.site.siteId === view.previewId);
+  const goal = graceById.has(id) ? {destination: id} :
+    choice?.target ?? detail.target ?? detail.continuation ?? {itemId: id, siteId: detail.site?.siteId, form: location.form};
+  return {name, goal: {page: 'graces', ...goal, world: choice?.terrain ?? location.world}};
+}
+
+function endpoint(id) {
+  if (graceById.has(id)) return {target: {destination: id}};
+  const detail = current?.branch ?? current;
+  const choice = detail?.choices?.flatMap(row => [row, ...(row.alternatives ?? [])]).find(row => row.site.siteId === id);
+  const site = choice?.site ?? detail?.site;
+  if (!site?.siteId || site.siteId !== id || site.access?.level === 'recorded') return;
+  return {target: choice?.target ?? detail.target ?? detail.continuation ?? {siteId: id, itemId: detail.item.id},
+    world: choice?.terrain ?? session.current.location.world};
+}
+
 // A second grace completes the pair. Only an explicit origin choice replaces the start.
 // 选第二处赐福时补上终点。只有明确选择出发地才更换起点。
 function selectGrace(id) {
-  const start = departure(session.current.location);
-  const destination = start.origin ? {destination: id} : {itemId: id};
-  return visit({...home, ...start, ...destination});
+  const {location, view} = session.current;
+  const start = originEndpoint(location);
+  const next = start ? tripLocation(start, {destination: id}, location.world) : {...home, itemId: id, world: location.world};
+  return visit(next, {arrival: view.arrival});
+}
+
+function originEndpoint({origin, fromSite, fromItem}) {
+  if (fromSite) return {siteId: fromSite, itemId: fromItem};
+  if (origin) return {destination: origin};
 }
 
 function changeOrigin(id) {
   const {location, view} = session.current;
   const picking = location.page === 'graces';
-  const goal = current?.target ?? (location.itemId && !graceById.has(location.itemId) ? location : null);
-  const destination = location.destination ?? (picking && current?.state === 'grace' ? current.item.id : undefined);
-  if (goal) {
-    const {itemId, siteId, sourceId, claimId} = goal;
-    return visit({page: 'guide', itemId, siteId, sourceId, claimId, form: location.form, origin: id,
-      world: location.world}, {unclaimed: view.unclaimed, guided: view.guided, origins: view.origins,
-        lookup: view.lookup}, picking);
-  }
-  const position = graceById.get(id).position;
-  const camera = {plane: position.layer, center: position.point, zoom: 1.2, manual: false};
-  return visit({...home, origin: id, destination, world: location.world}, destination ? {} : {camera}, picking);
+  const goal = view.arrival?.goal ?? (picking ? location : undefined);
+  const point = endpoint(id);
+  const start = point?.target;
+  if (!start) return;
+  const trip = tripLocation(start, goal, goal?.world ?? point.world ?? location.world);
+  if (trip.page === 'guide') return visit(trip, {unclaimed: view.unclaimed, guided: view.guided,
+    origins: view.origins, lookup: view.lookup}, picking);
+  const position = graceById.get(id)?.position;
+  const camera = position && {plane: position.layer, center: position.point, zoom: 1.2, manual: false};
+  return visit(trip, trip.destination ? {} : {camera}, picking);
 }
 
 function toast(message) {
@@ -214,10 +244,15 @@ async function setPlane(id) {
   }
 }
 
-function departurePoint({fromSite, origin}) {
-  return fromSite
-    ? session.load('departure/' + fromSite, signal => request('departure', fromSite, signal))
-    : graceById.get(origin);
+function namedPickup(origin, itemId) {
+  const itemName = itemId && progress.name(itemId);
+  return origin?.site && itemName ? {...origin, itemName} : origin;
+}
+
+async function departurePoint({fromSite, fromItem, origin}) {
+  if (!fromSite) return graceById.get(origin);
+  const pickup = await session.load('departure/' + fromSite, signal => request('departure', fromSite, signal));
+  return namedPickup(pickup, fromItem);
 }
 
 function showDeparture(start, camera) {
@@ -278,7 +313,7 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
   if (origin.position?.layer === plane) {
     const local = walk.plan?.mode === 'local' && walk.plan.origin && walk.plan.origin.id !== origin.id;
     pins.push({id: origin.id, kind: local ? 'grace' : 'start',
-      label: local ? '当地起点 · ' + origin.name : origin.name, point: origin.position.point});
+      label: local ? '当地起点 · ' + origin.name : origin.itemName ?? origin.name, point: origin.position.point});
   }
   if (walk.markers) pins.push(...walk.markers.filter(m => m.layer === plane));
   walk.steps.forEach((s, i) => {
@@ -308,7 +343,7 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
 }
 
 function showGuide(section) {
-  if (current.state === 'march') return ui.march(page, current, lastWalk, section, step);
+  if (current.state === 'march') return ui.march(page, current, lastWalk, section, step, session.current.view.arrival);
   ui.guide(page, current, lastWalk, section, progress, session.current.view, step);
 }
 
@@ -319,7 +354,7 @@ function step(index) {
   const {location, view} = session.current;
   if (localSteps(current)) session.remember({sharedStep: index, panel: 'reading'});
   else session.replace({...location, ...current.target, section: index},
-    {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned, lookup: view.lookup});
+    {panel: 'reading', frequency: view.frequency, folded: view.folded, replanned: view.replanned, lookup: view.lookup, arrival: view.arrival});
   const layer = lastWalk.steps[index]?.layer ?? current.site.position.layer;
   if (layer !== plane) return render(session.current);
   sheet.layout('reading');
@@ -446,6 +481,8 @@ async function readEntry({location, view}, task) {
     ? await session.load('march/' + JSON.stringify([location, selection.revision, selection.opened]), signal => request('march', {...location, opened: selection.opened}, signal))
     : itemId && await session.load('item/' + lookup, signal => request('detail', {...ref,
       selection: {...selection, used: progress.usedPlaces(), claims: view.unclaimed ? progress.marked('claim') : []}}, signal));
+  if (location.fromItem && detail?.fromSite)
+    return {selection, detail: branchDetail({...detail, origin: namedPickup(detail.origin, detail.origin.itemId)}, view.branch)};
   return {selection, detail: branchDetail(detail, view.branch)};
 }
 
@@ -473,7 +510,7 @@ function readTrail(origin, trail, reverse = false) {
 async function readOverview(access, detail) {
   const points = access.waypoints ?? [];
   const edges = points.length ? points.flatMap(point => point.preview ?? []) : access.legs ?? access.preview ?? [];
-  const heights = points.length ? map.graceHeights().catch(() => undefined) : null;
+  const heights = points.length || detail.state === 'grace' ? map.graceHeights().catch(() => undefined) : null;
   const loaded = new Map();
   const trails = [];
   function include(origin, trail, reverse) {
@@ -492,9 +529,10 @@ async function readOverview(access, detail) {
     for (const [i, result] of results.entries()) {
       if (result.status !== 'fulfilled') continue;
       const part = result.value;
-      const {steps, lines, elevation} = pathView({parts: [part]}, detail);
-      loaded.set(edges[i], {steps, elevation, arrival: part.arrival});
-      overlay.lines.push(...lines);
+      const walk = pathView({parts: [part]}, detail);
+      loaded.set(edges[i], {steps: walk.steps, lines: walk.lines, elevation: walk.elevation,
+        origin: part.origin, arrival: part.arrival});
+      overlay.lines.push(...walk.lines);
     }
     overlay.profiles = async () => itineraryProfiles(points, loaded, await heights);
   } else {
@@ -502,8 +540,13 @@ async function readOverview(access, detail) {
     const walk = pathView({parts}, detail);
     overlay.lines.push(...walk.lines);
     if (detail.state === 'grace' && !overlay.incomplete && walk.elevation) {
-      const first = parts[0].origin.name, last = parts.at(-1).arrival.name;
-      overlay.profiles = () => [{first, last, steps: walk.steps, elevation: {...walk.elevation, gaps: []}}];
+      overlay.profiles = async () => {
+        const refs = await heights;
+        const steps = parts.flatMap((part, i) => walkingSteps(pathView({parts: [part]}, detail),
+          part.origin, part.arrival, refs, i));
+        return [{first: parts[0].origin.name, last: parts.at(-1).arrival.name,
+          steps, elevation: {...walk.elevation, gaps: []}}];
+      };
     }
   }
   if (detail.fromSite) {
@@ -520,9 +563,18 @@ async function showProfiles(slot, profiles) {
   const charts = await profiles();
   if (!slot.isConnected) return;
   for (const chart of charts) {
-    slot.append(elevation(chart, null, chart.first, chart.last, i => {
-      const step = chart.steps[i];
-      if (step?.layer === plane && step.point && !waypoint.locating()) map.focus(step.point);
+    slot.append(profileGuide(chart, {
+      map, waypoint, world: () => session.current.location.world,
+      open(group) {
+        if ($('panel').dataset.state !== 'reading') sheet.change('reading');
+        const top = group.getBoundingClientRect().top - page.getBoundingClientRect().top;
+        if (top < 0 || top + Math.min(group.offsetHeight, page.clientHeight) > page.clientHeight)
+          page.scrollTop += top - 6;
+      },
+      report(error) {
+        console.error(error);
+        toast('未能定位这一步，请重试。');
+      },
     }));
   }
 }
@@ -664,8 +716,8 @@ async function showEntry(entry, task, retain) {
   } else if (location.page === 'shared' && !detail.shared) {
     unavailable(page, detail);
   } else if (['interrupted', 'terrain', 'locked', 'guided'].includes(detail?.state)) {
-    if (detail.state === 'interrupted') ui.interrupted(page, detail, progress);
-    else ui.terrain(page, detail, progress);
+    if (detail.state === 'interrupted') ui.interrupted(page, detail, progress, view.arrival);
+    else ui.terrain(page, detail, progress, view.arrival);
     if (trip) void previewTrip(detail, restore);
     else showEndpoints(detail, restore);
   } else if (detail?.state === 'other-capital') {
@@ -687,7 +739,7 @@ async function showEntry(entry, task, retain) {
       if (points.length) map.fit(points, {maxZoom: 1.8, padding: 58});
     }
     map.highlight(g.id);
-    ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress, graceById);
+    ui.grace(page, detail, graceById.get(location.origin), graces.hint, progress, graceById, view.arrival);
     $('caption').textContent = location.origin ? '本次行程' : '地区赐福';
     aroundGrace(page, detail.groups, progress, session);
     if (detail.approach?.legs?.length || detail.approach?.preview?.length || detail.approach?.waypoints?.length)
@@ -759,14 +811,15 @@ async function render(entry, retain = false) {
   if (!retain) map.setRelief({world: location.world, grace: location.destination ?? location.origin});
   $('swap').hidden = true;
   $('clearTrip').hidden = !['explore', 'graces', 'guide', 'march'].includes(location.page) ||
-    !(location.origin || location.fromSite || location.destination || location.siteId || location.routeId);
+    !(location.origin || location.fromSite || location.destination || location.siteId || location.routeId || view.arrival ||
+      (location.page === 'graces' && location.itemId));
   current = lastWalk = nearby = continuation = overview = null;
   delete $('map').dataset.overview;
   clearTimeout(scrollTimer);
   const picking = location.page === 'graces';
   input.value = (picking ? view.term : view.query) ?? '';
-  input.placeholder = picking ? '按名称查找赐福' : '搜索物品、赐福或地标';
-  input.setAttribute('aria-label', picking ? '按名称查找赐福' : '搜索物品、装备或赐福');
+  input.placeholder = picking ? location.depart ? '按名称查找赐福' : '搜索物品或赐福' : '搜索物品、赐福或地标';
+  input.setAttribute('aria-label', picking ? input.placeholder : '搜索物品、装备或赐福');
   const labels = {nearby: '接着找', chain: '接续路线', shared: '原路线', classes: '开局装备', cycle: '本周目', march: '赐福间步行', graces: '地区赐福'};
   $('caption').textContent = labels[location.page] ?? (location.itemId && location.fromSite ? '本次行程' : location.itemId ? '领取地点' : view.query ? '查询' : '探索');
   $('back').disabled = !location.itemId && !location.destination && !location.origin && !location.fromSite && !view.query && location.page === 'explore';
@@ -783,6 +836,7 @@ async function render(entry, retain = false) {
     await showEntry(entry, task, retain === true);
     if (task !== revision) return;
     $('swap').hidden = !reverseTrip(location, current);
+    if (current?.target && !current.shared) $('clearTrip').hidden = false;
     if (lookup && location.itemId === 'item_stonesword_key')
       $('caption').textContent = '为' + lookup.name + '找钥匙';
     announce();
@@ -807,7 +861,7 @@ function search(text, offset = 0, replace = false) {
     return graces.searchTerm();
   }
   const view = {query: text.trim(), step: offset, panel: 'reading', camera: map.camera(),
-    lookup: text.trim() ? readingPlace() : undefined};
+    arrival: text.trim() ? arrival() : undefined, lookup: text.trim() ? readingPlace() : undefined};
   return visit({...home, ...departure(session.current.location)}, view, replace);
 }
 
@@ -872,12 +926,17 @@ async function act(action, id, element) {
       if (trip) return visit(trip, {panel: 'reading'});
       return;
     }
-    case 'set-end':
-      return visit({page: 'graces', destination: id, world: target.world}, {}, target.page === 'graces');
-    case 'from-site': {
-      const fromItem = target.fromSite === id ? target.fromItem : current?.item?.id;
-      return visit({...home, fromSite: id, fromItem, world: target.world});
+    case 'set-end': {
+      const point = endpoint(id);
+      if (!point) return;
+      const world = point.world ?? target.world;
+      const start = originEndpoint(target);
+      if (start) return visit(tripLocation(start, point.target, world), {panel: 'reading'});
+      return visit({page: 'graces', ...point.target, world}, {}, target.page === 'graces');
     }
+    case 'from-site':
+      if (target.fromSite === id && (id === current?.origin?.id || !view.arrival)) return visit({...home, ...departure(target)});
+      return changeOrigin(id);
     case 'source':
       return visit({page: 'guide', itemId: element.dataset.item, siteId: id, ...departure(target)});
     case 'resume-trip': {
@@ -1028,8 +1087,8 @@ async function act(action, id, element) {
     case 'walking-origins':
     case 'graces': {
       if (current?.shared || !current?.item) return visit({page: 'graces'});
-      const goal = current.state === 'grace' ? {destination: current.item.id} :
-        {itemId: target.itemId, form: target.form, sourceId: target.sourceId, ...current.target};
+      const goal = graceById.has(current.item.id) ? {destination: current.item.id} :
+        {itemId: current.item.id, form: target.form, sourceId: target.sourceId, ...current.target, ...current.continuation};
       return visit({page: 'graces', ...goal, world: target.world, origin: target.origin},
         {walkable: action === 'walking-origins', unclaimed: view.unclaimed, guided: view.guided,
           origins: view.origins, lookup: view.lookup});
@@ -1097,6 +1156,11 @@ async function act(action, id, element) {
       session.remember({camera: map.camera()});
       return;
     }
+    case 'full-search': {
+      const fixed = graces.selection() === 'origin';
+      return visit({...home, world: target.world, origin: fixed ? undefined : target.origin},
+        {query: id, panel: 'reading', arrival: fixed ? arrival() : undefined});
+    }
     case 'query': return search(id);
     case 'offset': return search(view.query, Number(id), true);
     case 'sites': return render(session.remember({step: Number(id), previewId: undefined, scrollTop: 0}));
@@ -1107,7 +1171,7 @@ async function act(action, id, element) {
       if (selected) {
         const replaced = ['missing', 'withdrawn'].includes(current.state);
         return visit({page: 'guide', ...selected.target, ...departure(target),
-          world: selected.terrain ?? target.world, mode: replaced && !target.fromSite ? 'local' : undefined});
+          world: selected.terrain ?? target.world, mode: replaced && !target.fromSite ? 'local' : undefined}, {arrival: view.arrival});
       }
       break;
     }
@@ -1142,10 +1206,13 @@ async function act(action, id, element) {
     }
     case 'return-guide': return session.returnToGuide();
     case 'prepare': return visit({page: 'guide', itemId: id, ...departure(target)}, {lookup: readingPlace()});
-    case 'item':
+    case 'item': {
       if (graceById.has(id)) return selectGrace(id);
-      return visit({page: 'guide', itemId: id, form: element.dataset.form, ...departure(target),
-        sourceId: element.dataset.source}, {fromKit: target.page === 'classes'});
+      const fixing = target.page === 'graces' && graces.selection() === 'origin';
+      const start = fixing ? {world: target.world} : departure(target);
+      return visit({page: 'guide', itemId: id, form: element.dataset.form, ...start, sourceId: element.dataset.source},
+        {fromKit: target.page === 'classes', arrival: fixing ? arrival() : view.arrival});
+    }
     case 'step': return step(Number(id));
     case 'all': return step();
     case 'claim':
@@ -1206,7 +1273,7 @@ page.addEventListener('change', event => {
   const control = event.target;
   const {location, view} = session.current;
   if (control.matches('select[data-field="form"]')) {
-    void visit({page: 'guide', itemId: location.itemId, ...departure(location), form: control.value || undefined});
+    void visit({page: 'guide', itemId: location.itemId, ...departure(location), form: control.value || undefined}, {arrival: view.arrival});
     return;
   }
   if (location.page !== 'classes' || !control.matches('select[data-field]')) return;

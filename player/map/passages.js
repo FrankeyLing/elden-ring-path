@@ -1,6 +1,6 @@
 // Project both views of the same doorway. A preview never grants travel in either direction.
 // 同一入口可以从两侧看图，预览不会改变任何方向的通行条件。
-import {distanceTo} from './sheets.js';
+import {distanceTo} from './sheets.js?route148_1';
 
 // A 16 m span includes the 13.58 m study hall threshold. Only paired, local gates qualify.
 // 利耶尼亚书斋门槛的两侧相距 13.58 米。16 米的范围只用于已成对登记的本地出入口。

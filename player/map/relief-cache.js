@@ -1,7 +1,7 @@
 // The edition reader owns integrity and decompression. Transfer each tile once to the drawing worker.
 // 完整性校验和解压由发行包读取器负责。每份地形只向绘图线程传递一次。
 export function reliefCache(request, paint, display, disable) {
-  const worker = new Worker(new URL('./etching.js', import.meta.url), {type: 'module'});
+  const worker = new Worker(new URL('./etching.js?route148_1', import.meta.url), {type: 'module'});
   const loaded = new Map(), pending = new Map(), retry = new Map();
   const limit = 12 * 1024 * 1024;
   let used = 0, busy = false, next = 0, closed = false, job;

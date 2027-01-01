@@ -1,4 +1,4 @@
-import {node} from './views/elements.js';
+import {node} from './views/elements.js?route148_1';
 
 function link(text, query = {}) {
   const anchor = node('a', text);

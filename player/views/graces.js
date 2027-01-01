@@ -1,7 +1,7 @@
 import {entranceFor} from '../platform/passages.js';
-import {entranceNote} from './comparison.js';
+import {entranceNote} from './comparison.js?route148_1';
 import {bearing} from '../map/marks.js';
-import {node, button, actions, title, itinerary, planes} from './elements.js';
+import {node, button, actions, title, itinerary, planes, itemChoice} from './elements.js?route148_1';
 
 const stateText = value => value == null ? '未登记' : value ? '已点亮' : '已取消';
 const origins = {catalog: '旧目录', declared: '地点记录', postBattle: '战后状态'};
@@ -120,6 +120,7 @@ export function graceDirectory({page, progress, waypoint, graces, counts, map, r
   const walkable = button('', 'served');
   const overland = button('不用传送', 'overland');
   overland.title = '包括全程步行和分段走法。部分路段需要骑马或先开门。';
+  const items = node('section', '', 'pickup-options');
   const filters = node('div', '', 'grace-filters');
   filters.append(layers, area, walkable, overland);
 
@@ -233,9 +234,19 @@ export function graceDirectory({page, progress, waypoint, graces, counts, map, r
       list.inert = true;
       for (const el of batch.children) el.disabled = true;
     }
-    const [matches, result] = await Promise.all([request('graces', query), range(location)]);
+    const text = query.term.trim();
+    const [matches, result, catalog] = await Promise.all([request('graces', query), range(location),
+      text && !query.from ? request('search', {text, offset: 0}) : undefined]);
     if (token !== revision || session.current.location.page !== 'graces') return;
     const restore = refresh && keepPosition();
+    const options = catalog?.rows.filter(({entry}) => entry.kind !== 'grace') ?? [];
+    items.replaceChildren();
+    if (options.length) {
+      items.append(node('h2', action === 'origin' ? '从取物点出发' : '前往取物点'));
+      for (const choice of options.slice(0, 5)) items.append(itemChoice(choice, '选地点 ›', choice.entry.en));
+    }
+    if (catalog && (options.length > 5 || catalog.total > catalog.rows.length))
+      items.append(button('查看全部搜索结果', 'full-search', text, 'link'));
     reach = result;
     walkable.disabled = overland.disabled = !!reach && !reach.complete;
     walkable.setAttribute('aria-pressed', String(!walkable.disabled && !!view.walkable));
@@ -354,8 +365,8 @@ export function graceDirectory({page, progress, waypoint, graces, counts, map, r
     layer = selectedLayer;
     region(layer, view.area);
     const head = item ? itinerary(origin, item, {picking: true, note: detail.site?.name ?? hint(item)}) : null;
-    const intro = anchor?.site ? '从「' + local.name + '」再走 ' + anchor.site.access.meters + ' 米到领取点。勾选已点亮的赐福可查传送。' :
-      '点名称或地图标记选择起点。勾选只登记本周目点亮的赐福。';
+    const intro = anchor?.site ? '从「' + local.name + '」再走 ' + anchor.site.access.meters + ' 米到领取点。可在上方搜索物品或赐福作为起点。' :
+      '在上方搜索物品或赐福，也可以点地图上的赐福。勾选可登记本周目点亮的赐福。';
     const heading = from ? '从' + from.name + '步行' : pickingEnd ? '选择终点' : '选择起点';
     const guide = from ? '选择有直达步行记录的赐福。' : pickingEnd ?
       '从「' + origin.name + '」出发。选定终点后可查看步行路线、快速旅行和附近物品。' : intro;
@@ -369,7 +380,8 @@ export function graceDirectory({page, progress, waypoint, graces, counts, map, r
       scope.append(manage);
     }
     batch.hidden = !!item;
-    page.append(filters, scope, batch, list);
+    items.replaceChildren();
+    page.append(items, filters, scope, batch, list);
     walkable.hidden = !!from || ((!!item || pickingEnd) && !anchor);
     overland.hidden = !anchor || walkable.hidden;
     preparing = filters.inert = batch.inert = false;
