@@ -7,7 +7,7 @@ import {sharePanel, sharedNotice} from './share.js?route148_1';
 import {consequences, departure, prepare, receipt, showDeparture, taskPanel} from './methods.js?route148_1';
 import {guidance, profile} from './landmarks.js';
 import {elevation} from './elevation.js?route148_1';
-import {approaches, coverage, graceTravel, mechanism, prerequisites, terrainLabels, craterHint} from './comparison.js?well148_1_1';
+import {approaches, coverage, graceTravel, mechanism, prerequisites, terrainLabels, craterHint} from './comparison.js?guide148_1_3';
 
 const kinds = {weapon: '武器', armor: '防具', accessory: '护符', item: '物品', spell: '魔法与祷告',
   ash_of_war: '战灰', grace: '赐福'};
@@ -441,11 +441,16 @@ export function guide(page, detail, walk, active, progress, view, choose) {
       edit: button('换起点', 'graces'), note: site.name,
     }), node('div', where, 'eyebrow'));
     const access = walk.plan.access;
-    if (access?.state === 'locked' && access.waypoints) {
-      page.append(node('div', '可先绕行到「' + origin.name + '」，再按当地攻略取物。', 'secondary'));
-      coverage(page, access, walk.plan.origin, origin, {progress});
+    if (walk.overview) {
+      page.append(node('div', '全程预览 · 经「' + origin.name + '」取物', 'eyebrow'),
+        node('div', '', 'profile-slot'));
+      if (access.state === 'locked' && access.waypoints)
+        coverage(page, access, walk.plan.origin, origin, {progress});
+      prerequisites(page, access.local ?? access, pickupMeters);
     } else if (localOnly && walk.plan.origin.id !== origin.id) {
       page.append(node('div', '下方显示当地攻略，从「' + origin.name + '」开始，不含前段路程。', 'secondary'));
+      if (access?.legs?.length || access?.preview?.length || access?.waypoints?.length)
+        page.append(button('查看全程', 'route-overview', null, 'link'));
     }
   } else page.replaceChildren(...title(item.name, where, site.name));
   if (!detail.shared && active == null && site.access.level !== 'recorded')
@@ -461,7 +466,8 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     }
   }
   const start = (walk.origin ?? origin).name;
-  const chart = walk.elevation && elevation(walk, active, start, item.name, choose);
+  const chart = (active != null || !walk.overview) && walk.elevation &&
+    elevation(walk, active, start, item.name, choose);
   if (active != null && steps[active]) {
     if (chart) page.append(chart);
     navigateStep(page, steps, active, run);
@@ -476,7 +482,7 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     const costs = [...needed.values()].map(key => key.count + ' 把' + key.name);
     const keys = costs.length ? node('strong', '准备 ' + costs.join('、'), 'key-count') : null;
     if (!detail.shared) {
-      prerequisites(page, access, pickupMeters);
+      if (!walk.overview) prerequisites(page, access, pickupMeters);
       if (site.sameSpot && access?.state === 'terrain')
         page.append(button('重新选择当地路线', 'item', item.id, 'link'));
     }
@@ -499,6 +505,7 @@ export function guide(page, detail, walk, active, progress, view, choose) {
     }
     if (keys && !compare) page.append(keys);
     consequences(page, grant, progress);
+    if (walk.overview) page.append(node('h2', '当地取物步骤 · 从「' + start + '」出发'));
     if (!preview) startGuide(page, steps, run);
   }
   for (const key of needed.values())

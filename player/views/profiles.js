@@ -136,10 +136,19 @@ function join(chart, span) {
   return true;
 }
 
+// A direct approach, a conditional preview and a detour all end at the pickup guide's grace.
+// 无论前段是直达、待确认的路线还是绕行，都在当地攻略的出发赐福交接。
+export function pickupPoints(access, pickup) {
+  if (access.waypoints?.length) return access.waypoints;
+  const {origin} = pickup.plan;
+  const preview = access.legs?.length ? access.legs : access.preview;
+  return [{...origin, walk: pickup.origin.id, preview}, pickup.origin];
+}
+
 // Index previews by the original edge object. A failed read must leave a gap
 // at that edge even when later sections of the itinerary loaded successfully.
 // 按行程里的原路段找预览。即使后面的轨迹已经载入，读取失败的位置也必须留空。
-export function itineraryProfiles(points, loaded, heights, passages) {
+export function itineraryProfiles(points, loaded, heights, passages, pickup) {
   if (!points.length) return [];
   const charts = [];
   let span = stretch(points[0]);
@@ -227,6 +236,13 @@ export function itineraryProfiles(points, loaded, heights, passages) {
       const text = directions(from, to, i);
       if (!approach(to, after, true, i, gap, text)) finish(to, after ? 'missing' : gap, text);
     } else finish(to, 'missing');
+  }
+  if (pickup?.elevation && points.at(-1).id === pickup.origin.id) {
+    const {origin, arrival, elevation} = pickup;
+    const steps = walkingSteps(pickup, origin, arrival, heights, points.length - 1);
+    steps[0].leg.pickup = true;
+    append(span, elevation, steps);
+    span.last = arrival;
   }
   finish();
   return charts.filter(c => c.stops.length > 1).map(({first, last, steps, runs, stops, meters, gaps}) => {
