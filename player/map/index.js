@@ -1,3 +1,4 @@
+import {createDetail} from './detail.js';
 import {createPlaces} from './places.js';
 import {createRelief, terrainIndex} from './relief.js?route148_1';
 import {bearing, drawLines, drawPins, lines, pins, point} from './marks.js?places';
@@ -33,6 +34,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     wheel = undefined;
   }
   let tap;
+  const detail = createDetail();
   const places = createPlaces(root, () => { overlay = undefined; paint(); });
   const pointers = new Map();
   const readIndex = terrainIndex(request);
@@ -72,6 +74,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     const x = cx - location[0] * scale, y = cy - location[1] * scale;
     const density = Math.min(devicePixelRatio, 2);
     bitmap.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    detail.update(plane, bitmap, {x, y, width, height, scale, density: devicePixelRatio});
     doors = relief?.update({id: plane.id, center: location, x, y, scale, density, width, height,
       moving: manual && notify, native: scale * plane.width / bitmap.naturalWidth}) ?? [];
 
@@ -310,6 +313,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
     closeList();
     if (layer.contains(document.activeElement)) root.focus({preventScroll: true});
     layer.replaceChildren();
+    detail.clear();
     bitmap?.remove();
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = url;
@@ -495,6 +499,7 @@ export function createMap(host, {onSelect, onGroup, onHover, onCamera, onPlane, 
       generation++;
       stopWheel();
       resize.disconnect();
+      detail.clear();
       places.destroy();
       relief?.destroy();
       cancelAnimationFrame(frame);

@@ -227,7 +227,15 @@
   .erm-face { transition: none; }
 }
 
-.erm-map > img { z-index: -2; }
+.erm-map > img, .erm-detail { z-index: -2; }
+.erm-detail, .erm-detail > img {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  max-width: none;
+  max-height: none;
+}
 .erm-map > .erm-etching {
   z-index: -1;
   width: auto;
