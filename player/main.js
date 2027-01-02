@@ -1,5 +1,5 @@
 import {createSession, historicalLocation, reverseTrip, tripLocation} from './session/index.js?route148_1';
-import {createMap} from './map/index.js?route148_1';
+import {createMap} from './map/index.js?detail148_1_2';
 import {findPlaces} from './map/places.js';
 import {routeRelief} from './map/sheets.js?route148_1';
 import {request, report} from './platform/client.js?well148_1_1';

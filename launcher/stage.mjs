@@ -30,6 +30,7 @@ for (const line of raw.toString('utf8').trimEnd().split(/\r?\n/)) {
   assert(matched === true && Number.isSafeInteger(bytes) && bytes > 0 && /^[a-f0-9]{64}$/.test(sha256), key);
   if (area === 'atlas') {
     assert(path === 'player/map/places.webp' ||
+      /^player\/map\/detail\/m(?:00|01|10)-\d-\d\.webp$/.test(path) ||
       /^(?:(?:index|research|workbench)\.html|LICENSE|launch\.json|(?:player|core\/dist)\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:js|css))$/.test(path), key);
   } else {
     assert(group === 'manifest' ? path === 'manifest.json' : path === 'objects/' + sha256 + '.bin', key);

@@ -52,8 +52,9 @@ for (const alias of ['workbench.html', 'research.html']) await copy(source, 'pla
 for (const folder of ['player', 'dist']) {
   const base = folder === 'player' ? source : runtime;
   for (const path of await readdir(join(base, folder), {recursive: true})) {
-    const places = folder === 'player' && path === join('map', 'places.webp');
-    if (!places && !/\.(?:css|js)$/.test(path)) continue;
+    const artwork = folder === 'player' && (path === join('map', 'places.webp') ||
+      /^map[\\/]detail[\\/]m(?:00|01|10)-\d-\d\.webp$/.test(path));
+    if (!artwork && !/\.(?:css|js)$/.test(path)) continue;
     if (folder === 'dist' && path.split(/[\\/]/)[0] === 'history') continue;
     const relative = join(folder, path);
     await copy(base, relative, folder === 'player' ? relative : join('core', relative));

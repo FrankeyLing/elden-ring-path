@@ -15,7 +15,7 @@ try { $hex = [BitConverter]::ToString($algorithm.ComputeHash($list)).Replace('-'
 finally { $algorithm.Dispose() }
 if ($hex -ne $ListDigest) { throw '文件清单已损坏，请重新解压到空目录。' }
 foreach ($line in [Text.Encoding]::ASCII.GetString($list).TrimEnd().Split([char]10)) {
-    if ($line -cnotmatch '^([a-f0-9]{64}) (atlas/player/map/places\.webp|(?:atlas|data)/(?:[A-Za-z0-9_-]+/)*(?:LICENSE|[A-Za-z0-9_-]+\.(?:html|css|js|bin|json)))$') {
+    if ($line -cnotmatch '^([a-f0-9]{64}) (atlas/player/map/(?:places|detail/m(?:00|01|10)-\d-\d)\.webp|(?:atlas|data)/(?:[A-Za-z0-9_-]+/)*(?:LICENSE|[A-Za-z0-9_-]+\.(?:html|css|js|bin|json)))$') {
         throw '文件清单有误，请重新解压到空目录。'
     }
     $name = $Matches[2]
