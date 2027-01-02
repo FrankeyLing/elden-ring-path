@@ -5,8 +5,8 @@ import {routeRelief} from './map/sheets.js?route148_1';
 import {request, report} from './platform/client.js?well148_1_1';
 import {cycle, downloadFile} from './platform/cycle.js';
 import {pathView, guidedLines, itineraryLayer, itineraryOverlay} from './views/geometry.js?well148_1_1';
-import {itineraryProfiles, walkingSteps} from './views/profiles.js?well148_1_1';
-import {profileGuide} from './views/profile-guide.js?well148_1_1';
+import {itineraryProfiles, walkingSteps, pickupPoints} from './views/profiles.js?guide148_1_3';
+import {profileGuide} from './views/profile-guide.js?guide148_1_3';
 import {aroundGrace, resume} from './views/directory.js?route148_1';
 import * as next from './views/continuation.js?well148_1_1';
 import {publicAddress, unavailable} from './views/share.js?route148_1';
@@ -14,10 +14,10 @@ import {classes} from './views/methods.js?route148_1';
 import {records} from './views/records.js?well148_1_1';
 import {resolveDraft} from './views/changes.js?route148_1';
 import {guidance} from './views/landmarks.js';
-import {graceDirectory} from './views/graces.js?well148_1_1';
-import {waypointPreview} from './views/comparison.js?well148_1_1';
+import {graceDirectory} from './views/graces.js?guide148_1_3';
+import {waypointPreview} from './views/comparison.js?guide148_1_3';
 import {bindPanel} from './views/layout.js';
-import * as ui from './views/panel.js?well148_1_1';
+import * as ui from './views/panel.js?guide148_1_3';
 
 const $ = id => document.getElementById(id);
 const page = $('page'), input = $('search');
@@ -347,6 +347,7 @@ function drawWalk(selection, walk, active, restore, view = session.current.view)
 function showGuide(section) {
   if (current.state === 'march') return ui.march(page, current, lastWalk, section, step, session.current.view.arrival);
   ui.guide(page, current, lastWalk, section, progress, session.current.view, step);
+  if (lastWalk.overview && section == null) overviewReady(lastWalk.overview);
 }
 
 function step(index) {
@@ -509,8 +510,8 @@ function readTrail(origin, trail, reverse = false) {
   return session.load(key, signal => request('trail', {origin, trail, reverse}, signal));
 }
 
-async function readOverview(access, detail) {
-  const points = access.waypoints ?? [];
+async function readOverview(access, detail, pickup) {
+  const points = pickup ? pickupPoints(access, pickup) : access.waypoints ?? [];
   const edges = points.length ? points.flatMap(point => point.preview ?? []) : access.legs ?? access.preview ?? [];
   const heights = points.length || detail.state === 'grace' ? map.graceHeights().catch(() => undefined) : null;
   const loaded = new Map();
@@ -536,7 +537,7 @@ async function readOverview(access, detail) {
         origin: part.origin, arrival: part.arrival});
       overlay.lines.push(...walk.lines);
     }
-    overlay.profiles = async () => itineraryProfiles(points, loaded, await heights, overlay.passages);
+    overlay.profiles = async () => itineraryProfiles(points, loaded, await heights, overlay.passages, pickup);
   } else {
     const parts = results.filter(r => r.status === 'fulfilled').map(r => r.value);
     const walk = pathView({parts}, detail);
@@ -564,6 +565,7 @@ async function readOverview(access, detail) {
 async function showProfiles(slot, profiles) {
   const charts = await profiles();
   if (!slot.isConnected) return;
+  if (!charts.length) slot.textContent = '当前路段缺少可绘制的高程记录。';
   for (const chart of charts) {
     slot.append(profileGuide(chart, {
       map, waypoint, world: () => session.current.location.world,
@@ -657,7 +659,15 @@ async function readWalk(detail, location, selection, task) {
   if (detail.legs) return gracePath(detail.legs, detail);
   const params = {...selection, mode: location.mode, target: detail.target, sequence: task};
   const plan = await session.load('plan/' + task, signal => request('plan', params, signal));
-  return pathView({...plan, publicUrl: directory.publicUrl}, detail);
+  const walk = pathView({...plan, publicUrl: directory.publicUrl}, detail);
+  // The preview shares the route geometry, never the verified path or its saved local step indices.
+  // 全程预览复用轨迹，保留原有的通行判定和当地攻略的存档步号。
+  const {access, origin} = plan;
+  if (plan.mode === 'local' && location.mode !== 'local' && origin && origin.id !== walk.origin?.id &&
+      (access?.waypoints?.length || access?.preview?.length || access?.legs?.length)) {
+    walk.overview = await readOverview(access, detail, {...walk, arrival: detail.item});
+  }
+  return walk;
 }
 
 // A reload has no map to retain. Resolve the original guide through the same catalog and planner.
@@ -764,8 +774,8 @@ async function showEntry(entry, task, retain) {
     if (selection.revision !== progress.store.state.view.revision) return render(session.current);
     lastWalk = walk;
     if (location.mode && !detail.legs && lastWalk.plan && location.mode !== lastWalk.plan.mode) {
-      session.replace({...location, mode: lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
-      toast('原走法当前不可用，已打开同一地点的当地攻略。');
+      session.replace({...location, mode: walk.overview ? undefined : lastWalk.plan.mode, section: undefined}, {panel: 'reading'});
+      toast(walk.overview ? '原走法当前不可用，已打开分段指引。' : '原走法当前不可用，已打开同一地点的当地攻略。');
     }
     let reading = stepIndex(session.current, detail);
     if (view.resume && !detail.shared && !detail.legs) {
@@ -778,15 +788,9 @@ async function showEntry(entry, task, retain) {
       await setPlane(stepLayer);
       if (task !== revision) return;
     }
-    const access = walk.plan?.access;
-    if (!location.mode && walk.plan?.mode === 'local' && walk.plan.origin &&
-        (access?.waypoints?.length || access?.preview?.length)) {
-      walk.overview = await readOverview(access, detail);
-      if (task !== revision) return;
-    }
+
     showGuide(reading);
     drawWalk(detail, lastWalk, reading, keepView(before, restore));
-    if (walk.overview && reading == null) overviewReady(walk.overview);
   }
 }
 
@@ -1015,6 +1019,7 @@ async function act(action, id, element) {
       const origin = current.shared?.origin.id ?? current.origin;
       return visit({page: 'guide', ...current.target, origin, mode: origin ? 'walk' : 'local'}, {replanned: true});
     }
+    case 'route-overview': return visit({...target, ...current.target, mode: undefined, section: undefined}, {}, true);
     case 'mode': return visit({...target, ...current.target, mode: id, section: undefined}, {replanned: view.replanned}, true);
     case 'waypoint': {
       await waypoint.toggle(element);

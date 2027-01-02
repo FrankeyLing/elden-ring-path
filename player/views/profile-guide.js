@@ -2,8 +2,8 @@ import {routeRelief} from '../map/sheets.js?route148_1';
 import {guidedLines} from './geometry.js?well148_1_1';
 import {elevationControl} from './elevation.js?route148_1';
 import {node} from './elements.js?route148_1';
-import {readingLines} from './comparison.js?well148_1_1';
-import {instruction} from './panel.js?well148_1_1';
+import {readingLines} from './comparison.js?guide148_1_3';
+import {instruction} from './panel.js?guide148_1_3';
 
 const pinId = i => 'profile:' + i;
 
@@ -55,7 +55,7 @@ function describe(steps, i) {
   const row = node('div', '', 'profile-instruction');
   if (path) row.append(node('div', path.from + ' → ' + path.to, 'profile-leg'));
   const progress = text ? '按文字走' : gap ? '缺少轨迹' : leg ?
-    (leg.trail ? '实线接续' : '步行') + ' · 第 ' + step.number + ' / ' + leg.count + ' 步' : '途经地点';
+    (leg.pickup ? '取物' : leg.trail ? '实线接续' : '步行') + ' · 第 ' + step.number + ' / ' + leg.count + ' 步' : '途经地点';
   const level = step.level && step.level !== '沿途地形' ? step.level.replace('·沿途地形', '') :
     step.part != null && !leg?.trail ? '第 ' + (step.part + 1) + ' 段' : '';
   row.append(node('div', [progress, !gap && level].filter(Boolean).join('　'), 'profile-number'));
@@ -81,6 +81,7 @@ function action(label, click) {
 
 export function profileGuide(chart, {map, waypoint, world, open, report}) {
   const {steps} = chart;
+  const pickup = steps.at(-1).leg?.pickup;
   let current;
   const group = node('section', '', 'profile-guide');
   const cursor = elevationControl(chart, null, chart.first, chart.last, select);
@@ -93,6 +94,8 @@ export function profileGuide(chart, {map, waypoint, world, open, report}) {
   const detail = node('div');
   detail.setAttribute('aria-live', 'polite');
   const shortcuts = steps.flatMap((step, index) => {
+    if (step.leg?.pickup && step.number === 1)
+      return [action('从「' + step.leg.from + '」开始取物', () => cursor.select(index))];
     if (step.passage == null) return [];
     const control = action(step.leg.shortcut, () => cursor.select(index));
     control.dataset.passage = String(step.passage);
@@ -129,6 +132,7 @@ export function profileGuide(chart, {map, waypoint, world, open, report}) {
         prev.disabled = i === 0;
         next.disabled = i === steps.length - 1;
         detail.replaceChildren(describe(steps, i));
+        if (pickup) detail.prepend(node('div', '全程第 ' + (i + 1) + ' / ' + steps.length + ' 步', 'secondary'));
         open(group);
         if (view) {
           map.setRelief({world: world(), ...view.relief});

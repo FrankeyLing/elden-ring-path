@@ -217,7 +217,9 @@ function option(mode, label, plan, notices) {
     const detour = guided && plan.access.state === 'locked';
     const permission = mode === 'travel' && plan.confirm && !plan.confirm.missing.length;
     card.append(node('small', detour ? '可按上方指引绕行' : guided ? '下方有分段走法' : permission ? '请确认游戏当前允许传送' :
-      waiting ? '请先确认沿途通行条件' : reasons[result.reason] ?? '暂时无法连接'));
+      waiting ? '请先确认沿途通行条件' :
+      result.reason === 'missing-approach' && plan.access?.legs?.length ? '取物段含未核实的通行点' :
+      reasons[result.reason] ?? '暂时无法连接'));
     return card;
   }
   for (const {text} of notices) card.append(node('small', text));
@@ -379,7 +381,8 @@ function waypoints(page, points, crossing, progress) {
     }
     describe(0);
     if (mixed) summaries.set(block, describe);
-    block.append(summary, key, node('div', '', 'profile-slot'));
+    block.append(summary, key);
+    if (!page.querySelector('.profile-slot')) block.append(node('div', '', 'profile-slot'));
     for (const condition of conditions) block.append(node('p', condition, 'passage-condition'));
     const switches = new Map();
     for (const point of legs) if (point.switch) switches.set(point.switch.flag, point.switch);
